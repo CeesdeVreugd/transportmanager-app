@@ -345,7 +345,7 @@ ${flashUitUrl(url)}
     <h2>Instellingen</h2>
     <div class="fgrid">
       <label class="f">Opnieuw verifiëren met e-mailcode (dagen)<input type="number" min="1" name="verify_days" value="${verifyDagen()}"></label>
-      <label class="f">Automatisch vergrendelen na (uren)<input type="number" min="1" name="unlock_hours" value="${ontgrendelUren()}"></label>
+      <label class="f">Automatisch vergrendelen na (uren zonder gebruik)<input type="number" min="1" name="unlock_hours" value="${ontgrendelUren()}"></label>
       <label class="f">Minimale lengte pincode<input type="number" min="4" max="8" name="pin_min_length" value="${pinMinLengte()}"></label>
     </div>
     <div><button class="btn primary">Opslaan</button></div>

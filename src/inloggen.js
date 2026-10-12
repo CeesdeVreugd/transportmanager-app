@@ -147,7 +147,8 @@ export function huidigeGebruiker(req) {
   const sessie = db.prepare('SELECT * FROM sessies WHERE token = ?').get(hashGeheim(token));
   if (!sessie || !sessie.apparaat_id || !sessie.ontgrendeld_op) return null;
   if (new Date(sessie.verloopt_op) < nu()) return null;
-  if (nu() - new Date(sessie.ontgrendeld_op) > ontgrendelUren() * 36e5) return null;
+  const sindsOntgrendeld = nu() - new Date(sessie.ontgrendeld_op);
+  if (sindsOntgrendeld > ontgrendelUren() * 36e5) return null;
   const apparaat = huidigApparaat(cookies);
   if (!apparaat || apparaat.id !== sessie.apparaat_id || apparaat.gebruiker_id !== sessie.gebruiker_id || !apparaatGeverifieerd(apparaat)) {
     return null;
@@ -158,7 +159,28 @@ export function huidigeGebruiker(req) {
   gebruiker.rollen = rollenVanGebruiker(gebruiker.id);
   gebruiker.rolNamen = gebruiker.rollen.map((r) => r.naam).join(', ');
   gebruiker.apparaat = apparaat;
+  // Vergrendelen telt vanaf het laatste gebruik (niet vanaf het intoetsen van
+  // de pincode): bij gebruik wordt de klok bijgezet, hooguit eens per 5 min.
+  if (sindsOntgrendeld > 5 * 60e3) {
+    db.prepare('UPDATE sessies SET ontgrendeld_op = ? WHERE token = ?').run(iso(nu()), sessie.token);
+    sessie.ontgrendeld_op = iso(nu());
+  }
+  gebruiker.vergrendeltOp = new Date(new Date(sessie.ontgrendeld_op).getTime() + ontgrendelUren() * 36e5).toISOString();
   return gebruiker;
+}
+
+/**
+ * Lichte controle voor de app zelf (bij terugkeren naar de app): is deze
+ * sessie nog ontgrendeld? Verlengt de sessie niet.
+ */
+export function sessieStatus(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[SESSIE_COOKIE];
+  if (!token) return { ontgrendeld: false };
+  const sessie = db.prepare('SELECT * FROM sessies WHERE token = ?').get(hashGeheim(token));
+  if (!sessie || !sessie.ontgrendeld_op || new Date(sessie.verloopt_op) < nu()) return { ontgrendeld: false };
+  const resterend = ontgrendelUren() * 36e5 - (nu() - new Date(sessie.ontgrendeld_op));
+  return resterend > 0 ? { ontgrendeld: true, resterendMs: resterend } : { ontgrendeld: false };
 }
 
 function ontgrendel(gebruikerId, apparaatId) {

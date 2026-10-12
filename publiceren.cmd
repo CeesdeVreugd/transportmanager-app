@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V9: urenregistratie overzichtelijk (afgeronde dag, dag corrigeren als tijdlijn), pin-knop overal, tijdvelden iPhone"
+set "OMSCHRIJVING=Transport Manager V10: pincodescherm direct bij terugkeren als de app vergrendeld is, vergrendelen pas na uren zonder gebruik"
 
 echo.
 echo ============================================

@@ -898,3 +898,44 @@ document.addEventListener('click', (e) => {
     }
   }).observe(document.body, { childList: true, subtree: true });
 })();
+
+// ---- Vergrendeling bewaken ---------------------------------------------------
+// Een telefoon toont bij het terugkeren naar de app vaak de oude pagina uit het
+// geheugen. Daarom checken we bij terugkeren (en als de tijd om is) of de app
+// nog ontgrendeld is; zo niet, dan direct naar het pincodescherm, i.p.v. dat
+// de eerstvolgende tik pas mislukt.
+(function () {
+  if (/^\/(login|pin)(\/|$)/.test(location.pathname)) return;
+  if (!document.querySelector('.bottomnav, .sidebar, .mobile-top')) return;
+  let timer = null;
+  let bezig = false;
+  function naarPin() {
+    const terug = location.pathname + location.search;
+    location.replace('/login?volgende=' + encodeURIComponent(terug));
+  }
+  async function controleer() {
+    if (bezig) return;
+    bezig = true;
+    try {
+      const r = await fetch('/sessie/status', { credentials: 'same-origin', cache: 'no-store' });
+      if (!r.ok) return;
+      const s = await r.json();
+      if (!s.ontgrendeld) return naarPin();
+      clearTimeout(timer);
+      // Net na het verlopen nogmaals kijken (gebruik verlengt de tijd op de server).
+      timer = setTimeout(controleer, Math.min(s.resterendMs + 2000, 2147483000));
+    } catch {
+      /* geen verbinding: niets doen, de server beslist bij de volgende actie */
+    } finally {
+      bezig = false;
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') controleer();
+  });
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) controleer();
+  });
+  window.addEventListener('focus', controleer);
+  controleer();
+})();

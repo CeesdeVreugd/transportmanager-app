@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import db, { hashWachtwoord, nieuweId, zorgVoorEersteBeheerder, volgendRitnummer } from './db.js';
-import { huidigeGebruiker, behandelInloggen, meldAlleApparatenAf, stuurWelkomstmail, logActie } from './inloggen.js';
+import { huidigeGebruiker, sessieStatus, behandelInloggen, meldAlleApparatenAf, stuurWelkomstmail, logActie } from './inloggen.js';
 import { kan, vereisteVoorPad, synchroniseerRolKolom } from './rechten.js';
 import { behandelBeheer, beheerTabs } from './beheer.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
@@ -130,7 +130,9 @@ function stuurJson(res, statusCode, data) {
 }
 
 function stuurHtml(res, statusCode, html, extraHeaders = {}) {
-  res.writeHead(statusCode, { 'Content-Type': 'text/html; charset=utf-8', ...extraHeaders });
+  // no-store: de telefoon mag een pagina nooit uit het geheugen tonen zonder
+  // eerst bij de server te checken of de app nog ontgrendeld is.
+  res.writeHead(statusCode, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...extraHeaders });
   res.end(html);
 }
 
@@ -1633,6 +1635,13 @@ const server = http.createServer(async (req, res) => {
     // ---- Inloggen: e-mailcode + pincode per apparaat (zie src/inloggen.js) ----
     if (await behandelInloggen(req, res, url, { leesFormulier, stuurHtml, redirect })) return;
 
+    // Controle door de app bij terugkeren (zie public/app.js): nog ontgrendeld?
+    if (methode === 'GET' && pathname === '/sessie/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(sessieStatus(req)));
+      return;
+    }
+
     const gebruiker = huidigeGebruiker(req);
 
     if (pathname === '/') {
@@ -1644,7 +1653,17 @@ const server = http.createServer(async (req, res) => {
 
     if (!gebruiker) {
       // Niet ingelogd: naar het inlogscherm (pincode als dit apparaat al bekend is) en daarna terug.
-      const terug = methode === 'GET' ? `?volgende=${encodeURIComponent(pathname + url.search)}` : '';
+      // Bij een formulier (POST) terug naar de pagina waar het formulier stond.
+      let terugPad = methode === 'GET' ? pathname + url.search : '';
+      if (!terugPad && req.headers.referer) {
+        try {
+          const r = new URL(req.headers.referer);
+          if (r.host === req.headers.host) terugPad = r.pathname + r.search;
+        } catch {
+          /* geen geldige referer */
+        }
+      }
+      const terug = terugPad ? `?volgende=${encodeURIComponent(terugPad)}` : '';
       return redirect(res, '/login' + terug);
     }
 

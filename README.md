@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 9 (9.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 10 (10.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V9.zip
-└── transportmanager-app-V9\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V10.zip
+└── transportmanager-app-V10\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -263,6 +263,16 @@ een ingeklapt blok **Dag corrigeren**. Het correctieformulier is per opdracht
 opgebouwd als tijdlijn: begin (plaats, tijd, km), stops en einde, met
 daaronder brandstof en bijzonderheden. Tijdvelden passen nu ook op de
 iPhone binnen de kolom.
+
+## Vergrendelen met pincode (vanaf V10)
+
+De app vergrendelt na het ingestelde aantal uren **zonder gebruik** (Beheer →
+Instellingen, standaard 12); zolang je de app gebruikt schuift die tijd mee.
+Komt de chauffeur terug in de app en is die inmiddels vergrendeld, dan gaat
+het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
+`/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
+waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
+uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
 
 ## Wat de app allemaal doet
 
