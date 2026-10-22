@@ -10,6 +10,7 @@ import {
   NIVEAU_NAMEN,
   kan,
   synchroniseerRolKolom,
+  laadRechten,
   BEHEER,
   BEWERKEN,
 } from './rechten.js';
@@ -24,6 +25,7 @@ import {
 } from './inloggen.js';
 import { mailMethode, verstuurMail } from './mail.js';
 import { pushVapidGeconfigureerd, slaPushAbonnementOp, stuurPushNaarGebruiker } from './push.js';
+import { binnenLimiet } from './beveiliging.js';
 import { routeBerekeningActief } from './routing.js';
 import { oneDriveGeconfigureerd, oneDriveGekoppeld } from './onedrive.js';
 import { lijstBackups } from './backup.js';
@@ -178,15 +180,55 @@ ${
 }`;
 }
 
+// Een rol mag je alleen toekennen als die rol nergens meer rechten geeft dan
+// je zelf hebt (beheerders mogen alles).
+function rolBinnenEigenRechten(rolId, ik) {
+  if (ik.is_beheerder) return true;
+  return db
+    .prepare('SELECT module, niveau FROM rol_rechten WHERE rol_id = ?')
+    .all(rolId)
+    .every((r) => r.niveau <= ((ik.rechten || {})[r.module] || 0));
+}
+
+// Een niet-beheerder mag alleen accounts beheren die nergens meer rechten
+// hebben dan hijzelf (en nooit een beheerder of het ADMIN_EMAIL-account).
+function magGebruikerBeheren(ik, doel) {
+  if (ik.is_beheerder) return true;
+  if (!doel || doel.is_beheerder || isAdminEmail(doel.email)) return false;
+  const r = laadRechten(doel);
+  return Object.entries(r).every(([m, n]) => n <= ((ik.rechten || {})[m] || 0));
+}
+
+export function isAdminEmail(email) {
+  const admin = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  return !!admin && String(email || '').trim().toLowerCase() === admin;
+}
+
 async function slaGebruikerOp(v, ik, bestaandId) {
-  const naam = (v.naam || '').trim();
-  const email = (v.email || '').trim().toLowerCase();
-  const rolIds = (v._raw ? v._raw.getAll('rol_ids') : []).map(Number).filter(Boolean);
-  if (!naam || !email || !email.includes('@')) return { fout: 'Vul een naam en een geldig e-mailadres in.' };
+  const naam = String(v.naam || '').trim().slice(0, 120);
+  const email = String(v.email || '').trim().toLowerCase().slice(0, 254);
+  let rolIds = (v._raw ? v._raw.getAll('rol_ids') : []).map(Number).filter(Boolean);
+  if (!naam || !email || !/^[^\s@<>"]+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email)) return { fout: 'Vul een naam en een geldig e-mailadres in.' };
   const dubbel = db.prepare('SELECT id FROM gebruikers WHERE lower(email) = ? AND id != ?').get(email, bestaandId || '');
   if (dubbel) return { fout: 'Er is al een gebruiker met dit e-mailadres.' };
 
   const bestaand = bestaandId ? db.prepare('SELECT * FROM gebruikers WHERE id = ?').get(bestaandId) : null;
+  if (!ik.is_beheerder) {
+    // Beheerders (en het ADMIN_EMAIL-account) zijn alleen door een beheerder te wijzigen.
+    if (bestaand && (bestaand.is_beheerder || isAdminEmail(bestaand.email))) {
+      return { fout: 'Alleen een beheerder kan een beheerdersaccount wijzigen.' };
+    }
+    if (bestaand && bestaand.id !== ik.id && !magGebruikerBeheren(ik, bestaand)) {
+      return { fout: 'Je kunt geen account wijzigen dat meer rechten heeft dan jij.' };
+    }
+    if (isAdminEmail(email)) return { fout: 'Dit e-mailadres is gereserveerd voor de beheerder.' };
+    // Je eigen rollen en rechten kun je niet zelf aanpassen.
+    if (bestaand && bestaand.id === ik.id) {
+      rolIds = db.prepare('SELECT rol_id FROM gebruiker_rollen WHERE gebruiker_id = ?').all(ik.id).map((r) => r.rol_id);
+    } else if (rolIds.some((r) => !rolBinnenEigenRechten(r, ik))) {
+      return { fout: 'Je kunt geen functierol toekennen die meer rechten geeft dan je zelf hebt.' };
+    }
+  }
   let actief = v.actief === '1' ? 1 : 0;
   let isBeheerder = bestaand ? bestaand.is_beheerder : 0;
   if (ik.is_beheerder) isBeheerder = v.is_beheerder === '1' ? 1 : 0;
@@ -199,6 +241,12 @@ async function slaGebruikerOp(v, ik, bestaandId) {
   let id = bestaandId;
   if (bestaand) {
     db.prepare('UPDATE gebruikers SET naam = ?, email = ?, actief = ?, is_beheerder = ? WHERE id = ?').run(naam, email, actief, isBeheerder, id);
+    if (String(bestaand.email).toLowerCase() !== email) {
+      // Nieuw e-mailadres: alle apparaten afmelden en vastleggen.
+      meldAlleApparatenAf(id);
+      logActie(ik, 'E-mailadres gewijzigd', 'gebruiker', id, `${bestaand.email} → ${email}`);
+    }
+    if (bestaand.is_beheerder !== isBeheerder) logActie(ik, isBeheerder ? 'Beheerder gemaakt' : 'Beheerder-recht ingetrokken', 'gebruiker', id, naam);
     if (!actief && bestaand.actief) meldAlleApparatenAf(id); // direct van al zijn apparaten afgemeld
   } else {
     id = nieuweId();
@@ -209,11 +257,15 @@ async function slaGebruikerOp(v, ik, bestaandId) {
   db.prepare('DELETE FROM gebruiker_rollen WHERE gebruiker_id = ?').run(id);
   const insRol = db.prepare('INSERT OR IGNORE INTO gebruiker_rollen (gebruiker_id, rol_id) VALUES (?, ?)');
   rolIds.forEach((r) => insRol.run(id, r));
-  db.prepare('DELETE FROM gebruiker_rechten WHERE gebruiker_id = ?').run(id);
-  const insRecht = db.prepare('INSERT INTO gebruiker_rechten (gebruiker_id, module, niveau) VALUES (?, ?, ?)');
-  for (const [m] of MODULES) {
-    const n = Math.min(3, Math.max(0, parseInt(v[`extra_${m}`], 10) || 0));
-    if (n > 0) insRecht.run(id, m, n);
+  // Extra rechten: niet voor jezelf (tenzij beheerder) en nooit hoger dan je eigen niveau.
+  if (ik.is_beheerder || id !== ik.id) {
+    db.prepare('DELETE FROM gebruiker_rechten WHERE gebruiker_id = ?').run(id);
+    const insRecht = db.prepare('INSERT INTO gebruiker_rechten (gebruiker_id, module, niveau) VALUES (?, ?, ?)');
+    for (const [m] of MODULES) {
+      let n = Math.min(3, Math.max(0, parseInt(v[`extra_${m}`], 10) || 0));
+      if (!ik.is_beheerder) n = Math.min(n, (ik.rechten || {})[m] || 0);
+      if (n > 0) insRecht.run(id, m, n);
+    }
   }
   synchroniseerRolKolom(id);
   logActie(ik, bestaand ? 'Gebruiker opgeslagen' : 'Gebruiker aangemaakt', 'gebruiker', id, `${naam} <${email}>`);
@@ -293,37 +345,7 @@ ${flashUitUrl(url)}
     <div class="actions"><button class="btn primary">Rechten opslaan</button><span class="hint">Opslaan bewaart de wijzigingen van alle rollen.</span></div>
   </div>
 </form>
-<script>
-(function(){
-  var form = document.getElementById('rightsform');
-  function count(){
-    document.querySelectorAll('[data-count]').forEach(function(el){
-      var p = document.querySelector('[data-panel="'+el.getAttribute('data-count')+'"]');
-      var n = 0; p.querySelectorAll('[data-row]').forEach(function(row){ if (row.querySelector('input:checked')) n++; });
-      el.textContent = n + ' module' + (n === 1 ? '' : 's');
-    });
-  }
-  document.querySelectorAll('.rolebtn').forEach(function(b){
-    b.addEventListener('click', function(){
-      var id = b.getAttribute('data-role');
-      document.querySelectorAll('.rolebtn').forEach(function(x){ x.classList.toggle('active', x === b); });
-      document.querySelectorAll('.rolepanel').forEach(function(p){ p.classList.toggle('hidden', p.getAttribute('data-panel') !== id); });
-      document.getElementById('active_role').value = id;
-    });
-  });
-  form.addEventListener('change', function(e){
-    var cb = e.target; if (!cb.hasAttribute('data-lvl')) return;
-    var lvl = +cb.getAttribute('data-lvl'), row = cb.closest('[data-row]');
-    row.querySelectorAll('input[data-lvl]').forEach(function(o){
-      var l = +o.getAttribute('data-lvl');
-      if (cb.checked && l < lvl) o.checked = true;
-      if (!cb.checked && l > lvl) o.checked = false;
-    });
-    count();
-  });
-  count();
-})();
-</script>`;
+`;
 }
 
 // ---------------------------------------------------------------- instellingen
@@ -505,10 +527,11 @@ export async function behandelBeheer(req, res, url, gebruiker, h) {
   if (pathname === '/account/push/abonneren' && methode === 'POST') {
     const abonnement = await h.leesJson(req).catch(() => null);
     if (!abonnement || !abonnement.endpoint || !abonnement.keys) return h.stuurJson(res, 400, { fout: 'Ongeldig abonnement.' }), true;
-    slaPushAbonnementOp(gebruiker.id, abonnement);
+    if (!slaPushAbonnementOp(gebruiker.id, abonnement)) return h.stuurJson(res, 400, { fout: 'Ongeldig abonnement.' }), true;
     return h.stuurJson(res, 200, { ok: true }), true;
   }
   if (pathname === '/account/push/test' && methode === 'POST') {
+    if (!binnenLimiet('pushtest:' + gebruiker.id, 5, 10 * 60e3)) return h.stuurJson(res, 429, { bericht: 'Even geduld: probeer het over een paar minuten opnieuw.' }), true;
     if (!pushVapidGeconfigureerd()) return h.stuurJson(res, 400, { bericht: 'Pushmeldingen zijn op de server nog niet ingesteld (VAPID-sleutels).' }), true;
     const n = db.prepare('SELECT COUNT(*) AS n FROM push_abonnementen WHERE gebruiker_id = ?').get(gebruiker.id).n;
     if (!n) return h.stuurJson(res, 400, { bericht: 'Er staan nog geen meldingen aan. Klik eerst op "Meldingen aanzetten".' }), true;
@@ -554,8 +577,8 @@ export async function behandelBeheer(req, res, url, gebruiker, h) {
     if (u.id === gebruiker.id) {
       return h.redirect(res, `/beheer/gebruiker/${u.id}?fout=` + encodeURIComponent('Je kunt jezelf niet verwijderen.')), true;
     }
-    if (u.is_beheerder && !gebruiker.is_beheerder) {
-      return h.redirect(res, `/beheer/gebruiker/${u.id}?fout=` + encodeURIComponent('Alleen een beheerder kan een beheerder verwijderen.')), true;
+    if (!magGebruikerBeheren(gebruiker, u)) {
+      return h.redirect(res, `/beheer/gebruiker/${encodeURIComponent(u.id)}?fout=` + encodeURIComponent('Je kunt geen account verwijderen dat meer rechten heeft dan jij.')), true;
     }
     verwijderGebruiker(u, gebruiker);
     return h.redirect(res, '/beheer/gebruikers?ok=' + encodeURIComponent(`${u.naam} is verwijderd. Het e-mailadres ${u.email} is weer beschikbaar.`)), true;
@@ -563,14 +586,24 @@ export async function behandelBeheer(req, res, url, gebruiker, h) {
 
   const afmeldenMatch = pathname.match(/^\/beheer\/gebruiker\/([^/]+)\/apparaten-afmelden$/);
   if (afmeldenMatch && methode === 'POST') {
+    const doel = db.prepare('SELECT * FROM gebruikers WHERE id = ?').get(afmeldenMatch[1]);
+    if (!doel) return h.redirect(res, '/beheer/gebruikers'), true;
+    if (doel.id !== gebruiker.id && !magGebruikerBeheren(gebruiker, doel)) {
+      return h.redirect(res, `/beheer/gebruiker/${encodeURIComponent(doel.id)}?fout=` + encodeURIComponent('Je kunt geen apparaten afmelden van een account met meer rechten dan jij.')), true;
+    }
     meldAlleApparatenAf(afmeldenMatch[1]);
     logActie(gebruiker, 'Apparaten afgemeld', 'gebruiker', afmeldenMatch[1]);
-    return h.redirect(res, `/beheer/gebruiker/${afmeldenMatch[1]}?ok=` + encodeURIComponent('Alle apparaten zijn afgemeld.')), true;
+    return h.redirect(res, `/beheer/gebruiker/${encodeURIComponent(afmeldenMatch[1])}?ok=` + encodeURIComponent('Alle apparaten zijn afgemeld.')), true;
   }
+
+  // Rechten per rol en beveiligingsinstellingen wijzigen: alleen beheerders.
+  const alleenBeheerder = () =>
+    toon('Geen toegang', '', '<div class="card"><h1>Alleen voor beheerders</h1><p class="muted">Dit onderdeel kan alleen een beheerder wijzigen.</p></div>', 403);
 
   if (pathname === '/beheer/rechten') {
     if (methode === 'GET') return toon('Rechten', 'beheer-rechten', pagRechten(url)), true;
     if (methode === 'POST') {
+      if (!gebruiker.is_beheerder) return alleenBeheerder(), true;
       const v = await h.leesFormulier(req);
       const ins = db.prepare('INSERT OR REPLACE INTO rol_rechten (rol_id, module, niveau) VALUES (?, ?, ?)');
       for (const r of alleRollen()) {
@@ -587,10 +620,11 @@ export async function behandelBeheer(req, res, url, gebruiker, h) {
   if (pathname === '/beheer/instellingen') {
     if (methode === 'GET') return toon('Instellingen', 'beheer-instellingen', pagInstellingenBeheer(url)), true;
     if (methode === 'POST') {
+      if (!gebruiker.is_beheerder) return alleenBeheerder(), true;
       const v = await h.leesFormulier(req);
       const getal = (x, min, max) => Math.min(max, Math.max(min, parseInt(x, 10) || min));
-      zetAppInstelling('verify_days', getal(v.verify_days, 1, 365));
-      zetAppInstelling('unlock_hours', getal(v.unlock_hours, 1, 24 * 30));
+      zetAppInstelling('verify_days', getal(v.verify_days, 1, 90));
+      zetAppInstelling('unlock_hours', getal(v.unlock_hours, 1, 72));
       zetAppInstelling('pin_min_length', getal(v.pin_min_length, 4, 8));
       logActie(gebruiker, 'Instellingen gewijzigd', 'instellingen', null, `verify_days=${verifyDagen()}, unlock_hours=${ontgrendelUren()}, pin_min_length=${pinMinLengte()}`);
       return h.redirect(res, '/beheer/instellingen?ok=1'), true;

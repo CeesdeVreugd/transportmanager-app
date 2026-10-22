@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 // Overzetten vanaf de oude (online) omgeving naar deze Docker-omgeving.
 //
 // 1) Database terugzetten: een .db-back-up (gedownload via "Back-ups" in de
@@ -10,9 +11,10 @@
 //    op de oude omgeving met een planner-account en haalt elk bestand op dat
 //    in de database genoemd wordt maar hier nog ontbreekt.
 import fs from 'node:fs';
+import dns from 'node:dns/promises';
 import path from 'node:path';
 import db, { HERSTEL_WACHTRIJ_PAD } from './db.js';
-import { UPLOADS_DIR, bestandBestaat, bestandPad } from './opslag.js';
+import { UPLOADS_DIR, bestandBestaat, bestandPad, bestandTypeUitInhoud } from './opslag.js';
 
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'binary');
 
@@ -25,7 +27,29 @@ export function zetDatabaseKlaarVoorHerstel(buffer) {
     throw new Error('Dit is geen geldige database-back-up (verwacht een .db-bestand uit "Back-ups").');
   }
   const tijdelijk = HERSTEL_WACHTRIJ_PAD + '.upload';
-  fs.writeFileSync(tijdelijk, buffer);
+  fs.writeFileSync(tijdelijk, buffer, { mode: 0o600 });
+  // Inhoudelijk controleren vóór we hem inwisselen: niet beschadigd en het
+  // is echt een TransportManager-database.
+  let ok = false;
+  let controle;
+  try {
+    controle = new DatabaseSync(tijdelijk, { readOnly: true });
+    const integriteit = controle.prepare('PRAGMA integrity_check').get();
+    const tabellen = new Set(controle.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name));
+    ok = Object.values(integriteit || {})[0] === 'ok' && ['gebruikers', 'ritten', 'klanten', 'werkdagen'].every((t) => tabellen.has(t));
+  } catch {
+    ok = false;
+  } finally {
+    try {
+      controle?.close();
+    } catch {
+      /* al dicht */
+    }
+  }
+  if (!ok) {
+    fs.rmSync(tijdelijk, { force: true });
+    throw new Error('Deze database is beschadigd of geen TransportManager-back-up. Er is niets gewijzigd.');
+  }
   fs.renameSync(tijdelijk, HERSTEL_WACHTRIJ_PAD);
 }
 
@@ -71,6 +95,7 @@ async function logInOpOudeOmgeving(basisUrl, email, wachtwoord) {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ email, wachtwoord }).toString(),
     redirect: 'manual',
+    signal: AbortSignal.timeout(15000),
   });
   const cookies = typeof antwoord.headers.getSetCookie === 'function' ? antwoord.headers.getSetCookie() : [];
   const sessie = cookies.map((c) => c.split(';')[0]).find((c) => c.startsWith('sessie=') && c.length > 'sessie='.length);
@@ -80,22 +105,52 @@ async function logInOpOudeOmgeving(basisUrl, email, wachtwoord) {
   return sessie;
 }
 
+function isPriveAdres(ip) {
+  const v4 = ip.replace(/^::ffff:/, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) {
+    const [a, b] = v4.split('.').map(Number);
+    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+  }
+  const l = ip.toLowerCase();
+  return l === '::1' || l === '::' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe80');
+}
+
 export function startBestandenOphalen({ url, email, wachtwoord }) {
   if (ophaalStatus && ophaalStatus.bezig) {
     throw new Error('Er loopt al een ophaalactie.');
   }
-  let basisUrl = (url || '').trim().replace(/\/+$/, '');
+  let basisUrl = String(url || '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(basisUrl)) basisUrl = 'https://' + basisUrl;
+  let u;
   try {
-    new URL(basisUrl);
+    u = new URL(basisUrl);
   } catch {
     throw new Error('Ongeldig adres van de oude omgeving.');
   }
+  // Alleen een openbaar https-adres (geen interne servers of IP-adressen).
+  const host = u.hostname.toLowerCase();
+  if (
+    u.protocol !== 'https:' ||
+    u.username ||
+    u.password ||
+    !host.includes('.') ||
+    /^[\d.]+$/.test(host) ||
+    host.includes(':') ||
+    /(^|\.)(localhost|local|internal|lan|home|docker)$/.test(host)
+  ) {
+    throw new Error('Gebruik het openbare https-adres van de oude omgeving.');
+  }
+  basisUrl = u.origin;
 
   ophaalStatus = { bezig: true, totaal: 0, opgehaald: 0, overgeslagen: 0, mislukt: 0, melding: 'Bezig met inloggen…', klaarOp: null };
 
   (async () => {
     try {
+      // De naam mag niet naar een intern/privé adres wijzen (bijv. via DNS-trucs).
+      const adressen = await dns.lookup(host, { all: true });
+      if (!adressen.length || adressen.some((a) => isPriveAdres(a.address))) {
+        throw new Error('Gebruik het openbare https-adres van de oude omgeving.');
+      }
       const sessie = await logInOpOudeOmgeving(basisUrl, (email || '').trim(), wachtwoord || '');
       const namen = benodigdeBestanden();
       ophaalStatus.totaal = namen.length;
@@ -112,12 +167,18 @@ export function startBestandenOphalen({ url, email, wachtwoord }) {
           const antwoord = await fetch(`${basisUrl}/bestanden/${encodeURIComponent(naam)}`, {
             headers: { Cookie: sessie },
             redirect: 'manual',
+            signal: AbortSignal.timeout(30000),
           });
-          if (antwoord.status !== 200) {
+          const lengte = Number(antwoord.headers.get('content-length') || 0);
+          if (antwoord.status !== 200 || lengte > 25 * 1024 * 1024) {
             ophaalStatus.mislukt++;
             continue;
           }
           const data = Buffer.from(await antwoord.arrayBuffer());
+          if (data.length > 25 * 1024 * 1024 || !bestandTypeUitInhoud(data)) {
+            ophaalStatus.mislukt++;
+            continue;
+          }
           fs.mkdirSync(path.dirname(doel), { recursive: true });
           fs.writeFileSync(doel + '.deel', data);
           fs.renameSync(doel + '.deel', doel);
@@ -128,7 +189,8 @@ export function startBestandenOphalen({ url, email, wachtwoord }) {
       }
       ophaalStatus.melding = 'Klaar.';
     } catch (fout) {
-      ophaalStatus.melding = fout.message;
+      // Geen technische details tonen (zou interne netwerkinfo kunnen lekken).
+      ophaalStatus.melding = /^(Inloggen op de oude omgeving|Gebruik het openbare)/.test(fout.message) ? fout.message : 'Ophalen is mislukt. Controleer het adres en probeer het opnieuw.';
       ophaalStatus.fout = true;
     } finally {
       ophaalStatus.bezig = false;

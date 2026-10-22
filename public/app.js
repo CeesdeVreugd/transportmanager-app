@@ -5,8 +5,14 @@ document.addEventListener('click', (e) => {
   if (tr && !e.target.closest('a,button,input,select,label,td.chk')) window.location = tr.getAttribute('data-href');
 });
 document.addEventListener('submit', (e) => {
+  // Een knop met eigen data-confirm (bijv. "Dag verwijderen") is al bevestigd.
+  if (e.submitter && e.submitter.hasAttribute('data-confirm')) return;
   const msg = e.target.getAttribute('data-confirm');
   if (msg && !window.confirm(msg)) e.preventDefault();
+});
+document.addEventListener('click', (e) => {
+  const knop = e.target.closest('button[data-confirm], a[data-confirm]');
+  if (knop && !window.confirm(knop.getAttribute('data-confirm'))) e.preventDefault();
 });
 
 // Menu-dropdowns (details/summary in de topbalk) altijd sluiten zodra je
@@ -938,4 +944,36 @@ document.addEventListener('click', (e) => {
   });
   window.addEventListener('focus', controleer);
   controleer();
+})();
+
+// ---- Beheer → Rechten per functierol (tabbladen per rol, niveaus koppelen) ----
+(function(){
+  var form = document.getElementById('rightsform');
+  if (!form) return;
+  function count(){
+    document.querySelectorAll('[data-count]').forEach(function(el){
+      var p = document.querySelector('[data-panel="'+el.getAttribute('data-count')+'"]');
+      var n = 0; p.querySelectorAll('[data-row]').forEach(function(row){ if (row.querySelector('input:checked')) n++; });
+      el.textContent = n + ' module' + (n === 1 ? '' : 's');
+    });
+  }
+  document.querySelectorAll('.rolebtn').forEach(function(b){
+    b.addEventListener('click', function(){
+      var id = b.getAttribute('data-role');
+      document.querySelectorAll('.rolebtn').forEach(function(x){ x.classList.toggle('active', x === b); });
+      document.querySelectorAll('.rolepanel').forEach(function(p){ p.classList.toggle('hidden', p.getAttribute('data-panel') !== id); });
+      document.getElementById('active_role').value = id;
+    });
+  });
+  form.addEventListener('change', function(e){
+    var cb = e.target; if (!cb.hasAttribute('data-lvl')) return;
+    var lvl = +cb.getAttribute('data-lvl'), row = cb.closest('[data-row]');
+    row.querySelectorAll('input[data-lvl]').forEach(function(o){
+      var l = +o.getAttribute('data-lvl');
+      if (cb.checked && l < lvl) o.checked = true;
+      if (!cb.checked && l > lvl) o.checked = false;
+    });
+    count();
+  });
+  count();
 })();

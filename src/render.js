@@ -49,7 +49,7 @@ export function icoon(naam) {
   return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONEN[naam] || ''}</svg>`;
 }
 
-export const APP_VERSIE = '10.0.0';
+export const APP_VERSIE = '11.0.0';
 
 function kanModule(gebruiker, module) {
   return !!gebruiker && ((gebruiker.rechten || {})[module] || 0) >= 1;
@@ -58,8 +58,9 @@ function kanModule(gebruiker, module) {
 // Menu: groepen met koppen, zoals in WorkPortal. [href, label, icoon, actief-sleutel, module]
 function menuGroepen(gebruiker) {
   const mijnwerk = kanModule(gebruiker, 'mijnwerk');
+  const fin = kanModule(gebruiker, 'overzichten');
   return [
-    [null, [[mijnwerk ? '/chauffeur' : '/planner/dashboard', 'Dashboard', 'dashboard', mijnwerk ? 'dashboard' : 'bedrijfsdashboard', null]]],
+    [null, [[mijnwerk ? '/chauffeur' : fin ? '/planner/dashboard' : '/planner', 'Dashboard', 'dashboard', mijnwerk ? 'dashboard' : 'bedrijfsdashboard', null]]],
     ['Mijn werk', [
       ['/chauffeur/ritopdrachten', 'Ritopdrachten', 'route', 'ritopdrachten', 'mijnwerk'],
       ['/chauffeur/uren', 'Urenregistratie', 'timer', 'urenregistratie', 'mijnwerk'],
@@ -67,7 +68,7 @@ function menuGroepen(gebruiker) {
       ['/chauffeur/meldingen', 'Meldingen & schade', 'waarschuwing', 'meldingen', 'mijnwerk'],
     ]],
     ['Planning', [
-      ...(mijnwerk ? [['/planner/dashboard', 'Bedrijfsdashboard', 'nacalculatie', 'bedrijfsdashboard', 'planning']] : []),
+      ...(mijnwerk ? [['/planner/dashboard', 'Bedrijfsdashboard', 'nacalculatie', 'bedrijfsdashboard', 'overzichten']] : []),
       ['/planner', 'Ritten', 'truck', 'ritten', 'planning'],
     ]],
     ['Overzichten & financiën', [
@@ -124,7 +125,7 @@ function onderbalkHtml(gebruiker, actief) {
   const mijnwerk = kanModule(gebruiker, 'mijnwerk');
   const snel = opties.slice(0, 3);
   const inSnel = snel.some((o) => o[3].includes(actief));
-  const start = mijnwerk ? '/chauffeur' : '/planner/dashboard';
+  const start = mijnwerk ? '/chauffeur' : kanModule(gebruiker, 'overzichten') ? '/planner/dashboard' : '/planner';
   return `<nav class="bottomnav" aria-label="Snelmenu">
   <a href="${start}" class="${actief === 'dashboard' || (!mijnwerk && actief === 'bedrijfsdashboard') ? 'active' : ''}">${icoon('home')}Start</a>
   ${snel.map(([href, label, ico, sleutels]) => `<a href="${href}" class="${sleutels.includes(actief) ? 'active' : ''}">${icoon(ico)}${label}</a>`).join('\n  ')}
@@ -247,5 +248,5 @@ export function statusLabel(status) {
     afgerond: 'Afgerond',
     geannuleerd: 'Geannuleerd',
   };
-  return labels[status] || status;
+  return labels[status] || escapeHtml(status || '');
 }

@@ -42,7 +42,12 @@ export function parseCookies(headerWaarde) {
     if (idx === -1) continue;
     const naam = deel.slice(0, idx).trim();
     const waarde = deel.slice(idx + 1).trim();
-    cookies[naam] = decodeURIComponent(waarde);
+    if (!naam || naam in cookies) continue; // eerste waarde telt (geen overschrijven via dubbele cookies)
+    try {
+      cookies[naam] = decodeURIComponent(waarde);
+    } catch {
+      cookies[naam] = waarde;
+    }
   }
   return cookies;
 }

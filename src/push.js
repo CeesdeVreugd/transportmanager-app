@@ -65,8 +65,26 @@ async function laadWebPush() {
 }
 
 // ---- Abonnementen opslaan/verwijderen ----
+// Alleen echte pushdiensten van de browsermakers (Google/Chrome/Android,
+// Mozilla/Firefox, Apple/Safari, Microsoft/Edge). Zo kan de server nooit
+// gebruikt worden om verzoeken naar willekeurige (interne) adressen te sturen.
+const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|android\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com|push\.apple\.com)$/i;
+export function geldigPushAbonnement(abonnement) {
+  if (!abonnement || typeof abonnement.endpoint !== 'string' || !abonnement.keys) return false;
+  const { p256dh, auth } = abonnement.keys;
+  if (typeof p256dh !== 'string' || typeof auth !== 'string' || p256dh.length > 200 || auth.length > 100) return false;
+  if (!/^[\w-]+=*$/.test(p256dh) || !/^[\w-]+=*$/.test(auth)) return false;
+  if (abonnement.endpoint.length > 1000) return false;
+  try {
+    const u = new URL(abonnement.endpoint);
+    return u.protocol === 'https:' && !u.port && PUSH_HOSTS.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function slaPushAbonnementOp(gebruikerId, abonnement) {
-  if (!abonnement || !abonnement.endpoint || !abonnement.keys) return;
+  if (!geldigPushAbonnement(abonnement)) return false;
   const bestaand = db.prepare('SELECT id FROM push_abonnementen WHERE endpoint = ?').get(abonnement.endpoint);
   if (bestaand) {
     db.prepare('UPDATE push_abonnementen SET gebruiker_id = ?, p256dh = ?, auth = ? WHERE id = ?').run(
@@ -75,16 +93,19 @@ export function slaPushAbonnementOp(gebruikerId, abonnement) {
       abonnement.keys.auth,
       bestaand.id
     );
-    return;
+    return true;
   }
   db.prepare(
     'INSERT INTO push_abonnementen (id, gebruiker_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?, ?)'
   ).run(nieuweId(), gebruikerId, abonnement.endpoint, abonnement.keys.p256dh, abonnement.keys.auth);
+  return true;
 }
 
-export function verwijderPushAbonnement(endpoint) {
+// Met gebruikerId: alleen het eigen abonnement opzeggen.
+export function verwijderPushAbonnement(endpoint, gebruikerId = null) {
   if (!endpoint) return;
-  db.prepare('DELETE FROM push_abonnementen WHERE endpoint = ?').run(endpoint);
+  if (gebruikerId) db.prepare('DELETE FROM push_abonnementen WHERE endpoint = ? AND gebruiker_id = ?').run(endpoint, gebruikerId);
+  else db.prepare('DELETE FROM push_abonnementen WHERE endpoint = ?').run(endpoint);
 }
 
 // ---- Versturen ----
@@ -100,8 +121,12 @@ export async function stuurPushNaarGebruiker(gebruikerId, payload) {
 
   for (const abo of abonnementen) {
     const subscription = { endpoint: abo.endpoint, keys: { p256dh: abo.p256dh, auth: abo.auth } };
+    if (!geldigPushAbonnement(subscription)) {
+      verwijderPushAbonnement(abo.endpoint);
+      continue;
+    }
     try {
-      await webpush.sendNotification(subscription, body);
+      await webpush.sendNotification(subscription, body, { timeout: 10000, TTL: 12 * 3600 });
     } catch (fout) {
       if (fout && (fout.statusCode === 404 || fout.statusCode === 410)) {
         verwijderPushAbonnement(abo.endpoint);

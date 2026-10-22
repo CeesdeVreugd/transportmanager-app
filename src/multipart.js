@@ -1,3 +1,4 @@
+import { schoonVeld } from './beveiliging.js';
 // Minimale multipart/form-data parser — puur met ingebouwde Node-modules,
 // nodig om bestandsuploads (CMR, pakbon, foto's, handtekening) te verwerken
 // zonder externe package zoals 'multer' of 'busboy'.
@@ -71,7 +72,8 @@ function ontleedMultipart(body, boundary) {
             });
           }
         } else {
-          velden[veldNaam] = inhoud.toString('utf8');
+          const tekst = inhoud.toString('utf8');
+          velden[veldNaam] = veldNaam === 'handtekening_data' ? tekst.slice(0, 2_000_000) : schoonVeld(veldNaam, tekst);
         }
       }
     }

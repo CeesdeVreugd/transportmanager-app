@@ -18,6 +18,7 @@ import path from 'node:path';
 import { createHmac, randomBytes, randomInt, pbkdf2Sync, timingSafeEqual } from 'node:crypto';
 import db, { DATA_DIR, appInstelling, nieuweId } from './db.js';
 import { parseCookies } from './auth.js';
+import { clientIp, binnenLimiet, limietBereikt } from './beveiliging.js';
 import { laadRechten, rollenVanGebruiker } from './rechten.js';
 import { verstuurMail, codeMailHtml, mailIngesteld } from './mail.js';
 import { authPagina, escapeHtml } from './render.js';
@@ -95,9 +96,11 @@ function teken(obj) {
   return `${data}.${hashGeheim('login:' + data).slice(0, 32)}`;
 }
 function leesGetekend(waarde) {
-  if (!waarde || !waarde.includes('.')) return null;
+  if (!waarde || typeof waarde !== 'string' || waarde.length > 2000 || !waarde.includes('.')) return null;
   const [data, sig] = waarde.split('.');
-  if (hashGeheim('login:' + data).slice(0, 32) !== sig) return null;
+  const verwacht = Buffer.from(hashGeheim('login:' + data).slice(0, 32));
+  const gegeven = Buffer.from(String(sig || ''));
+  if (gegeven.length !== verwacht.length || !timingSafeEqual(gegeven, verwacht)) return null;
   try {
     const obj = JSON.parse(Buffer.from(data, 'base64url').toString());
     if (obj.tot && obj.tot < Date.now()) return null;
@@ -107,8 +110,13 @@ function leesGetekend(waarde) {
   }
 }
 
+// Alleen een pad binnen de eigen app; geen //host, /\host, schema's of
+// stuurtekens (browsers lezen "/\\evil.nl" als "//evil.nl").
 function veiligeVolgende(doel) {
-  return doel && doel.startsWith('/') && !doel.startsWith('//') ? doel : '/';
+  if (typeof doel !== 'string' || doel.length > 500) return '/';
+  if (!/^\/[^/\\]/.test(doel) && doel !== '/') return '/';
+  if (/[\\\u0000-\u001f\u007f]/.test(doel)) return '/';
+  return doel;
 }
 
 function maskeer(email) {
@@ -342,7 +350,12 @@ export async function behandelInloggen(req, res, url, h) {
     }
     if (methode === 'POST') {
       const v = await h.leesFormulier(req);
-      const email = (v.email || '').trim().toLowerCase();
+      const email = String(v.email || '').trim().toLowerCase().slice(0, 254);
+      // Per IP maximaal 10 aanvragen per kwartier (tegen mail-bombing en uitproberen).
+      if (!binnenLimiet('login:' + clientIp(req), 10, 15 * 60e3)) {
+        html(loginScherm({ email, melding: flash('error', 'Te veel pogingen vanaf dit netwerk. Probeer het over een kwartier opnieuw.') }), 429);
+        return true;
+      }
       const volgende = v.volgende || '';
       const gebruiker = db.prepare('SELECT * FROM gebruikers WHERE lower(email) = ? AND actief = 1').get(email);
       if (gebruiker) {
@@ -389,8 +402,19 @@ export async function behandelInloggen(req, res, url, h) {
     }
     if (methode === 'POST') {
       const v = await h.leesFormulier(req);
-      const ingevuld = String(v.code || '').replace(/\D/g, '');
+      const ingevuld = String(v.code || '').replace(/\D/g, '').slice(0, 6);
+      if (!binnenLimiet('code:' + clientIp(req), 20, 15 * 60e3)) {
+        html(codeScherm({ email: login.email, melding: flash('error', 'Te veel pogingen. Probeer het over een kwartier opnieuw.') }), 429);
+        return true;
+      }
       const gebruiker = db.prepare('SELECT * FROM gebruikers WHERE lower(email) = ? AND actief = 1').get(login.email);
+      // Per account én netwerk maximaal 15 foute codes per dag. Per netwerk, zodat
+      // een vreemde het account van iemand anders niet kan blokkeren.
+      const foutSleutel = `codefout:${gebruiker ? gebruiker.id : login.email}:${clientIp(req)}`;
+      if (limietBereikt(foutSleutel, 15)) {
+        html(codeScherm({ email: login.email, melding: flash('error', 'Te veel onjuiste codes voor dit account. Probeer het morgen opnieuw of neem contact op met de beheerder.') }), 429);
+        return true;
+      }
       const rij = gebruiker
         ? db.prepare('SELECT * FROM login_codes WHERE gebruiker_id = ? AND gebruikt = 0 ORDER BY id DESC LIMIT 1').get(gebruiker.id)
         : null;
@@ -398,8 +422,10 @@ export async function behandelInloggen(req, res, url, h) {
         html(codeScherm({ email: login.email, melding: flash('error', 'Deze code is verlopen of ongeldig. Vraag een nieuwe code aan.') }), 400);
         return true;
       }
-      if (hashGeheim(ingevuld) !== rij.code_hash) {
+      if (!timingSafeEqual(Buffer.from(hashGeheim(ingevuld)), Buffer.from(String(rij.code_hash)).subarray(0, 64)) || ingevuld.length !== 6) {
         db.prepare('UPDATE login_codes SET pogingen = pogingen + 1 WHERE id = ?').run(rij.id);
+        binnenLimiet(foutSleutel, 15, 864e5);
+        if (rij.pogingen + 1 >= MAX_CODE_POGINGEN) logActie(gebruiker, 'Inlogcode geblokkeerd na te veel pogingen', 'gebruiker', gebruiker.id, clientIp(req));
         const over = MAX_CODE_POGINGEN - rij.pogingen - 1;
         html(
           codeScherm({
@@ -503,13 +529,19 @@ export async function behandelInloggen(req, res, url, h) {
     }
     if (methode === 'POST') {
       const v = await h.leesFormulier(req);
-      if (controleerPin(String(v.pin || '').trim(), apparaat.pin_hash)) {
+      if (!binnenLimiet('pin:' + clientIp(req), 30, 15 * 60e3)) {
+        html(pinScherm({ gebruiker, volgende: v.volgende || '', melding: flash('error', 'Te veel pogingen. Probeer het over een kwartier opnieuw.') }), 429);
+        return true;
+      }
+      if (controleerPin(String(v.pin || '').trim().slice(0, 8), apparaat.pin_hash)) {
         h.redirect(res, veiligeVolgende(v.volgende), { 'Set-Cookie': ontgrendel(gebruiker.id, apparaat.id) });
         return true;
       }
       const pogingen = apparaat.pin_pogingen + 1;
       if (pogingen >= MAX_PIN_POGINGEN) {
         db.prepare('UPDATE apparaten SET pin_hash = NULL, geverifieerd_op = NULL, pin_pogingen = 0 WHERE id = ?').run(apparaat.id);
+        db.prepare('DELETE FROM sessies WHERE apparaat_id = ?').run(apparaat.id);
+        logActie(gebruiker, 'Pincode geblokkeerd na te veel pogingen', 'gebruiker', gebruiker.id, clientIp(req));
         h.redirect(res, '/login?ander=1&m=pinfout', {
           'Set-Cookie': cookie(LOGIN_COOKIE, teken({ email: gebruiker.email, tot: Date.now() + 30 * 60e3 }), { maxAge: 1800 }),
         });

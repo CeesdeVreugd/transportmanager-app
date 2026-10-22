@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 10 (10.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 11 (11.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V10.zip
-└── transportmanager-app-V10\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V11.zip
+└── transportmanager-app-V11\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,47 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Beveiliging (vanaf V11)
+
+Na een volledige beveiligingscontrole (oktober 2026) is het volgende ingericht:
+
+- **Inloggen:** e-mailcode + pincode per apparaat; per netwerk maximaal 10
+  code-aanvragen, 20 code-pogingen en 30 pincode-pogingen per kwartier; per
+  account maximaal 15 foute codes per dag; na 5 foute pincodes is het apparaat
+  geblokkeerd (opnieuw e-mailcode nodig). Blokkades staan in het logboek.
+  Doorsturen na het inloggen kan alleen naar een pagina binnen de app.
+- **Browser:** strenge Content-Security-Policy (alleen scripts van de app zelf,
+  geen inline script), HSTS, niet in een frame te tonen, Permissions-Policy.
+  Pagina's en JSON worden niet gecachet.
+- **Formulieren:** elk schrijvend verzoek moet van de eigen site komen
+  (Origin/Sec-Fetch-Site/Referer), anders 403. Alleen GET/HEAD/POST.
+- **Invoer:** datums en tijden worden alleen in het juiste formaat opgeslagen
+  (src/beveiliging.js), alle tekst wordt bij weergave ge-escaped; status van
+  ritten alleen uit een vaste lijst; CSV-export beschermd tegen
+  Excel-formules.
+- **Rechten:** beheerdersaccounts kunnen alleen door een beheerder worden
+  gewijzigd; niemand kan zichzelf rechten geven of een rol toekennen met meer
+  rechten dan hij zelf heeft; rechten per rol, beveiligingsinstellingen,
+  database terugzetten, OneDrive en bestanden ophalen: alleen beheerders.
+  Het ADMIN_EMAIL-adres is gereserveerd. Bedrijfsdashboard en dagstaat vallen
+  onder "Overzichten & financiën". Chauffeurs kunnen dagen die gefactureerd
+  of ouder dan 14 dagen zijn niet meer zelf wijzigen; correcties worden gelogd.
+- **Bestanden:** alleen foto's (JPG/PNG/WEBP/HEIC/GIF) en PDF, gecontroleerd op
+  inhoud; alleen zichtbaar voor de eigenaar of wie Planning/Wagenpark/
+  Chauffeurs mag zien; geserveerd in een sandbox (niet-foto's als download).
+- **Back-ups:** terugzetten controleert eerst of de database heel is en echt
+  een TransportManager-database is. Downloaden wordt gelogd.
+- **Pushmeldingen:** alleen naar de echte pushdiensten van Google, Apple,
+  Mozilla en Microsoft.
+- **Docker:** container draait als gebruiker `node`, bestandssysteem
+  alleen-lezen behalve /data, geen extra Linux-rechten, no-new-privileges,
+  maximaal 200 processen; bij elke build de nieuwste Node 22-image en
+  OS-beveiligingsupdates.
+
+Zorg in Portainer dat **APP_URL** (https), **SECRET_KEY** (minimaal 40
+willekeurige tekens) en de mail (GRAPH_*) zijn ingevuld — zonder mail staan
+inlogcodes in het containerlog.
 
 ## Wat de app allemaal doet
 

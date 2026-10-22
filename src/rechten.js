@@ -110,7 +110,7 @@ export function vereisteVoorPad(pathname, methode) {
   else if (/^\/planner\/(voertuigen|incidenten)(\/|$)/.test(pathname)) module = 'wagenpark';
   else if (/^\/planner\/(klanten|tarieven)(\/|$)/.test(pathname)) module = 'relaties';
   else if (/^\/planner\/chauffeurs(\/|$)/.test(pathname)) module = 'chauffeurs';
-  else if (/^\/planner\/(week-uitdraai|financieel|prijscalculator)(\/|$|\.)/.test(pathname)) module = 'overzichten';
+  else if (/^\/planner\/(dashboard|week-uitdraai|financieel|prijscalculator|dagstaat)(\/|$|\.)/.test(pathname)) module = 'overzichten';
   else if (pathname === '/planner' || pathname.startsWith('/planner/')) module = 'planning';
   if (!module) return null;
 

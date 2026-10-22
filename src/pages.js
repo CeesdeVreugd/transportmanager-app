@@ -5,10 +5,12 @@ function optie(waarde, label, geselecteerd) {
   return `<option value="${escapeHtml(waarde)}"${waarde === geselecteerd ? ' selected' : ''}>${escapeHtml(label)}</option>`;
 }
 
+// Datums worden bij invoer al gecontroleerd; voor de zekerheid tonen we alleen
+// een geldig JJJJ-MM-DD (oude of geïmporteerde data) en anders escaped.
 function formatDatum(iso) {
   if (!iso) return '';
-  const [j, m, d] = iso.split('-');
-  return `${d}-${m}-${j}`;
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : escapeHtml(iso);
 }
 
 export function formatEuro(bedrag) {
@@ -33,12 +35,12 @@ export function pagRittenOverzicht({ ritten, datumFilter }) {
       <td>${r.naam ? `<b>${escapeHtml(r.naam)}</b><br>` : ''}${escapeHtml(plaatsUitAdres(r.ophaal_adres))} → ${escapeHtml(plaatsUitAdres(r.aflever_adres))}${r.aantal_stops > 2 ? ` <span class="badge b-blue">${r.aantal_stops} stops</span>` : ''}</td>
       <td>${escapeHtml(r.chauffeur_naam || 'Niet toegewezen')}</td>
       <td>${escapeHtml(r.kenteken || '—')}</td>
-      <td>${r.afstand_km != null ? `${r.afstand_km} km` : '—'}</td>
+      <td>${r.afstand_km != null ? `${escapeHtml(r.afstand_km)} km` : '—'}</td>
       <td>${r.klantprijs != null ? formatEuro(r.klantprijs) : '—'}</td>
-      <td><span class="badge badge-${r.status}">${statusLabel(r.status)}</span></td>
+      <td><span class="badge badge-${escapeHtml(r.status)}">${statusLabel(r.status)}</span></td>
       <td class="knoppenrij">
         <a href="/planner/ritten/${r.id}/bewerken" class="knop knop-klein">Bewerken</a>
-        <form method="post" action="/planner/ritten/${r.id}/verwijderen" class="inline-form" onsubmit="return confirm('Deze rit verwijderen?')">
+        <form method="post" action="/planner/ritten/${r.id}/verwijderen" class="inline-form" data-confirm="Deze rit verwijderen?">
           <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
         </form>
       </td>
@@ -123,7 +125,7 @@ export function pagRitFormulier({ rit, stops = null, klanten, voertuigen, chauff
         .map((t) => {
           const checked = geselecteerdeTolIds.includes(t.id) ? ' checked' : '';
           return `<label class="tol-optie">
-            <input type="checkbox" name="tol_ids" value="${escapeHtml(t.id)}" data-bedrag="${t.bedrag}"${checked}>
+            <input type="checkbox" name="tol_ids" value="${escapeHtml(t.id)}" data-bedrag="${escapeHtml(t.bedrag)}"${checked}>
             ${escapeHtml(t.omschrijving)} (${formatEuro(t.bedrag)})
           </label>`;
         })
@@ -192,7 +194,7 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
     <h2 style="margin-top:0.5rem;">Route &amp; prijs</h2>
     <div class="form-rij" style="align-items:flex-end;">
       <label>Afstand (km)
-        <input type="number" step="0.1" min="0" name="afstand_km" value="${rit?.afstand_km != null ? rit.afstand_km : ''}">
+        <input type="number" step="0.1" min="0" name="afstand_km" value="${rit?.afstand_km != null ? escapeHtml(rit.afstand_km) : ''}">
       </label>
       <button type="button" class="knop" data-bereken-route${routeBerekeningActief ? '' : ' title="Nog niet ingesteld — zie Tarieven"'}>Bereken automatisch</button>
     </div>
@@ -209,7 +211,7 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
     </div>
 
     <label>Klantprijs (€)
-      <input type="number" step="0.01" min="0" name="klantprijs" value="${rit?.klantprijs != null ? rit.klantprijs : ''}">
+      <input type="number" step="0.01" min="0" name="klantprijs" value="${rit?.klantprijs != null ? escapeHtml(rit.klantprijs) : ''}">
     </label>
 
     <div class="knoppenrij">
@@ -233,7 +235,7 @@ function formatGrootte(bytes) {
 
 function formatDatumTijd(iso) {
   if (!iso) return '—';
-  return iso.replace('T', ' ').slice(0, 16);
+  return escapeHtml(String(iso).replace('T', ' ').slice(0, 16));
 }
 
 function oneDriveStatusBadge(status) {
@@ -301,7 +303,7 @@ export function pagBackups({
       : `<div class="kaart">
     <h2 style="margin-top:0;">OneDrive-koppeling</h2>
     <p class="rit-meta">✓ Gekoppeld. Nieuwe back-ups worden automatisch geüpload naar de map "Back-ups De Vreugd Transport" in OneDrive.</p>
-    <form method="post" action="/planner/backups/onedrive/loskoppelen" class="inline-form" onsubmit="return confirm('OneDrive loskoppelen?')">
+    <form method="post" action="/planner/backups/onedrive/loskoppelen" class="inline-form" data-confirm="OneDrive loskoppelen?">
       <button type="submit" class="knop knop-klein knop-gevaar">Loskoppelen</button>
     </form>
   </div>`;
@@ -347,7 +349,7 @@ function overzettenSectie({ herstelGestart, ophaalStatus, ontbrekendeBestanden }
   }
   <p class="rit-meta"><strong>Stap 1 — Database.</strong> Ga in de oude omgeving naar "Back-ups", klik op "Nu back-uppen" en download de nieuwste back-up (.db). Kies dat bestand hieronder. <strong>Let op:</strong> alle gegevens in déze omgeving worden vervangen (de huidige database wordt eerst nog als "voor-herstel-…" bewaard). Na het terugzetten log je in met je account uit de oude omgeving.</p>
   <form method="post" action="/planner/backups/herstellen" enctype="multipart/form-data" class="inline-form"
-        onsubmit="return confirm('Alle gegevens in deze omgeving vervangen door deze back-up?')">
+        data-confirm="Alle gegevens in deze omgeving vervangen door deze back-up?">
     <input type="file" name="database" accept=".db,.sqlite,application/octet-stream" required>
     <button type="submit" class="knop knop-gevaar">Database terugzetten</button>
   </form>
@@ -400,7 +402,7 @@ export function pagVoertuigen({ voertuigen, fout }) {
       <td>${aandachtBadge(v.aandacht_status)}${v.eerstvolgende_omschrijving ? `<div class="rit-meta">${escapeHtml(v.eerstvolgende_omschrijving)} ${formatDatum(v.eerstvolgende_vervaldatum)}</div>` : ''}</td>
       <td class="knoppenrij">
         <a href="/planner/voertuigen/${v.id}" class="knop knop-klein">Beheren</a>
-        <form method="post" action="/planner/voertuigen/${v.id}/verwijderen" class="inline-form" onsubmit="return confirm('Voertuig verwijderen?')">
+        <form method="post" action="/planner/voertuigen/${v.id}/verwijderen" class="inline-form" data-confirm="Voertuig verwijderen?">
           <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
         </form>
       </td>
@@ -444,7 +446,7 @@ export function pagVoertuigDetail({ voertuig, herinneringen, bezetting, van, tot
       <td>${formatDatum(h.vervaldatum)}</td>
       <td>${aandachtBadge(h.status)}</td>
       <td>
-        <form method="post" action="/planner/voertuigen/${voertuig.id}/herinneringen/${h.id}/verwijderen" class="inline-form" onsubmit="return confirm('Herinnering verwijderen?')">
+        <form method="post" action="/planner/voertuigen/${voertuig.id}/herinneringen/${h.id}/verwijderen" class="inline-form" data-confirm="Herinnering verwijderen?">
           <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
         </form>
       </td>
@@ -520,7 +522,7 @@ export function pagKlanten({ klanten, fout }) {
       <td>${k.aantal_tarieven || 0}</td>
       <td class="knoppenrij">
         <a href="/planner/klanten/${k.id}" class="knop knop-klein">Beheren</a>
-        <form method="post" action="/planner/klanten/${k.id}/verwijderen" class="inline-form" onsubmit="return confirm('Klant verwijderen?')">
+        <form method="post" action="/planner/klanten/${k.id}/verwijderen" class="inline-form" data-confirm="Klant verwijderen?">
           <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
         </form>
       </td>
@@ -591,7 +593,7 @@ export function pagKlantDetail({ klant, tariefafspraken, fout, succes }) {
       <td>${escapeHtml(tariefLabel(t).split(' — ')[1] || '')}</td>
       <td>${t.actief ? 'Actief' : 'Inactief'}</td>
       <td>
-        <form method="post" action="/planner/klanten/${klant.id}/tarieven/${t.id}/verwijderen" class="inline-form" onsubmit="return confirm('Tariefafspraak verwijderen?')">
+        <form method="post" action="/planner/klanten/${klant.id}/tarieven/${t.id}/verwijderen" class="inline-form" data-confirm="Tariefafspraak verwijderen?">
           <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
         </form>
       </td>
@@ -662,10 +664,10 @@ export function pagChauffeurs({ chauffeurs, fout, nieuweInloggegevens, nieuwWach
       <td>${c.actief ? 'Actief' : 'Inactief'}</td>
       <td class="knoppenrij">
         <a href="/planner/chauffeurs/${c.id}/uren" class="knop knop-klein">Uren</a>
-        <form method="post" action="/planner/chauffeurs/${c.id}/apparaten-afmelden" class="inline-form" onsubmit="return confirm('Alle apparaten van ${escapeHtml(c.naam)} afmelden? De chauffeur logt daarna opnieuw in met een e-mailcode en kiest een nieuwe pincode.')">
+        <form method="post" action="/planner/chauffeurs/${c.id}/apparaten-afmelden" class="inline-form" data-confirm="Alle apparaten van ${escapeHtml(c.naam)} afmelden? De chauffeur logt daarna opnieuw in met een e-mailcode en kiest een nieuwe pincode.">
           <button type="submit" class="knop knop-klein">Apparaten afmelden</button>
         </form>
-        <form method="post" action="/planner/chauffeurs/${c.id}/deactiveren" class="inline-form" onsubmit="return confirm('${c.actief ? 'Chauffeur deactiveren' : 'Chauffeur activeren'}?')">
+        <form method="post" action="/planner/chauffeurs/${c.id}/deactiveren" class="inline-form" data-confirm="${c.actief ? 'Chauffeur deactiveren' : 'Chauffeur activeren'}?">
           <button type="submit" class="knop knop-klein">${c.actief ? 'Deactiveren' : 'Activeren'}</button>
         </form>
       </td>
@@ -802,9 +804,9 @@ function taakKaartVoorChauffeur(t, routeDatum) {
   const afgerond = t.status === 'afgerond';
   return `
       <div class="rit-kaart${teLaat ? ' taak-te-laat' : ''}">
-        <div class="rit-meta">#${t.volgorde} · ${TAAK_TYPE_LABEL[t.type] || t.type} · <span class="badge badge-${afgerond ? 'afgerond' : 'gepland'}">${afgerond ? 'Afgerond' : 'Open'}</span>${teLaat ? ' · <strong style="color:var(--kleur-rood);">Tijdvenster verstreken</strong>' : ''}</div>
+        <div class="rit-meta">#${escapeHtml(t.volgorde)} · ${escapeHtml(TAAK_TYPE_LABEL[t.type] || t.type)} · <span class="badge badge-${afgerond ? 'afgerond' : 'gepland'}">${afgerond ? 'Afgerond' : 'Open'}</span>${teLaat ? ' · <strong style="color:var(--kleur-rood);">Tijdvenster verstreken</strong>' : ''}</div>
         <div class="rit-adressen">${escapeHtml(t.adres)}</div>
-        <div class="rit-meta">${t.lading_omschrijving ? escapeHtml(t.lading_omschrijving) + ' · ' : ''}${t.aantal_pallets ? t.aantal_pallets + ' pallet(s) · ' : ''}${t.aantal_colli ? t.aantal_colli + ' colli · ' : ''}${t.gewicht_kg ? t.gewicht_kg + ' kg · ' : ''}${t.laadmeters ? t.laadmeters + ' ldm' : ''}</div>
+        <div class="rit-meta">${t.lading_omschrijving ? escapeHtml(t.lading_omschrijving) + ' · ' : ''}${t.aantal_pallets ? escapeHtml(t.aantal_pallets) + ' pallet(s) · ' : ''}${t.aantal_colli ? escapeHtml(t.aantal_colli) + ' colli · ' : ''}${t.gewicht_kg ? escapeHtml(t.gewicht_kg) + ' kg · ' : ''}${t.laadmeters ? escapeHtml(t.laadmeters) + ' ldm' : ''}</div>
         ${t.tijdvenster_van || t.tijdvenster_tot ? `<div class="rit-meta">Tijdvenster: ${escapeHtml(t.tijdvenster_van || '?')} – ${escapeHtml(t.tijdvenster_tot || '?')}</div>` : ''}
         ${t.telefoonnummer || t.laadnummer ? `<div class="rit-meta">${t.telefoonnummer ? 'Tel: ' + escapeHtml(t.telefoonnummer) + ' · ' : ''}${t.laadnummer ? 'Laadnr: ' + escapeHtml(t.laadnummer) : ''}</div>` : ''}
         ${t.extra_info ? `<div class="rit-meta">${escapeHtml(t.extra_info)}</div>` : ''}
@@ -823,7 +825,9 @@ function datumDelen(iso) {
   return { dag: d.getUTCDate(), maand: MAAND_KORT[d.getUTCMonth()], weekdag: DAG_KORT[(d.getUTCDay() + 6) % 7] };
 }
 function langeDatum(iso) {
-  return new Intl.DateTimeFormat('nl-NL', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${iso}T12:00:00Z`));
+  const d = new Date(`${String(iso).slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return String(iso || '');
+  return new Intl.DateTimeFormat('nl-NL', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(d);
 }
 function weekNummer(iso) {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -940,7 +944,7 @@ export function pagChauffeurDashboard({
       href: '/chauffeur/ritopdrachten',
       titel: `${escapeHtml(r.ophaal_adres)} → ${escapeHtml(r.aflever_adres)}`,
       sub: [r.klant_naam, r.kenteken].filter(Boolean).map(escapeHtml).join(' · ') || 'Rit',
-      badge: `<span class="badge badge-${r.status}">${statusLabel(r.status)}</span>`,
+      badge: `<span class="badge badge-${escapeHtml(r.status)}">${statusLabel(r.status)}</span>`,
     })),
     ...openTaken.map((t) => ({
       datum: t.datum,
@@ -1013,8 +1017,8 @@ function navigatieUrl(adres) {
 }
 function kortDatum(iso) {
   if (!iso) return '';
-  const [, m, d] = iso.split('-').map(Number);
-  return `${d}/${m}`;
+  const g = String(iso).match(/^\d{4}-(\d{2})-(\d{2})/);
+  return g ? `${Number(g[2])}/${Number(g[1])}` : '';
 }
 function tijdIso(iso) {
   if (!iso) return '';
@@ -1096,7 +1100,7 @@ function ritKaartHtml(r, { tab }) {
   return `<section class="card ritkaart${onderweg ? ' is-onderweg' : ''}" id="rit-${r.id}">
   <div class="ritkaart-kop">
     <div class="ritkaart-titel">${titel}</div>
-    <span class="badge badge-${r.status}">${statusLabel(r.status)}</span>
+    <span class="badge badge-${escapeHtml(r.status)}">${statusLabel(r.status)}</span>
   </div>
   <dl class="ritkaart-info">
     <dt>Rit ID</dt><dd>${escapeHtml(r.ritnummer || '—')}</dd>
@@ -1133,7 +1137,8 @@ ${lijst.length ? lijst.map((r) => ritKaartHtml(r, { tab })).join('') : leeg}`;
 }
 
 // ---- Chauffeur: Meldingen (incident/schade melden) ----
-export function pagChauffeurMeldingen({ incidenten = [] }) {
+export function pagChauffeurMeldingen({ incidenten = [], fout = '' }) {
+  const foutHtml = fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : '';
   const rijen = incidenten.length
     ? incidenten
         .map(
@@ -1148,6 +1153,7 @@ export function pagChauffeurMeldingen({ incidenten = [] }) {
   return `
 <h1>Meldingen</h1>
 <p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 0.75rem;">Meld hier een incident of schade — bijvoorbeeld aan het voertuig — dat niet bij één specifieke taak hoort.</p>
+${foutHtml}
 <div class="kaart">
   <form method="post" action="/chauffeur/meldingen/nieuw" enctype="multipart/form-data" class="form" style="max-width:480px;">
     <label>Omschrijving
@@ -1464,7 +1470,7 @@ function volledigeDagFormHtml({ werkdag, opdrachten = [], klanten = [], tariefaf
 
     <div class="dagform-knoppen">
       <button type="submit" class="btn primary">${isNieuw ? 'Dag opslaan' : 'Wijzigingen opslaan'}</button>
-      ${!isNieuw ? `<button type="submit" formaction="${actiePrefix}/verwijderen" class="btn ghost danger" onclick="return confirm('Deze hele dag verwijderen?')">Dag verwijderen</button>` : ''}
+      ${!isNieuw ? `<button type="submit" formaction="${actiePrefix}/verwijderen" class="btn ghost danger" data-confirm="Deze hele dag verwijderen?">Dag verwijderen</button>` : ''}
     </div>
   </form>`;
 }
@@ -1735,15 +1741,17 @@ export function pagWerkdagDetail({
   terugUrl,
   isNieuw = false,
   opgeslagen,
+  bewerkbaar = true,
 }) {
   return `
+${!bewerkbaar ? '<div class="melding">Deze dag is al gefactureerd of te lang geleden om zelf nog te wijzigen. Klopt er iets niet? Vraag de planning om het aan te passen.</div>' : ''}
 <div class="pagehead"><div><h1>${werkdag ? escapeHtml(langeDatum(werkdag.datum)).replace(/^./, (c) => c.toUpperCase()) : 'Nieuwe dag'}</h1><p>Urenregistratie</p></div>
   <a href="${terugUrl}" class="btn sm">← Terug</a>
 </div>
 <div class="dagblok">
   ${werkdagBlokHtml(werkdag, opdrachten, totalen, {
     vandaag: false,
-    bewerkbaar: true,
+    bewerkbaar,
     magTariefZien,
     klanten,
     tariefafspraken,
@@ -1787,7 +1795,7 @@ export function pagTaakDetail({ taak, documenten = [], fout, succes }) {
 
   return `
 <div class="paginakop">
-  <h1>Taak: ${TAAK_TYPE_LABEL[taak.type] || taak.type}</h1>
+  <h1>Taak: ${escapeHtml(TAAK_TYPE_LABEL[taak.type] || taak.type)}</h1>
   <a href="/chauffeur" class="knop">← Terug naar mijn dag</a>
 </div>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
@@ -1795,7 +1803,7 @@ ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
 <div class="kaart">
   <div class="rit-adressen">${escapeHtml(taak.adres)}</div>
   <div class="rit-meta">${taak.klant_naam ? 'Opdrachtgever: ' + escapeHtml(taak.klant_naam) + ' · ' : ''}<span class="badge badge-${afgerond ? 'afgerond' : 'gepland'}">${afgerond ? 'Afgerond' : 'Open'}</span></div>
-  <div class="rit-meta">${taak.lading_omschrijving ? escapeHtml(taak.lading_omschrijving) + ' · ' : ''}${taak.aantal_pallets ? taak.aantal_pallets + ' pallet(s) · ' : ''}${taak.aantal_colli ? taak.aantal_colli + ' colli · ' : ''}${taak.gewicht_kg ? taak.gewicht_kg + ' kg · ' : ''}${taak.laadmeters ? taak.laadmeters + ' ldm' : ''}</div>
+  <div class="rit-meta">${taak.lading_omschrijving ? escapeHtml(taak.lading_omschrijving) + ' · ' : ''}${taak.aantal_pallets ? escapeHtml(taak.aantal_pallets) + ' pallet(s) · ' : ''}${taak.aantal_colli ? escapeHtml(taak.aantal_colli) + ' colli · ' : ''}${taak.gewicht_kg ? escapeHtml(taak.gewicht_kg) + ' kg · ' : ''}${taak.laadmeters ? escapeHtml(taak.laadmeters) + ' ldm' : ''}</div>
   ${taak.tijdvenster_van || taak.tijdvenster_tot ? `<div class="rit-meta">Tijdvenster: ${escapeHtml(taak.tijdvenster_van || '?')} – ${escapeHtml(taak.tijdvenster_tot || '?')}</div>` : ''}
   ${taak.telefoonnummer || taak.laadnummer ? `<div class="rit-meta">${taak.telefoonnummer ? 'Tel: ' + escapeHtml(taak.telefoonnummer) + ' · ' : ''}${taak.laadnummer ? 'Laadnr: ' + escapeHtml(taak.laadnummer) : ''}</div>` : ''}
   ${taak.extra_info ? `<div class="rit-meta">${escapeHtml(taak.extra_info)}</div>` : ''}
@@ -1854,10 +1862,10 @@ export function pagTarieven({
         .map(
           (t) => `<tr>
       <td>${escapeHtml(t.land)}</td>
-      <td>${t.cent_per_km} cent/km</td>
+      <td>${escapeHtml(t.cent_per_km)} cent/km</td>
       <td>${t.actief ? 'Actief' : 'Inactief'}</td>
       <td>
-        <form method="post" action="/planner/tarieven/tolland/${t.id}/verwijderen" class="inline-form" onsubmit="return confirm('Toltarief verwijderen?')">
+        <form method="post" action="/planner/tarieven/tolland/${t.id}/verwijderen" class="inline-form" data-confirm="Toltarief verwijderen?">
           <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
         </form>
       </td>
@@ -1874,7 +1882,7 @@ export function pagTarieven({
       <td>${formatEuro(t.bedrag)}</td>
       <td>${t.actief ? 'Actief' : 'Inactief'}</td>
       <td>
-        <form method="post" action="/planner/tarieven/tol/${t.id}/verwijderen" class="inline-form" onsubmit="return confirm('Toltarief verwijderen?')">
+        <form method="post" action="/planner/tarieven/tol/${t.id}/verwijderen" class="inline-form" data-confirm="Toltarief verwijderen?">
           <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
         </form>
       </td>
@@ -2012,7 +2020,7 @@ export function pagFinancieelOverzicht({ ritten, vanDatum, totDatum, totalen }) 
       <td>${formatDatum(r.datum)}</td>
       <td>${escapeHtml(r.klant_naam || '—')}</td>
       <td>${escapeHtml(r.ophaal_adres)} → ${escapeHtml(r.aflever_adres)}</td>
-      <td>${r.afstand_km != null ? `${r.afstand_km} km` : '—'}</td>
+      <td>${r.afstand_km != null ? `${escapeHtml(r.afstand_km)} km` : '—'}</td>
       <td>${formatEuro(r.kostprijs)}</td>
       <td>${r.klantprijs != null ? formatEuro(r.klantprijs) : '—'}</td>
       <td class="${(r.klantprijs || 0) - r.kostprijs >= 0 ? '' : 'melding-fout'}">${r.klantprijs != null ? formatEuro(r.klantprijs - r.kostprijs) : '—'}</td>
@@ -2537,7 +2545,7 @@ export function pagPrijscalculator({
       <td>${formatEuro(b.totale_kostprijs)}</td>
       <td>${formatEuro(b.voorgestelde_klantprijs)}</td>
       <td>
-        <form method="post" action="/planner/prijscalculator/${b.id}/verwijderen" class="inline-form" onsubmit="return confirm('Berekening verwijderen?')">
+        <form method="post" action="/planner/prijscalculator/${b.id}/verwijderen" class="inline-form" data-confirm="Berekening verwijderen?">
           <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
         </form>
       </td>

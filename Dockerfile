@@ -9,6 +9,10 @@ ENV NODE_ENV=production \
     TZ=Europe/Amsterdam \
     NODE_NO_WARNINGS=1
 
+# Beveiligingsupdates van het besturingssysteem in de image meenemen.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
@@ -16,7 +20,7 @@ RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY . .
 RUN sed -i "s/\r$//" docker-entrypoint.sh && chmod +x docker-entrypoint.sh \
- && mkdir -p /data && chown -R node:node /data /app
+ && mkdir -p /data && chown -R node:node /data
 
 # Niet als root draaien binnen de container.
 USER node

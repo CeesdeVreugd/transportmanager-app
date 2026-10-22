@@ -100,9 +100,10 @@ export function lijstBackups() {
  * "../").
  */
 export function backupBestandPad(bestandsnaam) {
-  const veilig = path.basename(bestandsnaam || '');
+  const veilig = path.basename(String(bestandsnaam || ''));
+  if (!/^[\w.-]+\.db$/.test(veilig) || veilig.startsWith('.')) throw new Error('Ongeldige back-upnaam.');
   const volledig = path.join(BACKUPS_DIR, veilig);
-  if (!volledig.startsWith(BACKUPS_DIR)) {
+  if (!volledig.startsWith(BACKUPS_DIR + path.sep)) {
     throw new Error('Ongeldig back-uppad.');
   }
   return volledig;

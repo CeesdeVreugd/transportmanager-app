@@ -4,14 +4,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import db, { hashWachtwoord, nieuweId, zorgVoorEersteBeheerder, volgendRitnummer } from './db.js';
+import { zetBeveiligingsHeaders, herkomstToegestaan, schoonParams, schoonVeld, binnenLimiet } from './beveiliging.js';
 import { huidigeGebruiker, sessieStatus, behandelInloggen, meldAlleApparatenAf, stuurWelkomstmail, logActie } from './inloggen.js';
-import { kan, vereisteVoorPad, synchroniseerRolKolom } from './rechten.js';
-import { behandelBeheer, beheerTabs } from './beheer.js';
+import { kan, vereisteVoorPad, synchroniseerRolKolom, laadRechten } from './rechten.js';
+import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
 import { berekenAfstandKm, routeBerekeningActief, plaatsBijCoordinaten } from './routing.js';
 import { leesMultipart } from './multipart.js';
-import { slaBestandOp, bestandPad, bestandBestaat } from './opslag.js';
+import { slaBestandOp, bestandPad, bestandBestaat, bestandTypeUitInhoud, UPLOAD_FOUT } from './opslag.js';
 import { emailNotificatiesActief, stuurKlantEmail } from './email.js';
 import { huidigeTijd, huidigeDatum, huidigeDagVanWeek, minutenTussen, addDagen, weekBereikVanDatum, maandBereikVanDatum } from './tijd.js';
 import { pushVapidGeconfigureerd, vapidPublicKey, slaPushAbonnementOp, verwijderPushAbonnement, stuurPushNaarGebruiker } from './push.js';
@@ -81,12 +82,16 @@ function leesBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
     let grootte = 0;
+    let te_groot = false;
     const MAX = 1024 * 1024; // 1MB is ruim genoeg voor deze formulieren
     req.on('data', (chunk) => {
       grootte += chunk.length;
       if (grootte > MAX) {
-        reject(new Error('Body te groot'));
-        req.destroy();
+        // Rest negeren (niet bewaren) en netjes 413 laten antwoorden.
+        if (!te_groot) {
+          te_groot = true;
+          reject(new Error('Body te groot'));
+        }
         return;
       }
       data += chunk;
@@ -100,7 +105,7 @@ async function leesFormulier(req) {
   const contentType = req.headers['content-type'] || '';
   const ruw = await leesBody(req);
   if (contentType.includes('application/x-www-form-urlencoded')) {
-    const params = new URLSearchParams(ruw);
+    const params = schoonParams(new URLSearchParams(ruw));
     const obj = Object.fromEntries(params);
     // Voor velden die meerdere waarden kunnen hebben (bijv. aangevinkte
     // checkboxes met dezelfde 'name'), gaat fromEntries verloren — bewaar
@@ -125,7 +130,7 @@ async function leesJson(req) {
 }
 
 function stuurJson(res, statusCode, data) {
-  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
 
@@ -145,7 +150,7 @@ function redirect(res, locatie, extraHeaders = {}) {
 function serveerStatischBestand(req, res, pathname) {
   const veiligPad = path.normalize(pathname).replace(/^([./\\])+/, '');
   const volledigPad = path.join(PUBLIC_DIR, veiligPad);
-  if (!volledigPad.startsWith(PUBLIC_DIR)) {
+  if (!volledigPad.startsWith(PUBLIC_DIR + path.sep)) {
     stuurHtml(res, 403, 'Verboden');
     return true;
   }
@@ -155,7 +160,9 @@ function serveerStatischBestand(req, res, pathname) {
   const ext = path.extname(volledigPad);
   const contentType = STATISCHE_TYPES[ext] || 'application/octet-stream';
   res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=300' });
-  fs.createReadStream(volledigPad).pipe(res);
+  const stroom = fs.createReadStream(volledigPad);
+  stroom.on('error', () => res.destroy());
+  stroom.pipe(res);
   return true;
 }
 
@@ -631,6 +638,33 @@ function haalWerkdagVoorBewerken(werkdagId, chauffeurIdBeperking) {
   if (!werkdag) return null;
   if (chauffeurIdBeperking && werkdag.chauffeur_id !== chauffeurIdBeperking) return null;
   return werkdag;
+}
+
+// Een chauffeur mag zijn eigen dagen corrigeren, maar niet meer als (een deel
+// van) de dag al gefactureerd is of langer dan 14 dagen geleden is. De
+// planning (module Chauffeurs) kan dat daarna nog wel.
+const CHAUFFEUR_CORRECTIE_DAGEN = 14;
+function chauffeurMagDagWijzigen(werkdag) {
+  if (!werkdag) return false;
+  if (werkdag.gefactureerd) return false;
+  if (db.prepare('SELECT 1 FROM opdrachten WHERE werkdag_id = ? AND gefactureerd = 1').get(werkdag.id)) return false;
+  return String(werkdag.datum) >= correctieGrens();
+}
+function correctieGrens() {
+  const d = new Date(`${vandaagIso()}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - CHAUFFEUR_CORRECTIE_DAGEN);
+  return d.toISOString().slice(0, 10);
+}
+function chauffeurMagDatumInvoeren(datum) {
+  return !!datum && datum >= correctieGrens() && datum <= vandaagIso();
+}
+// Iemand mag een ander account alleen beheren (afmelden, deactiveren,
+// wijzigen, verwijderen) als die ander nergens meer rechten heeft dan hijzelf.
+function magGebruikerBeheren(ik, doel) {
+  if (ik.is_beheerder) return true;
+  if (!doel || doel.is_beheerder || isAdminEmail(doel.email)) return false;
+  const r = laadRechten(doel);
+  return Object.entries(r).every(([m, n]) => n <= ((ik.rechten || {})[m] || 0));
 }
 
 function haalDagregelVoorBewerken(regelId, chauffeurIdBeperking) {
@@ -1554,8 +1588,11 @@ function haalDashboardData(periodeType) {
 }
 
 function csvVeld(waarde) {
-  const tekst = String(waarde ?? '');
-  if (/[;"\n]/.test(tekst)) {
+  let tekst = String(waarde ?? '');
+  // Tegen formule-injectie in Excel: tekst die met = + - @ (of tab/CR) begint
+  // krijgt een apostrof ervoor, zodat Excel het als gewone tekst toont.
+  if (/^[=+\-@\t\r]/.test(tekst)) tekst = "'" + tekst;
+  if (/[;"\n\r]/.test(tekst)) {
     return '"' + tekst.replace(/"/g, '""') + '"';
   }
   return tekst;
@@ -1565,6 +1602,8 @@ function csvGetal(n) {
   return (Number(n) || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+const RIT_STATUSSEN = ['gepland', 'onderweg', 'afgerond', 'geannuleerd'];
+
 const BESTAND_CONTENT_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -1572,29 +1611,36 @@ const BESTAND_CONTENT_TYPES = {
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.pdf': 'application/pdf',
+  '.heic': 'image/heic',
 };
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, `http://${req.headers.host}`);
+    const url = new URL(req.url, 'http://localhost');
+    // Datum-/tijdparameters in de adresregel (?datum=, ?van=, ?tot=) opschonen.
+    for (const k of [...new Set(url.searchParams.keys())]) {
+      const waarden = url.searchParams.getAll(k);
+      const schoon = waarden.map((w) => schoonVeld(k, w));
+      if (schoon.some((w, i) => w !== waarden[i])) {
+        url.searchParams.delete(k);
+        schoon.forEach((w) => url.searchParams.append(k, w));
+      }
+    }
     const { pathname } = url;
     const methode = req.method;
 
-    // Beveiligingsheaders (zoals WorkPortal).
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'same-origin');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    // Beveiligingsheaders: CSP, HSTS, framing, permissies (src/beveiliging.js).
+    zetBeveiligingsHeaders(res, { https: (process.env.APP_URL || '').startsWith('https'), pad: pathname });
 
-    // Formulieren alleen vanaf de eigen site accepteren (bescherming tegen CSRF).
-    if (methode === 'POST' && req.headers.origin) {
-      const host = req.headers['x-forwarded-host'] || req.headers.host;
-      let herkomst = '';
-      try {
-        herkomst = new URL(req.headers.origin).host;
-      } catch {
-        herkomst = '';
-      }
-      if (herkomst !== host) return stuurHtml(res, 403, 'Verzoek geweigerd.');
+    // Alleen GET/HEAD/POST (en OPTIONS) — al het andere weigeren.
+    if (!['GET', 'HEAD', 'POST', 'OPTIONS'].includes(methode)) {
+      res.writeHead(405, { Allow: 'GET, HEAD, POST' });
+      return res.end();
+    }
+
+    // Schrijvende verzoeken alleen vanaf de eigen site (bescherming tegen CSRF).
+    if (!herkomstToegestaan(req, process.env.APP_URL)) {
+      return stuurHtml(res, 403, 'Verzoek geweigerd.');
     }
 
     // Manifest: iOS krijgt het vierkante icoon (anders legt iOS er een glaseffect
@@ -1647,7 +1693,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/') {
       if (!gebruiker) return redirect(res, '/login');
       if (kan(gebruiker, 'mijnwerk')) return redirect(res, '/chauffeur');
-      if (kan(gebruiker, 'planning')) return redirect(res, '/planner/dashboard');
+      if (kan(gebruiker, 'planning')) return redirect(res, kan(gebruiker, 'overzichten') ? '/planner/dashboard' : '/planner');
       return redirect(res, '/account');
     }
 
@@ -1689,14 +1735,41 @@ const server = http.createServer(async (req, res) => {
     if (!gebruiker) return redirect(res, '/login');
 
     // ---- Geüploade bestanden (CMR, pakbon, foto's, handtekening) ----
+    // Alleen voor wie er recht op heeft: planning/wagenpark/chauffeurs (lezen),
+    // of de chauffeur van wie de melding of de taak is.
     const bestandMatch = pathname.match(/^\/bestanden\/([^/]+)$/);
     if (bestandMatch && methode === 'GET') {
-      const naam = decodeURIComponent(bestandMatch[1]);
+      let naam;
+      try {
+        naam = decodeURIComponent(bestandMatch[1]);
+      } catch {
+        return stuurHtml(res, 400, 'Ongeldige naam.');
+      }
+      const magAlles = kan(gebruiker, 'planning') || kan(gebruiker, 'wagenpark') || kan(gebruiker, 'chauffeurs');
+      const vanMij =
+        db.prepare('SELECT 1 FROM incidenten WHERE foto_bestandsnaam = ? AND chauffeur_id = ?').get(naam, gebruiker.id) ||
+        db
+          .prepare(
+            `SELECT 1 FROM taak_documenten d JOIN taken t ON t.id = d.taak_id JOIN routes r ON r.id = t.route_id
+             WHERE d.bestandsnaam = ? AND r.chauffeur_id = ?`
+          )
+          .get(naam, gebruiker.id);
+      if (!magAlles && !vanMij) return stuurHtml(res, 404, 'Bestand niet gevonden.');
       if (!bestandBestaat(naam)) return stuurHtml(res, 404, 'Bestand niet gevonden.');
       const volledigPad = bestandPad(naam);
-      const contentType = BESTAND_CONTENT_TYPES[path.extname(volledigPad).toLowerCase()] || 'application/octet-stream';
-      res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'private, max-age=300' });
-      fs.createReadStream(volledigPad).pipe(res);
+      const ext = path.extname(volledigPad).toLowerCase();
+      const contentType = BESTAND_CONTENT_TYPES[ext] || 'application/octet-stream';
+      const alsFoto = ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Cache-Control': 'private, no-store',
+        // Geen script in geüploade bestanden; niet-foto's als download.
+        'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+        'Content-Disposition': `${alsFoto ? 'inline' : 'attachment'}; filename="${path.basename(volledigPad).replace(/[^\w.-]/g, '_')}"`,
+      });
+      const stroom = fs.createReadStream(volledigPad);
+      stroom.on('error', () => res.destroy());
+      stroom.pipe(res);
       return;
     }
 
@@ -1790,7 +1863,7 @@ const server = http.createServer(async (req, res) => {
           v.klant_id || null,
           v.voertuig_id || null,
           v.chauffeur_id || null,
-          v.status || 'gepland',
+          RIT_STATUSSEN.includes(v.status) ? v.status : 'gepland',
           v.opmerkingen || null,
           (v.naam || '').trim() || null,
           v.start_tijd || null,
@@ -1862,7 +1935,7 @@ const server = http.createServer(async (req, res) => {
             v.klant_id || null,
             v.voertuig_id || null,
             v.chauffeur_id || null,
-            v.status || 'gepland',
+            RIT_STATUSSEN.includes(v.status) ? v.status : 'gepland',
             v.opmerkingen || null,
             (v.naam || '').trim() || null,
             v.start_tijd || null,
@@ -1912,13 +1985,28 @@ const server = http.createServer(async (req, res) => {
         );
       }
 
+      // Back-ups bevatten álle gegevens; downloaden, maken, terugzetten,
+      // bestanden ophalen en OneDrive (los)koppelen: alleen voor beheerders.
+      if (
+        !gebruiker.is_beheerder &&
+        ((methode === 'POST' &&
+          (pathname === '/planner/backups/nu' ||
+            pathname === '/planner/backups/herstellen' ||
+            pathname === '/planner/backups/bestanden-ophalen' ||
+            pathname.startsWith('/planner/backups/onedrive/'))) ||
+          /^\/planner\/backups\/[^/]+\/(download|onedrive-opnieuw)$/.test(pathname))
+      ) {
+        return redirect(res, '/planner/backups?fout=' + encodeURIComponent('Alleen een beheerder kan dit doen.'));
+      }
+
       // ---- Overzetten vanaf de oude omgeving ----
       if (pathname === '/planner/backups/herstellen' && methode === 'POST') {
         let bestanden;
         try {
-          ({ bestanden } = await leesMultipart(req, { maxBytes: 500 * 1024 * 1024 }));
+          ({ bestanden } = await leesMultipart(req, { maxBytes: 250 * 1024 * 1024 }));
           const db_bestand = bestanden.find((b) => b.veld === 'database' && b.data && b.data.length);
           zetDatabaseKlaarVoorHerstel(db_bestand && db_bestand.data);
+          logActie(gebruiker, 'Database teruggezet (herstel gestart)', 'backup');
         } catch (fout) {
           return redirect(res, '/planner/backups?fout=' + encodeURIComponent(fout.message));
         }
@@ -1950,12 +2038,16 @@ const server = http.createServer(async (req, res) => {
         try {
           const bestandNaam = decodeURIComponent(backupDownloadMatch[1]);
           const volledigPad = backupBestandPad(bestandNaam);
-          if (!fs.existsSync(volledigPad)) return stuurHtml(res, 404, 'Back-up niet gevonden.');
+          if (!fs.existsSync(volledigPad) || !fs.statSync(volledigPad).isFile()) return stuurHtml(res, 404, 'Back-up niet gevonden.');
+          logActie(gebruiker, 'Back-up gedownload', 'backup', null, path.basename(volledigPad));
           res.writeHead(200, {
             'Content-Type': 'application/octet-stream',
-            'Content-Disposition': `attachment; filename="${bestandNaam}"`,
+            'Content-Disposition': `attachment; filename="${path.basename(volledigPad)}"`,
+            'Cache-Control': 'no-store',
           });
-          fs.createReadStream(volledigPad).pipe(res);
+          const stroom = fs.createReadStream(volledigPad);
+          stroom.on('error', () => res.destroy());
+          stroom.pipe(res);
           return;
         } catch {
           return stuurHtml(res, 400, 'Ongeldige back-up.');
@@ -2248,6 +2340,9 @@ const server = http.createServer(async (req, res) => {
         if (!v.naam || !v.email) {
           return stuurHtml(res, 400, layout({ titel: 'Chauffeurs', actief: 'chauffeurs', gebruiker, inhoud: pagChauffeurs({ chauffeurs, fout: 'Naam en e-mailadres zijn verplicht.' }) }));
         }
+        if (isAdminEmail(v.email) || !/^[^\s@<>"]+@[^\s@<>"']+\.[^\s@<>"']+$/.test(v.email.trim())) {
+          return stuurHtml(res, 400, layout({ titel: 'Chauffeurs', actief: 'chauffeurs', gebruiker, inhoud: pagChauffeurs({ chauffeurs, fout: 'Dit e-mailadres kan niet worden gebruikt.' }) }));
+        }
         try {
           const id = nieuweId();
           const nieuw = { naam: v.naam.trim(), email: v.email.toLowerCase().trim() };
@@ -2283,7 +2378,8 @@ const server = http.createServer(async (req, res) => {
       const chauffeurDeactiverenMatch = pathname.match(/^\/planner\/chauffeurs\/([^/]+)\/deactiveren$/);
       if (chauffeurDeactiverenMatch && methode === 'POST') {
         const c = db.prepare('SELECT * FROM gebruikers WHERE id = ? AND verwijderd = 0').get(chauffeurDeactiverenMatch[1]);
-        if (c && c.id !== gebruiker.id) {
+        // Alleen chauffeurs (geen planners of beheerders) via dit scherm.
+        if (c && c.id !== gebruiker.id && c.rol === 'chauffeur' && magGebruikerBeheren(gebruiker, c)) {
           db.prepare('UPDATE gebruikers SET actief = ? WHERE id = ?').run(c.actief ? 0 : 1, c.id);
           if (c.actief) meldAlleApparatenAf(c.id); // inactief = direct van al zijn apparaten afgemeld
           logActie(gebruiker, c.actief ? 'Gebruiker uitgeschakeld' : 'Gebruiker geactiveerd', 'gebruiker', c.id, c.naam);
@@ -2296,7 +2392,7 @@ const server = http.createServer(async (req, res) => {
       if (chauffeurAfmeldenMatch && methode === 'POST') {
         const c = db.prepare('SELECT * FROM gebruikers WHERE id = ? AND verwijderd = 0').get(chauffeurAfmeldenMatch[1]);
         const chauffeurs = db.prepare("SELECT * FROM gebruikers WHERE rol = 'chauffeur' AND verwijderd = 0 ORDER BY naam").all();
-        if (!c || c.rol !== 'chauffeur') {
+        if (!c || c.rol !== 'chauffeur' || !magGebruikerBeheren(gebruiker, c)) {
           return stuurHtml(res, 404, layout({ titel: 'Chauffeurs', actief: 'chauffeurs', gebruiker, inhoud: pagChauffeurs({ chauffeurs, fout: 'Chauffeur niet gevonden.' }) }));
         }
         meldAlleApparatenAf(c.id);
@@ -2436,6 +2532,7 @@ const server = http.createServer(async (req, res) => {
 
       // ---- Route automatisch berekenen (gebruikt door het ritformulier) ----
       if (methode === 'POST' && pathname === '/planner/route-berekenen') {
+        if (!binnenLimiet('route:' + gebruiker.id, 60, 10 * 60e3)) return stuurJson(res, 429, { fout: 'Te veel berekeningen achter elkaar. Probeer het zo opnieuw.' });
         const { ophaal_adres, aflever_adres } = await leesJson(req);
         try {
           const afstand_km = await berekenAfstandKm(ophaal_adres, aflever_adres);
@@ -2981,6 +3078,7 @@ const server = http.createServer(async (req, res) => {
       // ---- Ritopdrachten ----
       // Pin-knop "huidige locatie": GPS-coördinaten → plaats/adres.
       if (methode === 'GET' && pathname === '/chauffeur/locatie') {
+        if (!binnenLimiet('locatie:' + gebruiker.id, 30, 10 * 60e3)) return stuurJson(res, 429, { fout: 'Even geduld, probeer het zo opnieuw.' });
         const lat = Number(url.searchParams.get('lat'));
         const lon = Number(url.searchParams.get('lon'));
         if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
@@ -3017,7 +3115,12 @@ const server = http.createServer(async (req, res) => {
         const v = await leesFormulier(req);
         const toegestaneStatussen = ['onderweg', 'afgerond'];
         const rit = db.prepare('SELECT * FROM ritten WHERE id = ? AND chauffeur_id = ?').get(ritId, gebruiker.id);
-        if (rit && toegestaneStatussen.includes(v.status)) {
+        // Alleen vooruit: gepland → onderweg → afgerond (geen dubbele klantmails).
+        const magOvergang =
+          rit &&
+          toegestaneStatussen.includes(v.status) &&
+          ((v.status === 'onderweg' && rit.status === 'gepland') || (v.status === 'afgerond' && ['gepland', 'onderweg'].includes(rit.status)));
+        if (magOvergang) {
           db.prepare("UPDATE ritten SET status = ?, bijgewerkt_op = datetime('now') WHERE id = ?").run(v.status, ritId);
           if (v.status === 'onderweg') {
             maakStopsEchtIndienNodig(rit);
@@ -3062,7 +3165,7 @@ const server = http.createServer(async (req, res) => {
         return stuurHtml(
           res,
           200,
-          layout({ titel: 'Meldingen', actief: 'meldingen', gebruiker, inhoud: pagChauffeurMeldingen({ incidenten }) })
+          layout({ titel: 'Meldingen', actief: 'meldingen', gebruiker, inhoud: pagChauffeurMeldingen({ incidenten, fout: url.searchParams.get('fout') === 'bestand' ? UPLOAD_FOUT : '' }) })
         );
       }
 
@@ -3079,7 +3182,10 @@ const server = http.createServer(async (req, res) => {
         }
         let fotoPad = null;
         const fotoBestand = bestanden.find((b) => b.veld === 'foto' && b.data && b.data.length);
-        if (fotoBestand) fotoPad = slaBestandOp(fotoBestand.data, fotoBestand.bestandsnaam);
+        if (fotoBestand) {
+          if (!bestandTypeUitInhoud(fotoBestand.data)) return redirect(res, '/chauffeur/meldingen?fout=bestand');
+          fotoPad = slaBestandOp(fotoBestand.data, fotoBestand.bestandsnaam);
+        }
         const werkdag = haalWerkdagVanVandaag(gebruiker.id);
         db.prepare('INSERT INTO incidenten (id, werkdag_id, chauffeur_id, omschrijving, foto_bestandsnaam) VALUES (?, ?, ?, ?, ?)').run(
           nieuweId(),
@@ -3145,6 +3251,10 @@ const server = http.createServer(async (req, res) => {
               standaardBeginplaats: werkdag ? null : haalLaatsteEindplaats(gebruiker.id),
               actiePrefix: '/chauffeur/uren',
               opgeslagen: url.searchParams.get('succes') === '1',
+              fout:
+                url.searchParams.get('fout') === 'vergrendeld'
+                  ? 'Deze dag is al gefactureerd en kan niet meer worden gewijzigd. Vraag de planning om het aan te passen.'
+                  : '',
             }),
           })
         );
@@ -3159,15 +3269,21 @@ const server = http.createServer(async (req, res) => {
             titel: 'Dag toevoegen',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: pagWerkdagNieuw({ klanten, actiePrefix: '/chauffeur/uren', terugUrl: '/chauffeur/uren' }),
+            inhoud: pagWerkdagNieuw({
+              klanten,
+              actiePrefix: '/chauffeur/uren',
+              terugUrl: '/chauffeur/uren',
+              fout: url.searchParams.get('fout') === 'datum' ? `Kies een datum van vandaag of maximaal ${CHAUFFEUR_CORRECTIE_DAGEN} dagen geleden.` : '',
+            }),
           })
         );
       }
 
       if (methode === 'POST' && pathname === '/chauffeur/uren/nieuw') {
         const v = await leesFormulier(req);
-        if (!v.datum) return redirect(res, '/chauffeur/uren/nieuw');
+        if (!chauffeurMagDatumInvoeren(v.datum)) return redirect(res, '/chauffeur/uren/nieuw?fout=datum');
         const id = maakWerkdagCompleetAan(gebruiker.id, v, { magTarief: false });
+        logActie(gebruiker, 'Dag achteraf ingevoerd', 'werkdag', id, v.datum);
         return redirect(res, `/chauffeur/uren/${id}?succes=1`);
       }
 
@@ -3244,13 +3360,18 @@ const server = http.createServer(async (req, res) => {
       if (methode === 'POST' && pathname === '/chauffeur/uren/bijwerken') {
         const werkdag = haalWerkdagVanVandaag(gebruiker.id);
         const v = await leesFormulier(req);
-        if (werkdag) slaVolledigeDagOp(werkdag.id, v, { magTarief: false });
+        if (!chauffeurMagDagWijzigen(werkdag)) return redirect(res, '/chauffeur/uren?fout=vergrendeld');
+        slaVolledigeDagOp(werkdag.id, v, { magTarief: false });
+        logActie(gebruiker, 'Dag gecorrigeerd', 'werkdag', werkdag.id, werkdag.datum);
         return redirect(res, '/chauffeur/uren?succes=1');
       }
 
       if (methode === 'POST' && pathname === '/chauffeur/uren/verwijderen') {
         const werkdag = haalWerkdagVanVandaag(gebruiker.id);
-        if (werkdag) db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+        if (chauffeurMagDagWijzigen(werkdag)) {
+          db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+          logActie(gebruiker, 'Dag verwijderd', 'werkdag', werkdag.id, werkdag.datum);
+        }
         return redirect(res, '/chauffeur/uren');
       }
 
@@ -3291,7 +3412,7 @@ const server = http.createServer(async (req, res) => {
         const regel = werkdag
           ? db.prepare('SELECT * FROM dagregels WHERE id = ? AND werkdag_id = ?').get(stopBijwerkenMatch[1], werkdag.id)
           : null;
-        if (regel) {
+        if (regel && chauffeurMagDagWijzigen(werkdag)) {
           const v = await leesFormulier(req);
           werkDagregelBij(regel.id, {
             plaats: v.plaats,
@@ -3309,7 +3430,7 @@ const server = http.createServer(async (req, res) => {
       // "hele dag opslaan"-route hierboven).
       if (methode === 'POST' && pathname === '/chauffeur/uren/ritnummer') {
         const werkdag = haalWerkdagVanVandaag(gebruiker.id);
-        if (werkdag) {
+        if (chauffeurMagDagWijzigen(werkdag)) {
           const v = await leesFormulier(req);
           db.prepare('UPDATE werkdagen SET ritnummer = ?, opmerkingen = ? WHERE id = ?').run(
             (v.ritnummer || '').trim() || null,
@@ -3323,7 +3444,10 @@ const server = http.createServer(async (req, res) => {
       const werkdagVerwijderenMatch = pathname.match(/^\/chauffeur\/uren\/([^/]+)\/verwijderen$/);
       if (werkdagVerwijderenMatch && methode === 'POST') {
         const werkdag = haalWerkdagVoorBewerken(werkdagVerwijderenMatch[1], gebruiker.id);
-        if (werkdag) db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+        if (chauffeurMagDagWijzigen(werkdag)) {
+          db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+          logActie(gebruiker, 'Dag verwijderd', 'werkdag', werkdag.id, werkdag.datum);
+        }
         return redirect(res, '/chauffeur/uren');
       }
 
@@ -3331,7 +3455,11 @@ const server = http.createServer(async (req, res) => {
       if (werkdagBijwerkenMatch && methode === 'POST') {
         const werkdag = haalWerkdagVoorBewerken(werkdagBijwerkenMatch[1], gebruiker.id);
         const v = await leesFormulier(req);
-        if (werkdag) slaVolledigeDagOp(werkdag.id, v, { magTarief: false });
+        if (werkdag && !chauffeurMagDagWijzigen(werkdag)) return redirect(res, `/chauffeur/uren/${werkdag.id}`);
+        if (werkdag) {
+          slaVolledigeDagOp(werkdag.id, v, { magTarief: false });
+          logActie(gebruiker, 'Dag gecorrigeerd', 'werkdag', werkdag.id, werkdag.datum);
+        }
         return redirect(
           res,
           werkdag && werkdag.datum === vandaagIso() ? '/chauffeur/uren?succes=1' : `/chauffeur/uren/${werkdagBijwerkenMatch[1]}?succes=1`
@@ -3360,6 +3488,7 @@ const server = http.createServer(async (req, res) => {
               magTariefZien: false,
               actiePrefix: `/chauffeur/uren/${werkdag.id}`,
               terugUrl: '/chauffeur/uren',
+              bewerkbaar: chauffeurMagDagWijzigen(werkdag),
               opgeslagen: url.searchParams.get('succes') === '1',
             }),
           })
@@ -3369,13 +3498,13 @@ const server = http.createServer(async (req, res) => {
       // ---- Push-abonnement (voor pushmeldingen) ----
       if (methode === 'POST' && pathname === '/chauffeur/push/abonneren') {
         const abonnement = await leesJson(req);
-        slaPushAbonnementOp(gebruiker.id, abonnement);
+        if (!slaPushAbonnementOp(gebruiker.id, abonnement)) return stuurJson(res, 400, { fout: 'Ongeldig abonnement.' });
         return stuurJson(res, 200, { ok: true });
       }
 
       if (methode === 'POST' && pathname === '/chauffeur/push/opzeggen') {
         const { endpoint } = await leesJson(req);
-        verwijderPushAbonnement(endpoint);
+        verwijderPushAbonnement(typeof endpoint === 'string' ? endpoint : '', gebruiker.id);
         return stuurJson(res, 200, { ok: true });
       }
 
@@ -3393,11 +3522,16 @@ const server = http.createServer(async (req, res) => {
         const taakId = taakAfrondenMatch[1];
         const taak = haalTaakVoorChauffeur(taakId, gebruiker.id);
         if (!taak) return stuurHtml(res, 404, 'Taak niet gevonden.');
+        if (taak.status === 'afgerond') return redirect(res, '/chauffeur/ritopdrachten');
 
         let velden = {};
         let bestanden = [];
         try {
           ({ velden, bestanden } = await leesMultipart(req));
+          // Eerst alles controleren, pas daarna iets opslaan.
+          for (const b of bestanden) {
+            if (b.data && b.data.length && !bestandTypeUitInhoud(b.data)) throw new Error(UPLOAD_FOUT);
+          }
         } catch (fout) {
           const documenten = db.prepare('SELECT * FROM taak_documenten WHERE taak_id = ? ORDER BY aangemaakt_op').all(taak.id);
           return stuurHtml(
@@ -3419,7 +3553,13 @@ const server = http.createServer(async (req, res) => {
         if (velden.handtekening_data && velden.handtekening_data.startsWith('data:image')) {
           const base64 = velden.handtekening_data.split(',')[1];
           if (base64) {
-            const pad = slaBestandOp(Buffer.from(base64, 'base64'), 'handtekening.png');
+            let pad = null;
+            try {
+              pad = slaBestandOp(Buffer.from(base64, 'base64'), 'handtekening.png');
+            } catch {
+              pad = null;
+            }
+            if (pad)
             db.prepare('INSERT INTO taak_documenten (id, taak_id, type, bestandsnaam) VALUES (?, ?, ?, ?)').run(
               nieuweId(),
               taakId,
@@ -3437,11 +3577,11 @@ const server = http.createServer(async (req, res) => {
             fotoSchadePad
           );
         }
-        db.prepare("UPDATE taken SET status = 'afgerond', afgerond_op = datetime('now'), chauffeur_opmerking = ? WHERE id = ?").run(
-          velden.chauffeur_opmerking || null,
-          taakId
-        );
-        if (taak.type === 'lossen' && taak.klant_email) {
+        // Atomair: alleen de eerste afronding telt (en stuurt de klantmail).
+        const afgerondNu = db
+          .prepare("UPDATE taken SET status = 'afgerond', afgerond_op = datetime('now'), chauffeur_opmerking = ? WHERE id = ? AND status != 'afgerond'")
+          .run(velden.chauffeur_opmerking || null, taakId).changes;
+        if (afgerondNu && taak.type === 'lossen' && taak.klant_email) {
           const onderwerp = 'Uw zending is afgeleverd';
           const tekst = `Beste ${taak.klant_naam || 'klant'},\n\nUw zending op adres ${taak.adres} is afgeleverd.\n\nMet vriendelijke groet,\n${branding.bedrijfsnaam}`;
           stuurKlantEmail({ naar: taak.klant_email, onderwerp, tekst }).catch(() => {});
@@ -3452,10 +3592,21 @@ const server = http.createServer(async (req, res) => {
 
     stuurHtml(res, 404, layout({ titel: 'Niet gevonden', gebruiker, inhoud: '<h1>Pagina niet gevonden</h1>' }));
   } catch (fout) {
+    if (fout && fout.message === 'Body te groot') {
+      if (!res.headersSent) stuurHtml(res, 413, '<h1>Te groot</h1><p>Het verzoek is te groot.</p>');
+      return;
+    }
     console.error('Serverfout:', fout);
-    stuurHtml(res, 500, '<h1>Er ging iets mis</h1><p>Probeer het opnieuw.</p>');
+    if (!res.headersSent) stuurHtml(res, 500, '<h1>Er ging iets mis</h1><p>Probeer het opnieuw.</p>');
   }
 });
+
+// Tegen trage/hangende verbindingen (slowloris): headers binnen 20 s, het hele
+// verzoek binnen 10 min (grote back-up-uploads), lege keep-alive na 65 s.
+server.headersTimeout = 20_000;
+server.requestTimeout = 10 * 60_000;
+server.keepAliveTimeout = 65_000;
+server.maxHeadersCount = 100;
 
 zorgVoorEersteBeheerder();
 

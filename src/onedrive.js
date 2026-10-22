@@ -32,8 +32,14 @@ function schrijfTokenBestand(refreshToken) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(
     TOKEN_BESTAND,
-    JSON.stringify({ refresh_token: refreshToken, bijgewerkt_op: new Date().toISOString() }, null, 2)
+    JSON.stringify({ refresh_token: refreshToken, bijgewerkt_op: new Date().toISOString() }, null, 2),
+    { mode: 0o600 }
   );
+  try {
+    fs.chmodSync(TOKEN_BESTAND, 0o600);
+  } catch {
+    /* geen rechten om te wijzigen */
+  }
 }
 
 export function oneDriveGekoppeld() {

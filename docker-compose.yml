@@ -3,13 +3,26 @@
 # Vul de environment variables in de Portainer-UI in (zie .env.example / README).
 services:
   transportmanager-app:
-    build: .
+    build:
+      context: .
+      # Bij elke (her)bouw de nieuwste Node 22-basisimage ophalen (beveiligingsupdates).
+      pull: true
     # Image wordt op de server zelf gebouwd; niet ophalen van Docker Hub
     pull_policy: build
     container_name: transportmanager-app
     restart: unless-stopped
     mem_limit: ${TM_MEM_LIMIT:-1g}
     memswap_limit: ${TM_MEM_LIMIT:-1g}
+    # Afscherming: alleen /data is schrijfbaar, geen extra Linux-rechten,
+    # geen rechten-ophoging, begrensd aantal processen.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
     environment:
       APP_URL: ${APP_URL:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
