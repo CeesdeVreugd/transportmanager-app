@@ -1,0 +1,1396 @@
+// Facturatie (vanaf V12): verkoopfacturen en grootboek.
+//
+// Werkwijze
+//  1. Vrijgeven – afgeronde ritten en uren (opdrachten van werkdagen) worden
+//     door de planning of de administratie "vrijgegeven voor facturatie".
+//  2. Factuur maken – per klant wordt van alles wat vrijgegeven is een
+//     conceptfactuur gemaakt. Regels zijn aan te passen, los toe te voegen of
+//     te verwijderen (de rit/uren gaan dan terug naar "vrijgegeven").
+//  3. Goedkeuren (instelbaar) – zijn er goedkeurders ingesteld, dan gaat de
+//     factuur pas de deur uit als iedereen hem heeft goedgekeurd.
+//  4. Versturen – de app kent het factuurnummer toe (jaar + volgnummer,
+//     bijv. 20260001), maakt de PDF en het UBL-bestand, mailt beide naar de
+//     klant (vanaf het ingestelde postvak, bijv. administratie@) en apart naar
+//     de verkoopfactuur-inbox van Reeleezee, waar de boekhouder hem boekt.
+//  5. Betaald / crediteren – betaling wordt in de app afgevinkt; een
+//     creditfactuur draait (een deel van) een factuur terug.
+//
+// Statussen: concept → ter_goedkeuring → definitief → verstuurd → betaald.
+// "definitief" = nummer en PDF zijn er, maar versturen is (nog) niet gelukt.
+import fs from 'node:fs';
+import path from 'node:path';
+import db, { DATA_DIR, nieuweId, appInstelling, zetAppInstelling } from './db.js';
+import { escapeHtml as e, icoon } from './render.js';
+import { kan, laadRechten, LEZEN, BEWERKEN, BEHEER } from './rechten.js';
+import { logActie } from './inloggen.js';
+import { stuurPushNaarGebruiker } from './push.js';
+import { verstuurMailMetBijlagen, mailIngesteld } from './mail.js';
+import { maakFactuurPdf, maakFactuurUbl, berekenTotalen, BTW, euro, rond } from './factuurdocument.js';
+import { huidigeDatum } from './tijd.js';
+import branding from './branding.js';
+
+const FACTUREN_DIR = path.join(DATA_DIR, 'facturen');
+
+// ---------------------------------------------------------------- instellingen
+const STANDAARD = {
+  bedrijf_naam: branding.bedrijfsnaam,
+  betaaltermijn: '30',
+  afzender: 'administratie@devreugd-dt.nl',
+  mail_onderwerp: 'Factuur {nummer} – {bedrijf}',
+  mail_tekst:
+    'Geachte heer/mevrouw,\n\nIn de bijlage vindt u factuur {nummer} van {bedrijf} voor een bedrag van {bedrag}, te voldoen vóór {vervaldatum}.\n\nHeeft u vragen over deze factuur? Beantwoord dan gerust deze e-mail.\n\nMet vriendelijke groet,',
+  credit_onderwerp: 'Creditfactuur {nummer} – {bedrijf}',
+  credit_tekst: 'Geachte heer/mevrouw,\n\nIn de bijlage vindt u creditfactuur {nummer} van {bedrijf} voor een bedrag van {bedrag}.\n\nMet vriendelijke groet,',
+};
+export function inst(sleutel) {
+  const w = appInstelling(`fact_${sleutel}`);
+  return w !== null && w !== undefined && w !== '' ? w : STANDAARD[sleutel] ?? '';
+}
+function bedrijf() {
+  const b = {};
+  for (const k of ['naam', 'adres', 'postcode', 'plaats', 'telefoon', 'email', 'website', 'kvk', 'btw', 'iban', 'bic']) b[k] = inst(`bedrijf_${k}`);
+  b.land = 'NL';
+  return b;
+}
+function goedkeurderIds() {
+  const ids = String(inst('goedkeurders') || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!ids.length) return [];
+  const actief = new Set(
+    db.prepare(`SELECT id FROM gebruikers WHERE actief = 1 AND verwijderd = 0 AND id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.id)
+  );
+  return ids.filter((id) => actief.has(id));
+}
+function splitsAdressen(t) {
+  return String(t || '')
+    .split(/[;,\s]+/)
+    .map((s) => s.trim())
+    .filter((s) => /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(s));
+}
+
+// ---------------------------------------------------------------- hulpjes
+const r2 = (n) => rond(n);
+function getal(v, std = 0) {
+  const t = String(v ?? '').trim();
+  if (!t) return std;
+  // "1.250" (duizendtal) en "1.250,50" → 1250 / 1250.5; "47.5" en "47,5" → 47.5
+  const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t);
+  return Number.isFinite(n) ? n : std;
+}
+function datumNl(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+}
+function plusDagen(iso, n) {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function grootboekOpNummer(nummer) {
+  return db.prepare('SELECT * FROM grootboekrekeningen WHERE nummer = ?').get(String(nummer)) || null;
+}
+const STATUS = {
+  concept: ['Concept', ''],
+  ter_goedkeuring: ['Ter goedkeuring', 'b-warn'],
+  definitief: ['Niet verstuurd', 'b-bad'],
+  verstuurd: ['Open', 'b-blue'],
+  betaald: ['Betaald', 'b-ok'],
+};
+function statusBadge(f) {
+  let [label, cls] = STATUS[f.status] || [f.status, ''];
+  if (f.soort === 'credit' && f.status === 'verstuurd') {
+    label = 'Verstuurd';
+    cls = 'b-ok';
+  } else if (f.status === 'verstuurd' && f.vervaldatum && f.vervaldatum < huidigeDatum()) {
+    label = 'Vervallen';
+    cls = 'b-bad';
+  }
+  return `<span class="badge ${cls}">${e(label)}</span>`;
+}
+function factuurTitel(f) {
+  const soort = f.soort === 'credit' ? 'Creditfactuur' : 'Factuur';
+  return f.nummer ? `${soort} ${f.nummer}` : `${soort} (concept)`;
+}
+function log(f, gebruiker, actie, details = null) {
+  db.prepare('INSERT INTO factuur_log (factuur_id, gebruiker_id, wie, actie, details, op) VALUES (?, ?, ?, ?, ?, ?)').run(
+    f.id || f,
+    gebruiker ? gebruiker.id : null,
+    gebruiker ? gebruiker.naam : 'Systeem',
+    actie,
+    details,
+    new Date().toISOString()
+  );
+}
+function flash(url) {
+  const ok = url.searchParams.get('ok');
+  const fout = url.searchParams.get('fout');
+  return `${ok ? `<div class="flash ok">${e(ok)}</div>` : ''}${fout ? `<div class="flash error">${e(fout)}</div>` : ''}`;
+}
+function tabs(actief, gebruiker) {
+  const t = [
+    ['/facturatie', 'Facturen', 'facturen', LEZEN],
+    ['/facturatie/vrijgeven', 'Vrijgeven', 'vrijgeven', LEZEN],
+    ['/facturatie/grootboek', 'Grootboek', 'grootboek', LEZEN],
+    ['/facturatie/instellingen', 'Instellingen', 'instellingen', BEHEER],
+  ].filter(([, , , n]) => kan(gebruiker, 'facturatie', n));
+  return `<div class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === actief ? 'active' : ''}">${l}</a>`).join('')}</div>`;
+}
+
+/** Btw-nummer normaliseren (hoofdletters, zonder spaties/punten); null als ongeldig. */
+export function normaliseerBtw(w) {
+  const t = String(w || '').toUpperCase().replace(/[\s.\-]/g, '');
+  if (!t) return '';
+  return /^[A-Z]{2}[0-9A-Z]{2,13}$/.test(t) ? t : null;
+}
+
+// ---------------------------------------------------------------- klant
+export const BTW_REGELINGEN = [
+  ['nl', 'Nederland – btw volgens grootboek (meestal 21%)'],
+  ['verlegd', 'Btw verlegd (EU-ondernemer of verleggingsregeling)'],
+  ['buitenland', 'Buiten de EU – 0%'],
+];
+function btwCodeVoorKlant(klant, standaard = 'hoog') {
+  if (klant && klant.btw_regeling === 'verlegd') return 'verlegd';
+  if (klant && klant.btw_regeling === 'buitenland') return 'nul';
+  return standaard;
+}
+function klantVoorFactuur(f) {
+  if (f.klant_snapshot) {
+    try {
+      return JSON.parse(f.klant_snapshot);
+    } catch {
+      /* val terug op de huidige gegevens */
+    }
+  }
+  return db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id) || { naam: 'Onbekende klant' };
+}
+
+// ---------------------------------------------------------------- bronnen → regels
+// "Industrieweg 24A, 2921 LB Krimpen aan den IJssel" → "Krimpen aan den IJssel".
+function plaatsUitAdres(adres) {
+  const delen = String(adres || '').split(',').map((d) => d.trim()).filter(Boolean);
+  if (delen.length < 2) return String(adres || '');
+  return delen[delen.length - 1].replace(/^\d{4}\s?[A-Z]{2}\s+/i, '') || String(adres || '');
+}
+function ritRegels(rit, klant) {
+  const gb = grootboekOpNummer('8000');
+  const traject = `${plaatsUitAdres(rit.ophaal_adres)} → ${plaatsUitAdres(rit.aflever_adres)}${rit.afstand_km ? `, ${Math.round(rit.afstand_km)} km` : ''}`;
+  return [
+    {
+      datum: rit.datum,
+      omschrijving: `Rit ${rit.ritnummer || ''}${rit.naam ? ` – ${rit.naam}` : ''} (${traject})`.replace('Rit  ', 'Rit '),
+      aantal: 1,
+      eenheid: 'rit',
+      prijs: r2(rit.klantprijs || 0),
+      btw_code: btwCodeVoorKlant(klant, gb ? gb.btw_code : 'hoog'),
+      grootboek_id: gb ? gb.id : null,
+      bron_type: 'rit',
+      bron_id: rit.id,
+    },
+  ];
+}
+
+/**
+ * Regels voor een opdracht (uren van een werkdag), volgens de tariefafspraak.
+ * info komt van server.js (opdrachtFactuurInfo): uren, km, pallets, tarief.
+ */
+function opdrachtRegels(info, klant) {
+  const regels = [];
+  const gbUren = grootboekOpNummer('8020');
+  const gbVervoer = grootboekOpNummer('8000');
+  const gbTol = grootboekOpNummer('8030');
+  const traject = [info.start_plaats, info.eind_plaats].filter(Boolean);
+  const basis = `${info.chauffeur_naam || 'chauffeur'}${traject.length ? ` (${traject[0] === traject[1] ? traject[0] : traject.join(' → ')}${info.km ? `, ${Math.round(info.km)} km` : ''})` : ''}`;
+  const t = info.tarief;
+  const uren = r2(info.uren);
+  const km = r2(info.km);
+  const nieuw = (omschrijving, aantal, eenheid, prijs, gb) => ({
+    datum: info.datum,
+    omschrijving,
+    aantal,
+    eenheid,
+    prijs: r2(prijs),
+    btw_code: btwCodeVoorKlant(klant, gb ? gb.btw_code : 'hoog'),
+    grootboek_id: gb ? gb.id : null,
+    bron_type: 'opdracht',
+    bron_id: info.id,
+  });
+  if (!t || !t.type) regels.push(nieuw(`Uren ${basis}`, uren, 'uur', 0, gbUren));
+  else if (t.type === 'vast_per_rit') regels.push(nieuw(`${t.naam || 'Vaste prijs'} – ${basis}`, 1, 'rit', t.tarief_vast || 0, gbVervoer));
+  else if (t.type === 'per_uur') regels.push(nieuw(`Uren ${basis}`, uren, 'uur', t.tarief_per_uur || 0, gbUren));
+  else if (t.type === 'per_km') regels.push(nieuw(`Kilometers ${basis}`, km, 'km', t.tarief_per_km || 0, gbVervoer));
+  else if (t.type === 'per_uur_en_km') {
+    regels.push(nieuw(`Uren ${basis}`, uren, 'uur', t.tarief_per_uur || 0, gbUren));
+    regels.push(nieuw(`Kilometers ${basis}`, km, 'km', t.tarief_per_km || 0, gbVervoer));
+  } else if (t.type === 'per_pallet') regels.push(nieuw(`Pallets ${basis}`, info.pallets || 0, 'pallet', t.tarief_per_pallet || 0, gbVervoer));
+  else regels.push(nieuw(`Uren ${basis}`, uren, 'uur', 0, gbUren));
+  if (info.tolkosten > 0) regels.push(nieuw(`Tol – ${basis}`, 1, '', info.tolkosten, gbTol));
+  return regels;
+}
+
+function regelBedrag(regels) {
+  return r2(regels.reduce((s, r) => s + r2(r.aantal * r.prijs), 0));
+}
+
+// Wat er per klant klaarstaat (vrijgegeven, nog niet op een factuur).
+function klaarPerKlant(h) {
+  const perKlant = new Map();
+  const ritten = db
+    .prepare(
+      `SELECT r.*, k.naam AS klant_naam FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
+       WHERE r.factuur_status = 'vrijgegeven' AND r.status = 'afgerond' ORDER BY r.datum`
+    )
+    .all();
+  const opdrachten = db
+    .prepare(
+      `SELECT o.id, o.klant_id, k.naam AS klant_naam FROM opdrachten o LEFT JOIN klanten k ON k.id = o.klant_id
+       WHERE o.factuur_status = 'vrijgegeven' AND o.status = 'afgerond'`
+    )
+    .all();
+  const groep = (id, naam) => {
+    if (!perKlant.has(id || '')) perKlant.set(id || '', { klant_id: id, klant_naam: naam || 'Zonder klant', ritten: 0, opdrachten: 0, bedrag: 0, zonderPrijs: 0 });
+    return perKlant.get(id || '');
+  };
+  const klanten = new Map(db.prepare('SELECT * FROM klanten').all().map((k) => [k.id, k]));
+  for (const r of ritten) {
+    const g = groep(r.klant_id, r.klant_naam);
+    g.ritten++;
+    g.bedrag += r2(r.klantprijs || 0);
+    if (!r.klantprijs) g.zonderPrijs++;
+  }
+  for (const o of opdrachten) {
+    const g = groep(o.klant_id, o.klant_naam);
+    g.opdrachten++;
+    const regels = opdrachtRegels(h.opdrachtFactuurInfo(o.id), klanten.get(o.klant_id));
+    g.bedrag += regelBedrag(regels);
+    if (regels.some((r) => !r.prijs)) g.zonderPrijs++;
+  }
+  return [...perKlant.values()].map((g) => ({ ...g, bedrag: r2(g.bedrag) })).sort((a, b) => a.klant_naam.localeCompare(b.klant_naam));
+}
+
+// ---------------------------------------------------------------- factuur opslaan
+function haalFactuur(id) {
+  return db
+    .prepare(`SELECT f.*, k.naam AS klant_naam FROM facturen f LEFT JOIN klanten k ON k.id = f.klant_id WHERE f.id = ?`)
+    .get(String(id || ''));
+}
+function haalRegels(factuurId) {
+  return db
+    .prepare(
+      `SELECT r.*, g.nummer AS grootboek_nummer, g.naam AS grootboek_naam FROM factuurregels r
+       LEFT JOIN grootboekrekeningen g ON g.id = r.grootboek_id WHERE r.factuur_id = ? ORDER BY r.volgorde, r.datum`
+    )
+    .all(factuurId);
+}
+function herberekenTotalen(factuurId) {
+  const t = berekenTotalen(haalRegels(factuurId));
+  db.prepare("UPDATE facturen SET bedrag_excl = ?, btw_bedrag = ?, bedrag_incl = ?, bijgewerkt_op = datetime('now') WHERE id = ?").run(t.excl, t.btw, t.incl, factuurId);
+  return t;
+}
+const insRegel = () =>
+  db.prepare(
+    `INSERT INTO factuurregels (id, factuur_id, volgorde, datum, omschrijving, aantal, eenheid, prijs, btw_code, btw_percentage, bedrag_excl, grootboek_id, bron_type, bron_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+function voegRegelToe(factuurId, r, volgorde) {
+  const code = BTW[r.btw_code] ? r.btw_code : 'hoog';
+  insRegel().run(
+    nieuweId(),
+    factuurId,
+    volgorde,
+    r.datum || null,
+    String(r.omschrijving || '').slice(0, 500) || 'Regel',
+    r2(r.aantal),
+    r.eenheid ? String(r.eenheid).slice(0, 20) : null,
+    r2(r.prijs),
+    code,
+    BTW[code].pct,
+    r2(r.aantal * r.prijs),
+    r.grootboek_id || null,
+    r.bron_type || null,
+    r.bron_id || null
+  );
+}
+function zetBronStatus(type, id, status, factuurId = null) {
+  const tabel = type === 'rit' ? 'ritten' : 'opdrachten';
+  db.prepare(`UPDATE ${tabel} SET factuur_status = ?, factuur_id = ?, gefactureerd = ? WHERE id = ?`).run(status, factuurId, status === 'gefactureerd' ? 1 : 0, id);
+}
+/** Bron terug naar "vrijgegeven" als er geen regel meer naar verwijst. */
+function bronVrijIndienLos(type, id, factuurId) {
+  // Alleen als de rit/uren nog bij deze factuur horen en er op deze factuur geen regel meer naar verwijst.
+  const nog = db.prepare('SELECT 1 FROM factuurregels WHERE factuur_id = ? AND bron_type = ? AND bron_id = ? LIMIT 1').get(factuurId, type, id);
+  if (nog) return;
+  const tabel = type === 'rit' ? 'ritten' : 'opdrachten';
+  db.prepare(`UPDATE ${tabel} SET factuur_status = 'vrijgegeven', factuur_id = NULL, gefactureerd = 0 WHERE id = ? AND factuur_id = ?`).run(id, factuurId);
+}
+
+function maakConcept({ klantId, gebruiker, soort = 'factuur', creditVanId = null, bronnenVrijgeven = 0 }) {
+  const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantId);
+  const id = nieuweId();
+  db.prepare(
+    `INSERT INTO facturen (id, soort, credit_van_id, credit_bronnen_vrijgeven, klant_id, status, betaaltermijn, aangemaakt_door)
+     VALUES (?, ?, ?, ?, ?, 'concept', ?, ?)`
+  ).run(id, soort, creditVanId, bronnenVrijgeven ? 1 : 0, klantId, Number(klant?.betaaltermijn) || Number(inst('betaaltermijn')) || 30, gebruiker.id);
+  return id;
+}
+
+function factuurVanVrijgegeven(klantId, gebruiker, h) {
+  const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantId);
+  if (!klant) throw new Error('Klant niet gevonden.');
+  const ritten = db.prepare("SELECT * FROM ritten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond' ORDER BY datum, ritnummer").all(klantId);
+  const opdrachten = db.prepare("SELECT id FROM opdrachten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond'").all(klantId);
+  if (!ritten.length && !opdrachten.length) throw new Error('Er staat voor deze klant niets klaar om te factureren.');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const id = maakConcept({ klantId, gebruiker });
+    const regels = [];
+    for (const r of ritten) regels.push(...ritRegels(r, klant));
+    for (const o of opdrachten) regels.push(...opdrachtRegels(h.opdrachtFactuurInfo(o.id), klant));
+    regels.sort((a, b) => String(a.datum || '').localeCompare(String(b.datum || '')));
+    regels.forEach((r, i) => voegRegelToe(id, r, i));
+    for (const r of ritten) zetBronStatus('rit', r.id, 'gefactureerd', id);
+    for (const o of opdrachten) zetBronStatus('opdracht', o.id, 'gefactureerd', id);
+    herberekenTotalen(id);
+    log(id, gebruiker, 'Concept gemaakt', `${ritten.length} rit(ten), ${opdrachten.length} dag(en) uren`);
+    db.exec('COMMIT');
+    return id;
+  } catch (fout) {
+    db.exec('ROLLBACK');
+    throw fout;
+  }
+}
+
+function wisConcept(f, gebruiker) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const bronnen = db.prepare('SELECT DISTINCT bron_type, bron_id FROM factuurregels WHERE factuur_id = ? AND bron_id IS NOT NULL').all(f.id);
+    const weg = db.prepare("DELETE FROM facturen WHERE id = ? AND status = 'concept' AND nummer IS NULL AND verzenden_bezig = 0").run(f.id).changes;
+    if (!weg) throw new Error('Deze factuur is geen concept meer en kan niet worden verwijderd.');
+    for (const b of bronnen) bronVrijIndienLos(b.bron_type, b.bron_id, f.id);
+    db.exec('COMMIT');
+  } catch (fout) {
+    db.exec('ROLLBACK');
+    throw fout;
+  }
+  logActie(gebruiker, 'Conceptfactuur verwijderd', 'factuur', f.id, f.klant_naam || '');
+}
+
+// ---------------------------------------------------------------- definitief maken & versturen
+function ontbrekendeGegevens(f, klant) {
+  const b = bedrijf();
+  const mist = [];
+  if (!b.naam) mist.push('bedrijfsnaam');
+  if (!b.adres || !b.plaats || !b.postcode) mist.push('bedrijfsadres (straat, postcode, plaats)');
+  if (!b.kvk) mist.push('KvK-nummer');
+  if (!b.btw) mist.push('btw-nummer');
+  if (!b.iban) mist.push('IBAN');
+  const regels = haalRegels(f.id);
+  if (!regels.length) mist.push('factuurregels');
+  if (!klant || !klant.naam) mist.push('klant');
+  if (klant && !splitsAdressen(klant.factuur_email || klant.email).length) mist.push('e-mailadres van de klant (Klanten → factuurgegevens)');
+  if (klant && (!klant.adres || !klant.plaats || (!klant.postcode && (klant.land || 'NL') === 'NL'))) mist.push('adres van de klant (straat, postcode, plaats)');
+  if (klant && regels.some((r) => r.btw_code === 'verlegd') && !klant.btw_nummer) mist.push('btw-nummer van de klant (verplicht bij btw verlegd)');
+  const zonderPrijs = regels.filter((r) => !Number(r.prijs) || !Number(r.aantal)).length;
+  if (zonderPrijs) mist.push(`prijs of aantal bij ${zonderPrijs} regel(s) (nu € 0)`);
+  if (regels.length && f.soort !== 'credit' && berekenTotalen(regels).incl < 0) mist.push('positief totaal (gebruik een creditfactuur voor een negatief bedrag)');
+  return mist;
+}
+
+function volgendNummer(jaar) {
+  const rij = db
+    .prepare("SELECT MAX(CAST(substr(nummer, 5) AS INTEGER)) AS n FROM facturen WHERE nummer LIKE ? AND length(nummer) >= 8")
+    .get(`${jaar}%`);
+  let volgend = (rij && rij.n ? rij.n : 0) + 1;
+  const start = parseInt(appInstelling(`fact_startnummer_${jaar}`) || '0', 10);
+  if (start > volgend) volgend = start;
+  return `${jaar}${String(volgend).padStart(4, '0')}`;
+}
+
+function bestandPadVoor(relatief) {
+  const vol = path.normalize(path.join(FACTUREN_DIR, String(relatief || '')));
+  if (!vol.startsWith(FACTUREN_DIR + path.sep)) throw new Error('Ongeldig pad.');
+  return vol;
+}
+
+/** Nummer toekennen, PDF en UBL maken en bewaren. Idempotent: een al definitieve factuur blijft gelijk. */
+function maakDefinitief(f, gebruiker) {
+  if (f.nummer) return haalFactuur(f.id);
+  const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id);
+  const mist = ontbrekendeGegevens(f, klant);
+  if (mist.length) throw new Error(`Nog niet compleet: ${mist.join(', ')}.`);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const vers = haalFactuur(f.id);
+    if (vers.nummer) {
+      db.exec('COMMIT');
+      return vers;
+    }
+    const datum = huidigeDatum();
+    const nummer = volgendNummer(datum.slice(0, 4));
+    const verval = plusDagen(datum, Number(vers.betaaltermijn) || 30);
+    const snapshot = JSON.stringify({
+      naam: klant.naam,
+      tav: klant.tav,
+      adres: klant.adres,
+      postcode: klant.postcode,
+      plaats: klant.plaats,
+      land: klant.land || 'NL',
+      email: klant.email,
+      factuur_email: klant.factuur_email,
+      kvk_nummer: klant.kvk_nummer,
+      btw_nummer: klant.btw_nummer,
+      btw_regeling: klant.btw_regeling,
+    });
+    db.prepare(
+      `UPDATE facturen SET nummer = ?, factuurdatum = ?, vervaldatum = ?, klant_snapshot = ?, status = 'definitief', bijgewerkt_op = datetime('now') WHERE id = ?`
+    ).run(nummer, datum, verval, snapshot, f.id);
+    const def = haalFactuur(f.id);
+    const regels = haalRegels(f.id);
+    const creditVan = def.credit_van_id ? haalFactuur(def.credit_van_id) : null;
+    const pdf = maakFactuurPdf({ f: def, klant: JSON.parse(snapshot), bedrijf: bedrijf(), regels, creditVanNummer: creditVan?.nummer || null });
+    const ubl = maakFactuurUbl({ f: def, klant: JSON.parse(snapshot), bedrijf: bedrijf(), regels, pdf, creditVanNummer: creditVan?.nummer || null });
+    const map = path.join(FACTUREN_DIR, nummer.slice(0, 4));
+    fs.mkdirSync(map, { recursive: true });
+    fs.writeFileSync(path.join(map, `${nummer}.pdf`), pdf, { mode: 0o600 });
+    fs.writeFileSync(path.join(map, `${nummer}.xml`), ubl, { mode: 0o600 });
+    const t = berekenTotalen(regels);
+    db.prepare('UPDATE facturen SET pdf_bestand = ?, ubl_bestand = ?, bedrag_excl = ?, btw_bedrag = ?, bedrag_incl = ? WHERE id = ?').run(
+      `${nummer.slice(0, 4)}/${nummer}.pdf`,
+      `${nummer.slice(0, 4)}/${nummer}.xml`,
+      t.excl,
+      t.btw,
+      t.incl,
+      f.id
+    );
+    // Creditfactuur: ritten/uren van de oorspronkelijke factuur weer vrijgeven (als zo gekozen).
+    // Alleen ritten/uren die per saldo volledig gecrediteerd zijn (originele
+    // regels + alle definitieve credits daarop = 0) en nog bij de originele
+    // factuur horen, gaan terug naar "vrijgegeven".
+    if (def.soort === 'credit' && def.credit_bronnen_vrijgeven && def.credit_van_id) {
+      const saldo = db.prepare(
+        `SELECT r.bron_type, r.bron_id, ROUND(SUM(r.bedrag_excl), 2) AS saldo, SUM(CASE WHEN r.factuur_id = ? THEN 1 ELSE 0 END) AS orig
+         FROM factuurregels r JOIN facturen f ON f.id = r.factuur_id
+         WHERE r.bron_id IS NOT NULL AND (r.factuur_id = ? OR (f.credit_van_id = ? AND f.nummer IS NOT NULL))
+         GROUP BY r.bron_type, r.bron_id`
+      ).all(def.credit_van_id, def.credit_van_id, def.credit_van_id);
+      const tabel = (t) => (t === 'rit' ? 'ritten' : 'opdrachten');
+      for (const b of saldo) {
+        if (b.orig > 0 && Math.abs(b.saldo) < 0.005) {
+          db.prepare(`UPDATE ${tabel(b.bron_type)} SET factuur_status = 'vrijgegeven', factuur_id = NULL, gefactureerd = 0 WHERE id = ? AND factuur_id = ?`).run(b.bron_id, def.credit_van_id);
+        }
+      }
+    }
+    log(f.id, gebruiker, 'Definitief gemaakt', `Nummer ${nummer}`);
+    db.exec('COMMIT');
+    logActie(gebruiker, `${def.soort === 'credit' ? 'Creditfactuur' : 'Factuur'} ${nummer} definitief`, 'factuur', f.id, `${klant.naam} – ${euro(t.incl)}`);
+    return haalFactuur(f.id);
+  } catch (fout) {
+    db.exec('ROLLBACK');
+    throw fout;
+  }
+}
+
+function vulIn(sjabloon, f, klant) {
+  return String(sjabloon || '')
+    .replaceAll('{nummer}', f.nummer || '')
+    .replaceAll('{bedrijf}', inst('bedrijf_naam'))
+    .replaceAll('{klant}', klant.naam || '')
+    .replaceAll('{bedrag}', euro(Math.abs(f.bedrag_incl)))
+    .replaceAll('{vervaldatum}', datumNl(f.vervaldatum));
+}
+
+async function verstuur(f, gebruiker) {
+  // Atomair "pakken": een dubbelklik of twee goedkeurders tegelijk versturen nooit twee keer.
+  const claim = db
+    .prepare("UPDATE facturen SET verzenden_bezig = 1 WHERE id = ? AND verzenden_bezig = 0 AND status IN ('concept', 'ter_goedkeuring', 'definitief')")
+    .run(f.id).changes;
+  if (!claim) throw new Error('Deze factuur wordt al verstuurd of is al verstuurd.');
+  try {
+    return await verstuurBinnenClaim(f, gebruiker);
+  } finally {
+    db.prepare('UPDATE facturen SET verzenden_bezig = 0 WHERE id = ?').run(f.id);
+  }
+}
+
+async function verstuurBinnenClaim(f, gebruiker) {
+  const def = maakDefinitief(f, gebruiker);
+  const klant = klantVoorFactuur(def);
+  const pdf = fs.readFileSync(bestandPadVoor(def.pdf_bestand));
+  const ubl = fs.readFileSync(bestandPadVoor(def.ubl_bestand));
+  const bijlagen = [
+    { naam: `${def.nummer}.pdf`, type: 'application/pdf', data: pdf },
+    { naam: `${def.nummer}.xml`, type: 'application/xml', data: ubl },
+  ];
+  const credit = def.soort === 'credit';
+  const naar = splitsAdressen(klant.factuur_email || klant.email);
+  const res = await verstuurMailMetBijlagen({
+    van: inst('afzender'),
+    naar,
+    cc: splitsAdressen(inst('vaste_cc')),
+    onderwerp: vulIn(inst(credit ? 'credit_onderwerp' : 'mail_onderwerp'), def, klant),
+    tekst: vulIn(inst(credit ? 'credit_tekst' : 'mail_tekst'), def, klant),
+    bijlagen,
+  });
+  if (!res.ok) {
+    db.prepare("UPDATE facturen SET verzendfout = ? WHERE id = ? AND status = 'definitief'").run(res.fout || 'Onbekende fout', def.id);
+    log(def, gebruiker, 'Versturen mislukt', res.fout || '');
+    throw new Error(`Factuur ${def.nummer} is aangemaakt, maar versturen is mislukt: ${res.fout || 'onbekende fout'}. Probeer het opnieuw met "Opnieuw versturen".`);
+  }
+  db.prepare(
+    "UPDATE facturen SET status = CASE WHEN status = 'betaald' THEN 'betaald' ELSE 'verstuurd' END, verstuurd_op = ?, verstuurd_naar = ?, verzendfout = NULL WHERE id = ?"
+  ).run(new Date().toISOString(), naar.join(', '), def.id);
+  log(def, gebruiker, res.testmodus ? 'Verstuurd (testmodus: mail staat in het log)' : 'Verstuurd naar klant', naar.join(', '));
+
+  // Apart naar de verkoopinbox van Reeleezee (de klant ziet dit adres niet).
+  const inbox = splitsAdressen(inst('reeleezee_inbox'));
+  if (inbox.length) {
+    const r2res = await verstuurMailMetBijlagen({
+      van: inst('afzender'),
+      naar: inbox,
+      onderwerp: `${credit ? 'Creditfactuur' : 'Factuur'} ${def.nummer} – ${klant.naam}`,
+      tekst: `${credit ? 'Creditfactuur' : 'Factuur'} ${def.nummer} aan ${klant.naam}, ${euro(def.bedrag_incl)}.`,
+      bijlagen,
+    });
+    if (r2res.ok) {
+      db.prepare('UPDATE facturen SET reeleezee_op = ? WHERE id = ?').run(new Date().toISOString(), def.id);
+      log(def, gebruiker, 'Naar Reeleezee gestuurd', inbox.join(', '));
+    } else {
+      log(def, gebruiker, 'Naar Reeleezee sturen mislukt', r2res.fout || '');
+    }
+  }
+  return haalFactuur(def.id);
+}
+
+async function stuurNaarReeleezee(f, gebruiker) {
+  const inbox = splitsAdressen(inst('reeleezee_inbox'));
+  if (!inbox.length || !f.pdf_bestand) return { ok: false, fout: 'Geen Reeleezee-inbox ingesteld of factuur nog niet definitief.' };
+  const klant = klantVoorFactuur(f);
+  const credit = f.soort === 'credit';
+  const res = await verstuurMailMetBijlagen({
+    van: inst('afzender'),
+    naar: inbox,
+    onderwerp: `${credit ? 'Creditfactuur' : 'Factuur'} ${f.nummer} – ${klant.naam}`,
+    tekst: `${credit ? 'Creditfactuur' : 'Factuur'} ${f.nummer} aan ${klant.naam}, ${euro(f.bedrag_incl)}.`,
+    bijlagen: [
+      { naam: `${f.nummer}.pdf`, type: 'application/pdf', data: fs.readFileSync(bestandPadVoor(f.pdf_bestand)) },
+      { naam: `${f.nummer}.xml`, type: 'application/xml', data: fs.readFileSync(bestandPadVoor(f.ubl_bestand)) },
+    ],
+  });
+  if (res.ok) {
+    db.prepare('UPDATE facturen SET reeleezee_op = ? WHERE id = ?').run(new Date().toISOString(), f.id);
+    log(f, gebruiker, 'Naar Reeleezee gestuurd', inbox.join(', '));
+  } else log(f, gebruiker, 'Naar Reeleezee sturen mislukt', res.fout || '');
+  return res;
+}
+
+// ---------------------------------------------------------------- pagina's
+function pagOverzicht(gebruiker, url, h) {
+  const tab = url.searchParams.get('tab') || '';
+  const klaar = klaarPerKlant(h);
+  const telling = Object.fromEntries(db.prepare('SELECT status, COUNT(*) AS n FROM facturen GROUP BY status').all().map((r) => [r.status, r.n]));
+  const vandaag = huidigeDatum();
+  const open = db.prepare("SELECT COALESCE(SUM(bedrag_incl), 0) AS b, COUNT(*) AS n FROM facturen WHERE status IN ('verstuurd', 'definitief') AND soort = 'factuur'").get();
+  const vervallen = db
+    .prepare("SELECT COALESCE(SUM(bedrag_incl), 0) AS b, COUNT(*) AS n FROM facturen WHERE status = 'verstuurd' AND soort = 'factuur' AND vervaldatum < ?")
+    .get(vandaag);
+  const klaarBedrag = r2(klaar.reduce((s, g) => s + g.bedrag, 0));
+  const actief = tab || (klaar.length ? 'klaar' : 'open');
+  const subtabs = [
+    ['klaar', `Klaar om te factureren (${klaar.length})`],
+    ['concept', `Concepten (${(telling.concept || 0) + (telling.ter_goedkeuring || 0)})`],
+    ['open', `Open (${(telling.verstuurd || 0) + (telling.definitief || 0)})`],
+    ['betaald', 'Betaald'],
+    ['alle', 'Alle'],
+  ];
+  const magMaken = kan(gebruiker, 'facturatie', BEWERKEN);
+  let inhoud = '';
+  if (actief === 'klaar') {
+    inhoud = klaar.length
+      ? `<div class="card flush tablewrap"><table class="table">
+  <thead><tr><th>Klant</th><th class="num">Ritten</th><th class="num">Dagen uren</th><th class="num">Bedrag excl. btw</th><th></th></tr></thead>
+  <tbody>${klaar
+    .map(
+      (g) => `<tr><td><b>${e(g.klant_naam)}</b>${g.zonderPrijs ? ` <span class="badge b-warn">${g.zonderPrijs} zonder prijs</span>` : ''}</td>
+    <td class="num">${g.ritten}</td><td class="num">${g.opdrachten}</td><td class="num">${euro(g.bedrag)}</td>
+    <td class="knoppenrij">${
+      magMaken && g.klant_id
+        ? `<form method="post" action="/facturatie/maken" class="inline-form"><input type="hidden" name="klant_id" value="${e(g.klant_id)}"><button class="btn primary sm">${icoon('plus')}Factuur maken</button></form>`
+        : g.klant_id
+          ? ''
+          : '<span class="muted small">Eerst een klant koppelen aan de rit/opdracht</span>'
+    }</td></tr>`
+    )
+    .join('')}</tbody></table></div>`
+      : `<div class="card"><div class="empty">Er staat niets klaar. Geef eerst afgeronde ritten of uren vrij via <a href="/facturatie/vrijgeven">Vrijgeven</a>.</div></div>`;
+  } else {
+    const filter =
+      actief === 'concept'
+        ? "f.status IN ('concept', 'ter_goedkeuring')"
+        : actief === 'open'
+          ? "f.status IN ('verstuurd', 'definitief')"
+          : actief === 'betaald'
+            ? "f.status = 'betaald'"
+            : '1 = 1';
+    const lijst = db
+      .prepare(
+        `SELECT f.*, k.naam AS klant_naam FROM facturen f LEFT JOIN klanten k ON k.id = f.klant_id
+         WHERE ${filter} ORDER BY COALESCE(f.nummer, '99999999') DESC, f.aangemaakt_op DESC LIMIT 300`
+      )
+      .all();
+    inhoud = lijst.length
+      ? `<div class="card flush tablewrap"><table class="table">
+  <thead><tr><th>Nummer</th><th>Klant</th><th>Datum</th><th class="hide-m">Vervaldatum</th><th class="num">Bedrag incl.</th><th>Status</th></tr></thead>
+  <tbody>${lijst
+    .map(
+      (f) => `<tr class="link" data-href="/facturatie/${e(f.id)}">
+    <td><b>${e(f.nummer || 'Concept')}</b>${f.soort === 'credit' ? ' <span class="badge b-dark">Credit</span>' : ''}</td>
+    <td>${e(f.klant_naam || klantVoorFactuur(f).naam)}</td><td>${datumNl(f.factuurdatum) || datumNl(f.aangemaakt_op)}</td>
+    <td class="hide-m">${f.soort === 'credit' ? '—' : datumNl(f.vervaldatum) || '—'}</td><td class="num">${euro(f.bedrag_incl)}</td><td>${statusBadge(f)}</td></tr>`
+    )
+    .join('')}</tbody></table></div>`
+      : `<div class="card"><div class="empty">Geen facturen in deze lijst.</div></div>`;
+  }
+  const klanten = db.prepare("SELECT id, naam FROM klanten ORDER BY naam").all();
+  return `<div class="pagehead"><div><h1>Facturatie</h1><p>Verkoopfacturen maken, versturen en volgen.</p></div>
+  ${
+    magMaken
+      ? `<div class="actions"><details class="uitklap-knop"><summary class="btn">${icoon('plus')}Losse factuur</summary>
+    <form method="post" action="/facturatie/los" class="card form" style="position:absolute;right:0;z-index:5;min-width:300px">
+      <label class="f">Klant<select name="klant_id" required><option value="">— Kies klant —</option>${klanten.map((k) => `<option value="${e(k.id)}">${e(k.naam)}</option>`).join('')}</select></label>
+      <button class="btn primary">Concept maken</button></form></details></div>`
+      : ''
+  }</div>
+${tabs('facturen', gebruiker)}
+${flash(url)}
+<div class="grid g4 kpis">
+  <a class="card kpi" href="/facturatie?tab=klaar"><div class="label">Klaar om te factureren</div><div class="value">${euro(klaarBedrag)}</div><div class="sub">${klaar.length} klant(en), excl. btw</div></a>
+  <a class="card kpi" href="/facturatie?tab=concept"><div class="label">Concepten</div><div class="value">${(telling.concept || 0) + (telling.ter_goedkeuring || 0)}</div><div class="sub">${telling.ter_goedkeuring || 0} ter goedkeuring</div></a>
+  <a class="card kpi" href="/facturatie?tab=open"><div class="label">Openstaand</div><div class="value">${euro(open.b)}</div><div class="sub">${open.n} factu(u)r(en), incl. btw</div></a>
+  <a class="card kpi${vervallen.n ? ' kpi-let' : ''}" href="/facturatie?tab=open"><div class="label">Vervallen</div><div class="value">${euro(vervallen.b)}</div><div class="sub">${vervallen.n} over de vervaldatum</div></a>
+</div>
+<div class="tabs subtabs">${subtabs.map(([k, l]) => `<a href="/facturatie?tab=${k}" class="${k === actief ? 'active' : ''}">${l}</a>`).join('')}</div>
+${inhoud}`;
+}
+
+function grootboekOpties(gekozen, soort = 'omzet') {
+  const lijst = db.prepare('SELECT * FROM grootboekrekeningen WHERE actief = 1 OR id = ? ORDER BY nummer').all(gekozen || 0);
+  const groepen = [
+    ['omzet', 'Omzet'],
+    ['kosten', 'Kosten'],
+    ['balans', 'Balans'],
+  ];
+  return (
+    `<option value="">—</option>` +
+    groepen
+      .map(([s, l]) => {
+        const items = lijst.filter((g) => g.soort === s);
+        if (!items.length) return '';
+        return `<optgroup label="${l}">${items.map((g) => `<option value="${g.id}" ${g.id === gekozen ? 'selected' : ''}>${e(g.nummer)} ${e(g.naam)}</option>`).join('')}</optgroup>`;
+      })
+      .join('')
+  );
+}
+function btwOpties(gekozen) {
+  return Object.entries(BTW)
+    .filter(([k]) => k !== 'vrij')
+    .map(([k, v]) => `<option value="${k}" ${k === gekozen ? 'selected' : ''}>${v.label}</option>`)
+    .join('');
+}
+
+function regelRijHtml(r = {}, bewerkbaar = true) {
+  if (!bewerkbaar) {
+    return `<tr><td>${datumNl(r.datum) || ''}</td><td>${e(r.omschrijving)}${r.bron_type ? ` <span class="badge">${r.bron_type === 'rit' ? 'Rit' : 'Uren'}</span>` : ''}</td>
+      <td class="num">${e(String(r.aantal).replace('.', ','))} ${e(r.eenheid || '')}</td><td class="num">${euro(r.prijs)}</td>
+      <td>${e((BTW[r.btw_code] || BTW.hoog).label)}</td><td class="hide-m small muted">${e(r.grootboek_nummer || '')}</td><td class="num"><b>${euro(r.bedrag_excl)}</b></td></tr>`;
+  }
+  return `<tr class="factuurregel">
+    <td data-label="Datum"><input type="hidden" name="regel_id" value="${e(r.id || '')}"><input type="date" name="regel_datum" value="${e(r.datum || '')}">${r.bron_type ? `<div><span class="badge">${r.bron_type === 'rit' ? 'Rit' : 'Uren'}</span></div>` : ''}</td>
+    <td data-label="Omschrijving"><textarea name="regel_omschrijving" rows="2" required>${e(r.omschrijving || '')}</textarea></td>
+    <td data-label="Aantal"><input type="text" inputmode="decimal" name="regel_aantal" value="${e(r.aantal != null ? String(r.aantal).replace('.', ',') : '1')}" class="smal"></td>
+    <td data-label="Eenheid"><input type="text" name="regel_eenheid" value="${e(r.eenheid || '')}" class="smal" list="eenheden"></td>
+    <td data-label="Prijs"><input type="text" inputmode="decimal" name="regel_prijs" value="${e(r.prijs != null ? String(r.prijs).replace('.', ',') : '')}" class="smal${r.id && !r.prijs ? ' leegprijs' : ''}"></td>
+    <td data-label="Btw"><select name="regel_btw">${btwOpties(r.btw_code || 'hoog')}</select></td>
+    <td data-label="Grootboek"><select name="regel_grootboek">${grootboekOpties(r.grootboek_id)}</select></td>
+    <td data-label="Bedrag" class="num" data-regelbedrag>${r.id ? euro(r.bedrag_excl) : ''}</td>
+    <td>${r.id ? `<label class="check" title="Regel verwijderen"><input type="checkbox" name="regel_wis" value="${e(r.id)}"> wis</label>` : ''}</td>
+  </tr>`;
+}
+
+function pagFactuur(f, gebruiker, url) {
+  const regels = haalRegels(f.id);
+  const klant = klantVoorFactuur(f);
+  const t = berekenTotalen(regels);
+  const concept = f.status === 'concept';
+  const magBewerken = kan(gebruiker, 'facturatie', BEWERKEN);
+  const goedkeurders = goedkeurderIds();
+  const akkoord = db.prepare('SELECT g.gebruiker_id, u.naam, g.goedgekeurd_op FROM factuur_goedkeuringen g JOIN gebruikers u ON u.id = g.gebruiker_id WHERE g.factuur_id = ?').all(f.id);
+  const akkoordIds = new Set(akkoord.map((a) => a.gebruiker_id));
+  const ikKeur = goedkeurders.includes(gebruiker.id);
+  const logboek = db.prepare('SELECT * FROM factuur_log WHERE factuur_id = ? ORDER BY id DESC LIMIT 50').all(f.id);
+  const creditVan = f.credit_van_id ? haalFactuur(f.credit_van_id) : null;
+  const credits = db.prepare("SELECT id, nummer, status FROM facturen WHERE credit_van_id = ?").all(f.id);
+  const naar = splitsAdressen(klant.factuur_email || klant.email);
+  const mist = f.nummer ? [] : ontbrekendeGegevens(f, db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id));
+
+  // ---- Acties ----
+  const knoppen = [];
+  const form = (actie, label, cls = 'btn', extra = '', bevestig = '') =>
+    `<form method="post" action="/facturatie/${e(f.id)}/${actie}"${bevestig ? ` data-confirm="${e(bevestig)}"` : ''}>${extra}<button class="${cls} block">${label}</button></form>`;
+  if (magBewerken && concept) {
+    if (goedkeurders.length) knoppen.push(form('aanbieden', 'Ter goedkeuring aanbieden', 'btn primary', '', 'Factuur ter goedkeuring aanbieden?'));
+    else knoppen.push(form('versturen', `${icoon('check')}Versturen`, 'btn btn-start', '', `Factuur definitief maken (nummer toekennen) en versturen naar ${naar.join(', ') || 'de klant'}?`) + '<p class="hint" style="margin:0">Krijgt een factuurnummer en gaat met PDF en UBL naar de klant en Reeleezee.</p>');
+  }
+  if (f.status === 'ter_goedkeuring') {
+    if (ikKeur && !akkoordIds.has(gebruiker.id) && magBewerken) knoppen.push(form('goedkeuren', `${icoon('check')}Goedkeuren`, 'btn btn-start', '', 'Factuur goedkeuren? Na de laatste goedkeuring gaat hij automatisch naar de klant.'));
+    if (magBewerken && (ikKeur || f.aangemaakt_door === gebruiker.id || kan(gebruiker, 'facturatie', BEHEER))) {
+      knoppen.push(
+        `<form method="post" action="/facturatie/${e(f.id)}/terugsturen" class="form"><label class="f">Reden (optioneel)<input type="text" name="reden" maxlength="300"></label><button class="btn block">Terugsturen naar concept</button></form>`
+      );
+    }
+  }
+  if (f.status === 'definitief' && magBewerken) knoppen.push(form('versturen', 'Opnieuw versturen', 'btn primary'));
+  if ((f.status === 'verstuurd' || f.status === 'definitief') && magBewerken) {
+    knoppen.push(
+      `<form method="post" action="/facturatie/${e(f.id)}/betaald" class="form"><label class="f">Betaald op<input type="date" name="datum" value="${huidigeDatum()}"></label><button class="btn block">${icoon('check')}Markeren als betaald</button></form>`
+    );
+  }
+  if (f.status === 'betaald' && magBewerken) knoppen.push(form('open', 'Terug naar open'));
+  if (f.nummer && magBewerken && splitsAdressen(inst('reeleezee_inbox')).length) {
+    knoppen.push(form('reeleezee', f.reeleezee_op ? 'Opnieuw naar Reeleezee' : 'Naar Reeleezee sturen', f.reeleezee_op ? 'btn ghost' : 'btn', '', f.reeleezee_op ? 'Deze factuur is al naar Reeleezee gestuurd. Toch nog een keer?' : ''));
+  }
+  if (f.nummer && f.soort === 'factuur' && kan(gebruiker, 'facturatie', BEHEER)) {
+    knoppen.push(
+      `<details class="uitklap licht"><summary>Crediteren</summary><form method="post" action="/facturatie/${e(f.id)}/crediteren" class="form" style="padding:0 14px 14px">
+        <p class="hint">Maakt een conceptcreditfactuur met dezelfde regels (negatief). Pas hem aan voor een gedeeltelijke credit.</p>
+        <label class="check"><input type="checkbox" name="vrijgeven" value="1"> Volledig gecrediteerde ritten en uren daarna opnieuw vrijgeven om te factureren</label>
+        <button class="btn block">Creditfactuur maken</button></form></details>`
+    );
+  }
+  if (concept && magBewerken) knoppen.push(form('wissen', `${icoon('trash')}Concept verwijderen`, 'btn ghost danger', '', 'Concept verwijderen? De ritten en uren gaan terug naar "vrijgegeven".'));
+
+  const goedkeuringHtml = !['concept', 'ter_goedkeuring'].includes(f.status)
+    ? ''
+    : goedkeurders.length
+    ? `<div class="small"><b>Goedkeuring door</b><ul class="kale-lijst">${goedkeurders
+        .map((id) => {
+          const u = db.prepare('SELECT naam FROM gebruikers WHERE id = ?').get(id);
+          const a = akkoord.find((x) => x.gebruiker_id === id);
+          return `<li>${a ? '✓' : '○'} ${e(u ? u.naam : '?')}${a ? ` <span class="muted">${datumNl(a.goedgekeurd_op)}</span>` : ''}</li>`;
+        })
+        .join('')}</ul></div>`
+    : '<div class="small muted">Geen goedkeuring ingesteld: de factuur gaat direct naar de klant.</div>';
+
+  const bewerk = concept && magBewerken;
+  const F = bewerk ? ' form="factuurform"' : '';
+  const gegevensHtml = bewerk
+    ? `<section class="card form vrij">
+    <h2>Factuurgegevens</h2>
+    <div class="fgrid">
+      <label class="f">Uw referentie (inkoopnummer klant)<input type="text" name="uw_referentie" maxlength="100" value="${e(f.uw_referentie || '')}"${F}></label>
+      <label class="f">Onze referentie<input type="text" name="onze_referentie" maxlength="100" value="${e(f.onze_referentie || '')}"${F}></label>
+      <label class="f">Betaaltermijn (dagen)<input type="number" min="0" max="365" name="betaaltermijn" value="${e(f.betaaltermijn)}"${F}></label>
+      <label class="f full">Opmerking op de factuur<textarea name="opmerking" rows="2" maxlength="1000"${F}>${e(f.opmerking || '')}</textarea></label>
+    </div>
+  </section>`
+    : `<section class="card"><h2>Factuurgegevens</h2><dl class="kv small">
+      <dt>Factuurdatum</dt><dd>${datumNl(f.factuurdatum) || '—'}</dd>
+      ${f.soort === 'factuur' ? `<dt>Vervaldatum</dt><dd>${datumNl(f.vervaldatum) || '—'}</dd>` : ''}
+      <dt>Uw referentie</dt><dd>${e(f.uw_referentie || '—')}</dd>
+      <dt>Onze referentie</dt><dd>${e(f.onze_referentie || '—')}</dd>
+      ${f.opmerking ? `<dt>Opmerking</dt><dd>${e(f.opmerking)}</dd>` : ''}
+    </dl></section>`;
+
+  const regelsHtml = bewerk
+    ? `<form method="post" action="/facturatie/${e(f.id)}/opslaan" class="form vrij" id="factuurform">
+  <section class="card flush">
+    <div class="card-head" style="padding:16px 18px 0"><h2>Regels</h2><button type="button" class="btn sm" data-regel-toevoegen>${icoon('plus')}Regel</button></div>
+    <div class="tablewrap"><table class="table factuurregels-tabel">
+      <thead><tr><th>Datum</th><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Prijs</th><th>Btw</th><th>Grootboek</th><th class="num">Bedrag</th><th></th></tr></thead>
+      <tbody data-regels>${regels.map((r) => regelRijHtml(r)).join('')}</tbody>
+    </table></div>
+    <template data-regel-sjabloon>${regelRijHtml({ btw_code: btwCodeVoorKlant(klant, 'hoog'), grootboek_id: grootboekOpNummer('8000')?.id })}</template>
+    <datalist id="eenheden"><option value="rit"><option value="uur"><option value="km"><option value="pallet"><option value="st"></datalist>
+    <div class="regels-voet"><button class="btn primary">Opslaan</button><span class="hint">Vink "wis" aan om een regel te verwijderen; de rit of uren komen dan terug bij Vrijgeven.</span></div>
+  </section>
+</form>`
+    : `<section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Regels</h2></div><div class="tablewrap"><table class="table">
+  <thead><tr><th>Datum</th><th>Omschrijving</th><th class="num">Aantal</th><th class="num">Prijs</th><th>Btw</th><th class="hide-m">Grootboek</th><th class="num">Bedrag</th></tr></thead>
+  <tbody>${regels.map((r) => regelRijHtml(r, false)).join('')}</tbody></table></div></section>`;
+
+  return `<div class="crumbs"><a href="/facturatie">Facturatie</a> / ${e(factuurTitel(f))}</div>
+<div class="pagehead"><div><h1>${e(factuurTitel(f))} ${statusBadge(f)}</h1>
+  <p>${e(klant.naam || '')}${f.factuurdatum ? ` · ${datumNl(f.factuurdatum)}` : ''}${f.vervaldatum && f.soort === 'factuur' ? ` · vervalt ${datumNl(f.vervaldatum)}` : ''}${creditVan ? ` · credit op <a href="/facturatie/${e(creditVan.id)}">${e(creditVan.nummer)}</a>` : ''}</p></div>
+  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf" target="_blank" rel="noopener">${icoon('download')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl">${icoon('download')}UBL</a>` : ''}</div></div>
+${flash(url)}
+${f.verzendfout && f.status === 'definitief' ? `<div class="flash error">Versturen mislukt: ${e(f.verzendfout)}</div>` : ''}
+${f.nummer && ['verstuurd', 'betaald'].includes(f.status) && !f.reeleezee_op && splitsAdressen(inst('reeleezee_inbox')).length ? '<div class="flash info">Deze factuur is nog niet in de Reeleezee-inbox aangekomen. Gebruik "Naar Reeleezee sturen".</div>' : ''}
+${concept && mist.length ? `<div class="flash info">Voor het versturen ontbreekt nog: ${e(mist.join(', '))}. ${kan(gebruiker, 'facturatie', BEHEER) ? '<a href="/facturatie/instellingen">Bedrijfsgegevens</a> · ' : ''}${f.klant_id ? `<a href="/planner/klanten/${e(f.klant_id)}">Klantgegevens</a>` : ''}</div>` : ''}
+${credits.length ? `<div class="flash info">Gecrediteerd met ${credits.map((c) => `<a href="/facturatie/${e(c.id)}">${e(c.nummer || 'concept')}</a>`).join(', ')}.</div>` : ''}
+<div class="factuur-top">
+  ${gegevensHtml}
+  <section class="card">
+    <h2>Klant</h2>
+    <div class="small">${e(klant.naam || '')}${klant.tav ? `<br>T.a.v. ${e(klant.tav)}` : ''}${klant.adres ? `<br>${e(klant.adres).replace(/\n/g, '<br>')}` : ''}${klant.postcode || klant.plaats ? `<br>${e([klant.postcode, klant.plaats].filter(Boolean).join(' '))}` : ''}
+    <br><span class="muted">Factuur naar:</span> ${naar.length ? e(naar.join(', ')) : '<b style="color:var(--bad)">geen e-mailadres</b>'}
+    ${f.verstuurd_op ? `<br><span class="muted">Verstuurd:</span> ${datumNl(f.verstuurd_op)}` : ''}${f.reeleezee_op ? `<br><span class="muted">Naar Reeleezee:</span> ${datumNl(f.reeleezee_op)}` : ''}${f.betaald_op ? `<br><span class="muted">Betaald:</span> ${datumNl(f.betaald_op)}` : ''}</div>
+    ${concept && f.klant_id && kan(gebruiker, 'relaties', BEWERKEN) ? `<p style="margin:8px 0 0"><a class="small" href="/planner/klanten/${e(f.klant_id)}#factuurgegevens">Klantgegevens aanpassen</a></p>` : ''}
+  </section>
+  <section class="card form factuur-acties vrij"><h2>${concept ? 'Versturen' : 'Acties'}</h2>${goedkeuringHtml}${knoppen.join('') || '<div class="small muted">Geen acties.</div>'}</section>
+</div>
+${regelsHtml}
+<div class="factuur-onder">
+  <section class="card"><h2>Logboek</h2><ul class="kale-lijst small">${logboek
+    .map((l) => `<li><b>${e(l.actie)}</b>${l.details ? ` – ${e(l.details)}` : ''}<br><span class="muted">${e(l.wie || '')} · ${datumNl(l.op)} ${e(String(l.op).slice(11, 16))}</span></li>`)
+    .join('') || '<li class="muted">Nog niets.</li>'}</ul></section>
+  <section class="card factuur-totalen">
+    <div><span>Subtotaal excl. btw</span><b>${euro(t.excl)}</b></div>
+    ${t.btwRegels.map((b) => `<div><span>${b.code === 'verlegd' ? 'Btw verlegd' : `Btw ${e(b.label)} over ${euro(b.grondslag)}`}</span><b>${euro(b.btw)}</b></div>`).join('')}
+    <div class="totaal"><span>Totaal</span><b>${euro(t.incl)}</b></div>
+  </section>
+</div>`;
+}
+
+// ---- Vrijgeven ----
+function pagVrijgeven(gebruiker, url, h) {
+  const vandaag = huidigeDatum();
+  const van = url.searchParams.get('van') || plusDagen(vandaag, -62);
+  const tot = url.searchParams.get('tot') || vandaag;
+  const klantId = url.searchParams.get('klant') || '';
+  const magSchrijven = kan(gebruiker, 'planning', BEWERKEN) || kan(gebruiker, 'facturatie', BEWERKEN);
+  const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+  const klantMap = new Map(klanten.map((k) => [k.id, k]));
+  const kf = klantId ? ' AND klant_id = ?' : '';
+  const kp = klantId ? [klantId] : [];
+  const ritten = (status) =>
+    db
+      .prepare(
+        `SELECT r.*, k.naam AS klant_naam FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
+         WHERE r.factuur_status = ? AND r.status = 'afgerond' AND r.datum BETWEEN ? AND ?${kf.replace('klant_id', 'r.klant_id')} ORDER BY r.datum, r.ritnummer`
+      )
+      .all(status, van, tot, ...kp);
+  const opdrachten = (status) =>
+    db
+      .prepare(
+        `SELECT o.id, o.klant_id, w.datum FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id
+         WHERE o.factuur_status = ? AND o.status = 'afgerond' AND w.datum BETWEEN ? AND ?${kf.replace('klant_id', 'o.klant_id')} ORDER BY w.datum`
+      )
+      .all(status, van, tot, ...kp)
+      .map((o) => {
+        const info = h.opdrachtFactuurInfo(o.id);
+        const regels = opdrachtRegels(info, klantMap.get(o.klant_id));
+        return { ...info, bedrag: regelBedrag(regels), zonderPrijs: regels.some((r) => !r.prijs), tariefNaam: info.tarief ? info.tarief.naam : null };
+      });
+
+  const ritTabel = (lijst, naam) =>
+    lijst.length
+      ? `<div class="tablewrap"><table class="table"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th>Datum</th><th>Rit</th><th>Klant</th><th class="num">Bedrag</th></tr></thead><tbody>${lijst
+          .map(
+            (r) => `<tr>${magSchrijven ? `<td class="chk"><input type="checkbox" name="${naam}" value="${e(r.id)}"></td>` : ''}<td>${datumNl(r.datum)}</td>
+          <td><a href="/planner/ritten/${e(r.id)}/bewerken">${e(r.ritnummer || '')} ${e(r.naam || `${r.ophaal_adres} → ${r.aflever_adres}`)}</a></td>
+          <td>${e(r.klant_naam || '—')}${!r.klant_id ? ' <span class="badge b-bad">geen klant</span>' : ''}</td>
+          <td class="num">${r.klantprijs ? euro(r.klantprijs) : '<span class="badge b-warn">geen prijs</span>'}</td></tr>`
+          )
+          .join('')}</tbody></table></div>`
+      : '<div class="empty small">Geen ritten.</div>';
+  const urenTabel = (lijst, naam) =>
+    lijst.length
+      ? `<div class="tablewrap"><table class="table"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th>Datum</th><th>Chauffeur</th><th>Klant</th><th>Tarief</th><th class="num">Uren / km</th><th class="num">Bedrag</th></tr></thead><tbody>${lijst
+          .map(
+            (o) => `<tr>${magSchrijven ? `<td class="chk"><input type="checkbox" name="${naam}" value="${e(o.id)}"></td>` : ''}<td>${datumNl(o.datum)}</td>
+          <td>${e(o.chauffeur_naam || '')}</td><td>${e(o.klant_naam || '—')}${!o.klant_id ? ' <span class="badge b-bad">geen klant</span>' : ''}</td>
+          <td>${o.tariefNaam ? e(o.tariefNaam) : '<span class="badge b-warn">geen tarief</span>'}</td>
+          <td class="num">${String(r2(o.uren)).replace('.', ',')} u / ${Math.round(o.km || 0)} km</td>
+          <td class="num">${o.zonderPrijs ? '<span class="badge b-warn">prijs ontbreekt</span> ' : ''}${euro(o.bedrag)}</td></tr>`
+          )
+          .join('')}</tbody></table></div>`
+      : '<div class="empty small">Geen uren.</div>';
+
+  const openRitten = ritten('open');
+  const openUren = opdrachten('open');
+  const vrijRitten = ritten('vrijgegeven');
+  const vrijUren = opdrachten('vrijgegeven');
+  const filterForm = `<form method="get" action="/facturatie/vrijgeven" class="card form filterbalk vrij">
+    <div class="fgrid">
+      <label class="f">Van<input type="date" name="van" value="${e(van)}"></label>
+      <label class="f">Tot en met<input type="date" name="tot" value="${e(tot)}"></label>
+      <label class="f">Klant<select name="klant"><option value="">Alle klanten</option>${klanten.map((k) => `<option value="${e(k.id)}" ${k.id === klantId ? 'selected' : ''}>${e(k.naam)}</option>`).join('')}</select></label>
+      <div style="display:flex;align-items:flex-end"><button class="btn">Toon</button></div>
+    </div></form>`;
+  const terug = `<input type="hidden" name="terug" value="${e(url.pathname + url.search)}">`;
+  return `<div class="pagehead"><div><h1>Vrijgeven voor facturatie</h1><p>Afgeronde ritten en uren die de administratie mag factureren.</p></div></div>
+${kan(gebruiker, 'facturatie', LEZEN) ? tabs('vrijgeven', gebruiker) : ''}
+${flash(url)}
+${filterForm}
+<form method="post" action="/facturatie/vrijgeven" class="form vrij">
+  ${terug}<input type="hidden" name="actie" value="vrijgeven">
+  <section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Nog vrij te geven</h2>${magSchrijven && (openRitten.length || openUren.length) ? `<button class="btn primary sm">${icoon('check')}Geselecteerde vrijgeven</button>` : ''}</div>
+    <h3 class="sectiekop-klein">Ritten (${openRitten.length})</h3>${ritTabel(openRitten, 'rit')}
+    <h3 class="sectiekop-klein">Uren (${openUren.length})</h3>${urenTabel(openUren, 'opdracht')}
+  </section>
+</form>
+<form method="post" action="/facturatie/vrijgeven" class="form vrij">
+  ${terug}<input type="hidden" name="actie" value="terugzetten">
+  <section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Vrijgegeven, nog niet gefactureerd</h2>${magSchrijven && (vrijRitten.length || vrijUren.length) ? '<button class="btn sm">Geselecteerde terugzetten</button>' : ''}</div>
+    <h3 class="sectiekop-klein">Ritten (${vrijRitten.length})</h3>${ritTabel(vrijRitten, 'rit')}
+    <h3 class="sectiekop-klein">Uren (${vrijUren.length})</h3>${urenTabel(vrijUren, 'opdracht')}
+  </section>
+</form>`;
+}
+
+// ---- Grootboek ----
+function pagGrootboek(gebruiker, url) {
+  const lijst = db.prepare('SELECT g.*, (SELECT COUNT(*) FROM factuurregels r WHERE r.grootboek_id = g.id) AS gebruikt FROM grootboekrekeningen g ORDER BY nummer').all();
+  const magBeheer = kan(gebruiker, 'facturatie', BEHEER);
+  const soortOpties = (s) => ['omzet', 'kosten', 'balans'].map((x) => `<option value="${x}" ${x === s ? 'selected' : ''}>${x[0].toUpperCase() + x.slice(1)}</option>`).join('');
+  const btwOpt = (c) => Object.entries(BTW).map(([k, v]) => `<option value="${k}" ${k === c ? 'selected' : ''}>${v.label}</option>`).join('');
+  return `<div class="pagehead"><div><h1>Grootboek</h1><p>Rekeningen voor omzet en kosten. Houd de nummers gelijk aan het rekeningschema in Reeleezee.</p></div></div>
+${tabs('grootboek', gebruiker)}
+${flash(url)}
+${
+  magBeheer
+    ? `<form method="post" action="/facturatie/grootboek" class="form vrij"><div class="card flush tablewrap"><table class="table">
+  <thead><tr><th>Nummer</th><th>Naam</th><th>Soort</th><th>Btw</th><th>Toelichting</th><th>Actief</th></tr></thead><tbody>
+  ${lijst
+    .map(
+      (g) => `<tr><td><input type="hidden" name="gb_id" value="${g.id}"><input type="text" name="gb_nummer" value="${e(g.nummer)}" class="smal" required maxlength="20"></td>
+    <td><input type="text" name="gb_naam" value="${e(g.naam)}" required maxlength="100"></td><td><select name="gb_soort">${soortOpties(g.soort)}</select></td>
+    <td><select name="gb_btw">${btwOpt(g.btw_code)}</select></td><td><input type="text" name="gb_toelichting" value="${e(g.toelichting || '')}" maxlength="200"></td>
+    <td><select name="gb_actief"><option value="1" ${g.actief ? 'selected' : ''}>Ja</option><option value="0" ${!g.actief ? 'selected' : ''}>Nee</option></select></td></tr>`
+    )
+    .join('')}
+  <tr class="nieuw"><td><input type="hidden" name="gb_id" value=""><input type="text" name="gb_nummer" placeholder="Nieuw nr." class="smal" maxlength="20"></td><td><input type="text" name="gb_naam" placeholder="Naam nieuwe rekening" maxlength="100"></td>
+    <td><select name="gb_soort">${soortOpties('kosten')}</select></td><td><select name="gb_btw">${btwOpt('hoog')}</select></td><td><input type="text" name="gb_toelichting" maxlength="200"></td><td><select name="gb_actief"><option value="1">Ja</option></select></td></tr>
+  </tbody></table></div><div class="actions"><button class="btn primary">Grootboek opslaan</button><span class="hint">Een rekening die al gebruikt is kun je op "niet actief" zetten in plaats van verwijderen.</span></div></form>`
+    : `<div class="card flush tablewrap"><table class="table"><thead><tr><th>Nummer</th><th>Naam</th><th>Soort</th><th>Btw</th><th>Toelichting</th></tr></thead><tbody>${lijst
+        .map((g) => `<tr${g.actief ? '' : ' class="muted"'}><td><b>${e(g.nummer)}</b></td><td>${e(g.naam)}</td><td>${e(g.soort)}</td><td>${e((BTW[g.btw_code] || BTW.hoog).label)}</td><td>${e(g.toelichting || '')}</td></tr>`)
+        .join('')}</tbody></table></div>`
+}`;
+}
+
+// ---- Instellingen ----
+function pagInstellingen(gebruiker, url) {
+  const ids = new Set(String(inst('goedkeurders') || '').split(',').filter(Boolean));
+  const kandidaten = db
+    .prepare('SELECT * FROM gebruikers WHERE actief = 1 AND verwijderd = 0 ORDER BY naam')
+    .all()
+    .filter((u) => u.is_beheerder || (laadRechten(u).facturatie || 0) >= BEWERKEN);
+  const jaar = huidigeDatum().slice(0, 4);
+  const veld = (k, label, type = 'text', extra = '') =>
+    `<label class="f">${label}<input type="${type}" name="${k}" value="${e(appInstelling(`fact_${k}`) || '')}" ${extra}></label>`;
+  return `<div class="pagehead"><div><h1>Instellingen facturatie</h1><p>Deze gegevens staan op elke factuur en in het UBL-bestand.</p></div></div>
+${tabs('instellingen', gebruiker)}
+${flash(url)}
+<form method="post" action="/facturatie/instellingen" class="form" style="max-width:900px">
+  <section class="card form"><h2>Bedrijfsgegevens</h2><div class="fgrid">
+    <label class="f">Bedrijfsnaam<input type="text" name="bedrijf_naam" value="${e(inst('bedrijf_naam'))}" maxlength="120"></label>
+    ${veld('bedrijf_adres', 'Adres (straat en huisnummer)')}
+    ${veld('bedrijf_postcode', 'Postcode')}
+    ${veld('bedrijf_plaats', 'Plaats')}
+    ${veld('bedrijf_telefoon', 'Telefoon')}
+    ${veld('bedrijf_email', 'E-mailadres op de factuur', 'email')}
+    ${veld('bedrijf_website', 'Website')}
+    ${veld('bedrijf_kvk', 'KvK-nummer')}
+    ${veld('bedrijf_btw', 'Btw-nummer', 'text', 'placeholder="NL000000000B01"')}
+    ${veld('bedrijf_iban', 'IBAN')}
+    ${veld('bedrijf_bic', 'BIC')}
+    <label class="f">Standaard betaaltermijn (dagen)<input type="number" min="0" max="365" name="betaaltermijn" value="${e(inst('betaaltermijn'))}"></label>
+  </div></section>
+  <section class="card form"><h2>Versturen</h2><div class="fgrid">
+    <label class="f">Afzender (postvak in Microsoft 365)<input type="email" name="afzender" value="${e(inst('afzender'))}" required></label>
+    ${veld('vaste_cc', 'Altijd in CC (meerdere: met komma)')}
+    <label class="f full">Verkoopfactuur-inbox van Reeleezee<input type="text" name="reeleezee_inbox" value="${e(appInstelling('fact_reeleezee_inbox') || '')}" placeholder="het e-mailadres van de verkoopinbox in Reeleezee"><span class="hint">Elke verstuurde factuur gaat hier apart naartoe (PDF + UBL), zodat de boekhouder hem in Reeleezee kan boeken. Leeg = niet doorsturen.</span></label>
+    <label class="f full">Onderwerp factuurmail<input type="text" name="mail_onderwerp" value="${e(inst('mail_onderwerp'))}" maxlength="200"></label>
+    <label class="f full">Tekst factuurmail<textarea name="mail_tekst" rows="7" maxlength="3000">${e(inst('mail_tekst'))}</textarea><span class="hint">Je kunt gebruiken: {nummer} {bedrijf} {klant} {bedrag} {vervaldatum}. Onder de tekst komt automatisch "Administratie | ${e(inst('bedrijf_naam'))}" met het logo.</span></label>
+    <label class="f full">Onderwerp creditfactuur<input type="text" name="credit_onderwerp" value="${e(inst('credit_onderwerp'))}" maxlength="200"></label>
+    <label class="f full">Tekst creditfactuur<textarea name="credit_tekst" rows="4" maxlength="3000">${e(inst('credit_tekst'))}</textarea></label>
+  </div>${mailIngesteld() ? '' : '<div class="flash info">Mail is nog niet ingesteld op de server: facturen komen dan in het containerlog in plaats van bij de klant.</div>'}</section>
+  <section class="card form"><h2>Goedkeuring</h2>
+    <p class="hint">Vink aan wie een factuur moet goedkeuren voordat hij verstuurd wordt. Niemand aangevinkt = direct versturen door wie mag factureren.</p>
+    <div class="rolepick">${kandidaten
+      .map((u) => `<label class="rolechip"><input type="checkbox" name="goedkeurders" value="${e(u.id)}" ${ids.has(u.id) ? 'checked' : ''}><span><i></i>${e(u.naam)}</span></label>`)
+      .join('') || '<span class="muted">Geen gebruikers met recht Bewerken op Facturatie.</span>'}</div>
+  </section>
+  <section class="card form"><h2>Factuurnummers</h2>
+    <p class="hint">Nummers zijn jaar + volgnummer: ${jaar}0001, ${jaar}0002, … Sluit je aan op een bestaande reeks, vul dan hieronder het eerstvolgende nummer in (alleen hoger dan het laatst gebruikte).</p>
+    <div class="fgrid"><label class="f">Eerstvolgend volgnummer in ${jaar}<input type="number" min="1" max="99999" name="startnummer" value="${e(appInstelling(`fact_startnummer_${jaar}`) || '')}" placeholder="bijv. 125"></label>
+    <div class="small muted" style="align-self:end">Volgende factuur krijgt: <b>${e(volgendNummer(jaar))}</b></div></div>
+  </section>
+  <div class="actions"><button class="btn primary">Instellingen opslaan</button></div>
+</form>`;
+}
+
+// ---------------------------------------------------------------- routes
+/**
+ * h = { leesFormulier, stuurHtml, stuurJson, redirect, layout, opdrachtFactuurInfo }
+ */
+export async function behandelFacturatie(req, res, url, gebruiker, h) {
+  const { pathname } = url;
+  const methode = req.method;
+  if (pathname !== '/facturatie' && !pathname.startsWith('/facturatie/')) return false;
+  const toon = (titel, inhoud, status = 200) => h.stuurHtml(res, status, h.layout({ titel, actief: 'facturatie', gebruiker, inhoud }));
+  const terugNaar = (pad, { ok, fout } = {}) =>
+    h.redirect(res, `${pad}${pad.includes('?') ? '&' : '?'}${ok ? `ok=${encodeURIComponent(ok)}` : ''}${fout ? `fout=${encodeURIComponent(fout)}` : ''}`);
+  const geenToegang = () => toon('Geen toegang', '<div class="card"><h1>Geen toegang</h1><p class="muted">Je hebt hiervoor niet genoeg rechten.</p></div>', 403);
+
+  // ---- Vrijgeven (planning óf facturatie) ----
+  if (pathname === '/facturatie/vrijgeven') {
+    if (!(kan(gebruiker, 'planning', LEZEN) || kan(gebruiker, 'facturatie', LEZEN))) return geenToegang(), true;
+    if (methode === 'GET') return h.stuurHtml(res, 200, h.layout({ titel: 'Vrijgeven', actief: 'vrijgeven', gebruiker, inhoud: pagVrijgeven(gebruiker, url, h) })), true;
+    if (methode === 'POST') {
+      if (!(kan(gebruiker, 'planning', BEWERKEN) || kan(gebruiker, 'facturatie', BEWERKEN))) return geenToegang(), true;
+      const v = await h.leesFormulier(req);
+      const terug = /^\/facturatie\/vrijgeven(\?|$)/.test(v.terug || '') ? v.terug : '/facturatie/vrijgeven';
+      const ritIds = (v._raw ? v._raw.getAll('rit') : []).slice(0, 2000);
+      const opdIds = (v._raw ? v._raw.getAll('opdracht') : []).slice(0, 2000);
+      let n = 0;
+      if (v.actie === 'vrijgeven') {
+        const r = db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND status = 'afgerond'");
+        const o = db.prepare("UPDATE opdrachten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND status = 'afgerond'");
+        for (const id of ritIds) n += r.run(id).changes;
+        for (const id of opdIds) n += o.run(id).changes;
+        logActie(gebruiker, 'Vrijgegeven voor facturatie', 'facturatie', null, `${n} item(s)`);
+        return terugNaar(terug, { ok: `${n} item(s) vrijgegeven voor facturatie.` }), true;
+      }
+      if (v.actie === 'terugzetten') {
+        const r = db.prepare("UPDATE ritten SET factuur_status = 'open', vrijgegeven_op = NULL WHERE id = ? AND factuur_status = 'vrijgegeven'");
+        const o = db.prepare("UPDATE opdrachten SET factuur_status = 'open', vrijgegeven_op = NULL WHERE id = ? AND factuur_status = 'vrijgegeven'");
+        for (const id of ritIds) n += r.run(id).changes;
+        for (const id of opdIds) n += o.run(id).changes;
+        logActie(gebruiker, 'Teruggezet van facturatie', 'facturatie', null, `${n} item(s)`);
+        return terugNaar(terug, { ok: `${n} item(s) teruggezet.` }), true;
+      }
+      return h.redirect(res, terug), true;
+    }
+  }
+
+  // Alles hieronder valt onder de module facturatie (centrale controle in server.js).
+  if (pathname === '/facturatie' && methode === 'GET') return toon('Facturatie', pagOverzicht(gebruiker, url, h)), true;
+
+  if (pathname === '/facturatie/maken' && methode === 'POST') {
+    const v = await h.leesFormulier(req);
+    try {
+      const id = factuurVanVrijgegeven(String(v.klant_id || ''), gebruiker, h);
+      return h.redirect(res, `/facturatie/${id}`), true;
+    } catch (fout) {
+      return terugNaar('/facturatie?tab=klaar', { fout: fout.message }), true;
+    }
+  }
+  if (pathname === '/facturatie/los' && methode === 'POST') {
+    const v = await h.leesFormulier(req);
+    const klant = db.prepare('SELECT id FROM klanten WHERE id = ?').get(String(v.klant_id || ''));
+    if (!klant) return terugNaar('/facturatie', { fout: 'Kies een klant.' }), true;
+    const id = maakConcept({ klantId: klant.id, gebruiker });
+    log(id, gebruiker, 'Losse conceptfactuur gemaakt');
+    return h.redirect(res, `/facturatie/${id}`), true;
+  }
+
+  if (pathname === '/facturatie/grootboek') {
+    if (methode === 'GET') return toon('Grootboek', pagGrootboek(gebruiker, url)), true;
+    if (methode === 'POST') {
+      if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
+      const v = await h.leesFormulier(req);
+      const a = (k) => (v._raw ? v._raw.getAll(k) : []);
+      const ids = a('gb_id');
+      const nummers = a('gb_nummer');
+      const namen = a('gb_naam');
+      const soorten = a('gb_soort');
+      const btws = a('gb_btw');
+      const toel = a('gb_toelichting');
+      const actief = a('gb_actief');
+      const gezien = new Set();
+      try {
+        db.exec('BEGIN');
+        for (let i = 0; i < ids.length; i++) {
+          const nummer = String(nummers[i] || '').trim().slice(0, 20);
+          const naam = String(namen[i] || '').trim().slice(0, 100);
+          if (!nummer && !naam) continue;
+          if (!nummer || !naam) throw new Error('Elke rekening heeft een nummer en een naam nodig.');
+          if (gezien.has(nummer)) throw new Error(`Rekeningnummer ${nummer} staat er dubbel in.`);
+          gezien.add(nummer);
+          const soort = ['omzet', 'kosten', 'balans'].includes(soorten[i]) ? soorten[i] : 'kosten';
+          const btw = BTW[btws[i]] ? btws[i] : 'hoog';
+          if (ids[i]) {
+            db.prepare('UPDATE grootboekrekeningen SET nummer = ?, naam = ?, soort = ?, btw_code = ?, toelichting = ?, actief = ? WHERE id = ?').run(
+              nummer, naam, soort, btw, String(toel[i] || '').slice(0, 200), actief[i] === '0' ? 0 : 1, Number(ids[i])
+            );
+          } else {
+            db.prepare('INSERT INTO grootboekrekeningen (nummer, naam, soort, btw_code, toelichting) VALUES (?, ?, ?, ?, ?)').run(nummer, naam, soort, btw, String(toel[i] || '').slice(0, 200));
+          }
+        }
+        db.exec('COMMIT');
+      } catch (fout) {
+        db.exec('ROLLBACK');
+        return terugNaar('/facturatie/grootboek', { fout: /UNIQUE/.test(fout.message) ? 'Een rekeningnummer bestaat al.' : fout.message }), true;
+      }
+      logActie(gebruiker, 'Grootboek gewijzigd', 'grootboek');
+      return terugNaar('/facturatie/grootboek', { ok: 'Grootboek opgeslagen.' }), true;
+    }
+  }
+
+  if (pathname === '/facturatie/instellingen') {
+    if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
+    if (methode === 'GET') return toon('Instellingen facturatie', pagInstellingen(gebruiker, url)), true;
+    if (methode === 'POST') {
+      const v = await h.leesFormulier(req);
+      const tekstVelden = ['bedrijf_naam', 'bedrijf_adres', 'bedrijf_postcode', 'bedrijf_plaats', 'bedrijf_telefoon', 'bedrijf_email', 'bedrijf_website', 'bedrijf_kvk', 'bedrijf_btw', 'bedrijf_iban', 'bedrijf_bic', 'mail_onderwerp', 'mail_tekst', 'credit_onderwerp', 'credit_tekst'];
+      const btw = normaliseerBtw(v.bedrijf_btw);
+      if (v.bedrijf_btw && !btw) return terugNaar('/facturatie/instellingen', { fout: 'Ongeldig btw-nummer. Gebruik het formaat NL123456789B01.' }), true;
+      v.bedrijf_btw = btw || '';
+      for (const k of tekstVelden) zetAppInstelling(`fact_${k}`, String(v[k] || '').trim().slice(0, k.endsWith('tekst') ? 3000 : 200));
+      zetAppInstelling('fact_betaaltermijn', String(Math.min(365, Math.max(0, parseInt(v.betaaltermijn, 10) || 30))));
+      const afzender = splitsAdressen(v.afzender)[0];
+      if (afzender) zetAppInstelling('fact_afzender', afzender);
+      zetAppInstelling('fact_vaste_cc', splitsAdressen(v.vaste_cc).join(', '));
+      zetAppInstelling('fact_reeleezee_inbox', splitsAdressen(v.reeleezee_inbox).join(', '));
+      const geldig = new Set(
+        db.prepare('SELECT * FROM gebruikers WHERE actief = 1 AND verwijderd = 0').all().filter((u) => u.is_beheerder || (laadRechten(u).facturatie || 0) >= BEWERKEN).map((u) => u.id)
+      );
+      zetAppInstelling('fact_goedkeurders', (v._raw ? v._raw.getAll('goedkeurders') : []).filter((id) => geldig.has(id)).join(','));
+      const jaar = huidigeDatum().slice(0, 4);
+      const start = parseInt(v.startnummer, 10);
+      zetAppInstelling(`fact_startnummer_${jaar}`, start > 0 && start < 100000 ? String(start) : '');
+      logActie(gebruiker, 'Instellingen facturatie gewijzigd', 'facturatie');
+      return terugNaar('/facturatie/instellingen', { ok: 'Instellingen opgeslagen.' }), true;
+    }
+  }
+
+  // ---- Eén factuur ----
+  const m = pathname.match(/^\/facturatie\/([a-zA-Z0-9-]{8,64})(?:\/([a-z]+))?$/);
+  if (!m) return false;
+  const f = haalFactuur(m[1]);
+  if (!f) return toon('Niet gevonden', '<div class="card"><h1>Factuur niet gevonden</h1></div>', 404), true;
+  const actie = m[2] || '';
+  const hier = `/facturatie/${f.id}`;
+
+  if (!actie && methode === 'GET') return toon(factuurTitel(f), pagFactuur(f, gebruiker, url)), true;
+
+  if (actie === 'pdf' && methode === 'GET') {
+    let pdf;
+    if (f.pdf_bestand) pdf = fs.readFileSync(bestandPadVoor(f.pdf_bestand));
+    else {
+      const creditVan = f.credit_van_id ? haalFactuur(f.credit_van_id) : null;
+      pdf = maakFactuurPdf({ f: { ...f, factuurdatum: huidigeDatum(), vervaldatum: plusDagen(huidigeDatum(), Number(f.betaaltermijn) || 30) }, klant: klantVoorFactuur(f), bedrijf: bedrijf(), regels: haalRegels(f.id), concept: true, creditVanNummer: creditVan?.nummer });
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${f.nummer || 'concept'}.pdf"`,
+      'Cache-Control': 'private, no-store',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    });
+    res.end(pdf);
+    return true;
+  }
+  if (actie === 'ubl' && methode === 'GET') {
+    if (!f.ubl_bestand) return terugNaar(hier, { fout: 'Het UBL-bestand bestaat pas als de factuur definitief is.' }), true;
+    res.writeHead(200, {
+      'Content-Type': 'application/xml',
+      'Content-Disposition': `attachment; filename="${f.nummer}.xml"`,
+      'Cache-Control': 'private, no-store',
+    });
+    res.end(fs.readFileSync(bestandPadVoor(f.ubl_bestand)));
+    return true;
+  }
+
+  if (methode !== 'POST') return false;
+  const v = await h.leesFormulier(req);
+
+  if (actie === 'opslaan') {
+    if (f.status !== 'concept') return terugNaar(hier, { fout: 'Alleen een concept kan worden aangepast.' }), true;
+    const a = (k) => (v._raw ? v._raw.getAll(k) : []);
+    const ids = a('regel_id');
+    const wis = new Set(a('regel_wis'));
+    const bestaand = new Map(haalRegels(f.id).map((r) => [r.id, r]));
+    const geldigeGb = new Set(db.prepare('SELECT id FROM grootboekrekeningen').all().map((g) => String(g.id)));
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const vers = db.prepare('SELECT status, nummer, verzenden_bezig FROM facturen WHERE id = ?').get(f.id);
+      if (!vers || vers.status !== 'concept' || vers.nummer || vers.verzenden_bezig) {
+        db.exec('ROLLBACK');
+        return terugNaar(hier, { fout: 'Alleen een concept kan worden aangepast.' }), true;
+      }
+      db.prepare("UPDATE facturen SET betaaltermijn = ?, uw_referentie = ?, onze_referentie = ?, opmerking = ?, bijgewerkt_op = datetime('now') WHERE id = ?").run(
+        Math.min(365, Math.max(0, parseInt(v.betaaltermijn, 10) || 30)),
+        String(v.uw_referentie || '').trim().slice(0, 100) || null,
+        String(v.onze_referentie || '').trim().slice(0, 100) || null,
+        String(v.opmerking || '').trim().slice(0, 1000) || null,
+        f.id
+      );
+      const vrijTeGeven = [];
+      const vals = { datum: a('regel_datum'), oms: a('regel_omschrijving'), aantal: a('regel_aantal'), eenheid: a('regel_eenheid'), prijs: a('regel_prijs'), btw: a('regel_btw'), gb: a('regel_grootboek') };
+      let volgorde = 0;
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        if (id && !bestaand.has(id)) continue; // regel van een andere factuur: negeren
+        if (id && wis.has(id)) {
+          const oud = bestaand.get(id);
+          db.prepare('DELETE FROM factuurregels WHERE id = ? AND factuur_id = ?').run(id, f.id);
+          if (oud.bron_id) vrijTeGeven.push([oud.bron_type, oud.bron_id]);
+          continue;
+        }
+        const oms = String(vals.oms[i] || '').trim();
+        if (!id && !oms) continue; // lege nieuwe regel
+        const aantal = getal(vals.aantal[i], 1);
+        const prijs = getal(vals.prijs[i], 0);
+        const code = BTW[vals.btw[i]] ? vals.btw[i] : 'hoog';
+        const gb = geldigeGb.has(String(vals.gb[i])) ? Number(vals.gb[i]) : null;
+        if (id) {
+          db.prepare(
+            'UPDATE factuurregels SET volgorde = ?, datum = ?, omschrijving = ?, aantal = ?, eenheid = ?, prijs = ?, btw_code = ?, btw_percentage = ?, bedrag_excl = ?, grootboek_id = ? WHERE id = ? AND factuur_id = ?'
+          ).run(volgorde++, vals.datum[i] || null, oms.slice(0, 500) || 'Regel', r2(aantal), String(vals.eenheid[i] || '').slice(0, 20) || null, r2(prijs), code, BTW[code].pct, r2(aantal * prijs), gb, id, f.id);
+        } else {
+          voegRegelToe(f.id, { datum: vals.datum[i] || null, omschrijving: oms, aantal, eenheid: vals.eenheid[i], prijs, btw_code: code, grootboek_id: gb }, volgorde++);
+        }
+      }
+      for (const [type, bid] of vrijTeGeven) bronVrijIndienLos(type, bid, f.id);
+      herberekenTotalen(f.id);
+      db.exec('COMMIT');
+    } catch (fout) {
+      db.exec('ROLLBACK');
+      throw fout;
+    }
+    log(f, gebruiker, 'Concept bijgewerkt');
+    return terugNaar(hier, { ok: 'Opgeslagen.' }), true;
+  }
+
+  if (actie === 'wissen') {
+    if (f.status !== 'concept') return terugNaar(hier, { fout: 'Alleen een concept kan worden verwijderd.' }), true;
+    try {
+      wisConcept(f, gebruiker);
+    } catch (fout) {
+      return terugNaar(hier, { fout: fout.message }), true;
+    }
+    return terugNaar('/facturatie?tab=concept', { ok: 'Concept verwijderd; de ritten en uren staan weer bij "Klaar om te factureren".' }), true;
+  }
+
+  if (actie === 'aanbieden') {
+    if (f.status !== 'concept') return terugNaar(hier, { fout: 'Deze factuur is geen concept meer.' }), true;
+    const goedkeurders = goedkeurderIds();
+    if (!goedkeurders.length) return terugNaar(hier, { fout: 'Er zijn geen goedkeurders ingesteld; je kunt hem direct versturen.' }), true;
+    const mist = ontbrekendeGegevens(f, db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id));
+    if (mist.length) return terugNaar(hier, { fout: `Nog niet compleet: ${mist.join(', ')}.` }), true;
+    if (!db.prepare("UPDATE facturen SET status = 'ter_goedkeuring', bijgewerkt_op = datetime('now') WHERE id = ? AND status = 'concept'").run(f.id).changes) {
+      return terugNaar(hier, { fout: 'Deze factuur is geen concept meer.' }), true;
+    }
+    db.prepare('DELETE FROM factuur_goedkeuringen WHERE factuur_id = ?').run(f.id);
+    log(f, gebruiker, 'Ter goedkeuring aangeboden');
+    for (const id of goedkeurders) {
+      if (id === gebruiker.id) continue;
+      stuurPushNaarGebruiker(id, { titel: 'Factuur ter goedkeuring', tekst: `${f.klant_naam || 'Factuur'} – ${euro(f.bedrag_incl)}`, url: hier }).catch(() => {});
+    }
+    return terugNaar(hier, { ok: 'Ter goedkeuring aangeboden. De goedkeurders hebben een melding gekregen.' }), true;
+  }
+
+  if (actie === 'goedkeuren') {
+    if (haalFactuur(f.id).status !== 'ter_goedkeuring') return terugNaar(hier, { fout: 'Deze factuur staat niet ter goedkeuring.' }), true;
+    const goedkeurders = goedkeurderIds();
+    if (!goedkeurders.includes(gebruiker.id)) return terugNaar(hier, { fout: 'Je bent geen goedkeurder van facturen.' }), true;
+    db.prepare('INSERT OR IGNORE INTO factuur_goedkeuringen (factuur_id, gebruiker_id, goedgekeurd_op) VALUES (?, ?, ?)').run(f.id, gebruiker.id, new Date().toISOString());
+    log(f, gebruiker, 'Goedgekeurd');
+    const akkoord = new Set(db.prepare('SELECT gebruiker_id FROM factuur_goedkeuringen WHERE factuur_id = ?').all(f.id).map((r) => r.gebruiker_id));
+    if (goedkeurders.every((id) => akkoord.has(id))) {
+      try {
+        const verstuurd = await verstuur(f, gebruiker);
+        return terugNaar(hier, { ok: `Goedgekeurd en verstuurd: factuur ${verstuurd.nummer}.` }), true;
+      } catch (fout) {
+        return terugNaar(hier, { fout: fout.message }), true;
+      }
+    }
+    return terugNaar(hier, { ok: 'Goedgekeurd. Wacht nog op de andere goedkeurder(s).' }), true;
+  }
+
+  if (actie === 'terugsturen') {
+    if (f.status !== 'ter_goedkeuring') return terugNaar(hier, { fout: 'Deze factuur staat niet ter goedkeuring.' }), true;
+    if (!(goedkeurderIds().includes(gebruiker.id) || f.aangemaakt_door === gebruiker.id || kan(gebruiker, 'facturatie', BEHEER))) return geenToegang(), true;
+    if (!db.prepare("UPDATE facturen SET status = 'concept', bijgewerkt_op = datetime('now') WHERE id = ? AND status = 'ter_goedkeuring' AND verzenden_bezig = 0").run(f.id).changes) {
+      return terugNaar(hier, { fout: 'Deze factuur wordt al verstuurd.' }), true;
+    }
+    db.prepare('DELETE FROM factuur_goedkeuringen WHERE factuur_id = ?').run(f.id);
+    log(f, gebruiker, 'Teruggestuurd naar concept', String(v.reden || '').slice(0, 300) || null);
+    if (f.aangemaakt_door && f.aangemaakt_door !== gebruiker.id) {
+      stuurPushNaarGebruiker(f.aangemaakt_door, { titel: 'Factuur teruggestuurd', tekst: `${f.klant_naam || ''}${v.reden ? `: ${String(v.reden).slice(0, 100)}` : ''}`, url: hier }).catch(() => {});
+    }
+    return terugNaar(hier, { ok: 'Teruggestuurd naar concept.' }), true;
+  }
+
+  if (actie === 'versturen') {
+    const magDirect = f.status === 'definitief' || (['concept', 'ter_goedkeuring'].includes(f.status) && !goedkeurderIds().length);
+    if (!magDirect) return terugNaar(hier, { fout: f.status === 'concept' ? 'Deze factuur moet eerst worden goedgekeurd.' : 'Deze factuur is al verstuurd.' }), true;
+    try {
+      const verstuurd = await verstuur(f, gebruiker);
+      return terugNaar(hier, { ok: `Factuur ${verstuurd.nummer} is verstuurd.` }), true;
+    } catch (fout) {
+      return terugNaar(hier, { fout: fout.message }), true;
+    }
+  }
+
+  if (actie === 'reeleezee') {
+    if (!f.nummer) return terugNaar(hier, { fout: 'De factuur is nog niet definitief.' }), true;
+    const r = await stuurNaarReeleezee(haalFactuur(f.id), gebruiker);
+    return terugNaar(hier, r.ok ? { ok: 'Naar Reeleezee gestuurd.' } : { fout: r.fout || 'Versturen naar Reeleezee is mislukt.' }), true;
+  }
+
+  if (actie === 'betaald') {
+    if (!['verstuurd', 'definitief'].includes(f.status)) return terugNaar(hier, { fout: 'Deze factuur kan niet op betaald.' }), true;
+    const datum = /^\d{4}-\d{2}-\d{2}$/.test(v.datum || '') ? v.datum : huidigeDatum();
+    db.prepare("UPDATE facturen SET status = 'betaald', betaald_op = ? WHERE id = ?").run(datum, f.id);
+    log(f, gebruiker, 'Betaald', datumNl(datum));
+    return terugNaar(hier, { ok: 'Gemarkeerd als betaald.' }), true;
+  }
+  if (actie === 'open') {
+    if (f.status !== 'betaald') return terugNaar(hier, {}), true;
+    db.prepare("UPDATE facturen SET status = CASE WHEN verstuurd_op IS NULL THEN 'definitief' ELSE 'verstuurd' END, betaald_op = NULL WHERE id = ?").run(f.id);
+    log(f, gebruiker, 'Terug naar open');
+    return terugNaar(hier, { ok: 'Staat weer open.' }), true;
+  }
+
+  if (actie === 'crediteren') {
+    if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
+    if (!f.nummer || f.soort !== 'factuur') return terugNaar(hier, { fout: 'Alleen een definitieve factuur kan worden gecrediteerd.' }), true;
+    const openCredit = db.prepare("SELECT id FROM facturen WHERE credit_van_id = ? AND nummer IS NULL").get(f.id);
+    if (openCredit) return h.redirect(res, `/facturatie/${openCredit.id}?fout=${encodeURIComponent('Er staat al een conceptcreditfactuur voor deze factuur klaar.')}`), true;
+    const id = maakConcept({ klantId: f.klant_id, gebruiker, soort: 'credit', creditVanId: f.id, bronnenVrijgeven: v.vrijgeven === '1' });
+    haalRegels(f.id).forEach((r, i) =>
+      voegRegelToe(
+        id,
+        { datum: r.datum, omschrijving: `Credit: ${r.omschrijving}`, aantal: r.aantal, eenheid: r.eenheid, prijs: -r.prijs, btw_code: r.btw_code, grootboek_id: r.grootboek_id, bron_type: r.bron_type, bron_id: r.bron_id },
+        i
+      )
+    );
+    db.prepare('UPDATE facturen SET uw_referentie = ?, opmerking = ? WHERE id = ?').run(f.uw_referentie, `Creditering van factuur ${f.nummer}.`, id);
+    herberekenTotalen(id);
+    log(id, gebruiker, 'Creditconcept gemaakt', `Voor factuur ${f.nummer}`);
+    log(f, gebruiker, 'Creditfactuur aangemaakt (concept)');
+    return h.redirect(res, `/facturatie/${id}`), true;
+  }
+
+  return false;
+}
+
+/** Klantgegevens voor facturatie (formulier op de klantpagina). */
+export function klantFactuurFormHtml(klant, { bewerkbaar = true } = {}) {
+  const v = (k) => e(klant[k] || '');
+  const dis = bewerkbaar ? '' : ' disabled';
+  return `<section class="card form" id="factuurgegevens">
+  <h2>Factuurgegevens</h2>
+  <form method="post" action="/planner/klanten/${e(klant.id)}/gegevens" class="form">
+    <div class="fgrid">
+      <label class="f">Naam<input type="text" name="naam" value="${v('naam')}" required maxlength="120"${dis}></label>
+      <label class="f">T.a.v.<input type="text" name="tav" value="${v('tav')}" maxlength="120"${dis}></label>
+      <label class="f full">Adres (straat en huisnummer)<textarea name="adres" rows="2" maxlength="300"${dis}>${v('adres')}</textarea></label>
+      <label class="f">Postcode<input type="text" name="postcode" value="${v('postcode')}" maxlength="12"${dis}></label>
+      <label class="f">Plaats<input type="text" name="plaats" value="${v('plaats')}" maxlength="80"${dis}></label>
+      <label class="f">Land (code)<input type="text" name="land" value="${e(klant.land || 'NL')}" maxlength="2" pattern="[A-Za-z]{2}"${dis}></label>
+      <label class="f">Telefoon<input type="text" name="telefoon" value="${v('telefoon')}" maxlength="40"${dis}></label>
+      <label class="f">Algemeen e-mailadres<input type="email" name="email" value="${v('email')}" maxlength="200"${dis}></label>
+      <label class="f">Factuur-e-mailadres<input type="text" name="factuur_email" value="${v('factuur_email')}" maxlength="300" placeholder="facturen@klant.nl; boekhouding@klant.nl"${dis}></label>
+      <label class="f">KvK-nummer<input type="text" name="kvk_nummer" value="${v('kvk_nummer')}" maxlength="20"${dis}></label>
+      <label class="f">Btw-nummer<input type="text" name="btw_nummer" value="${v('btw_nummer')}" maxlength="30"${dis}></label>
+      <label class="f">Betaaltermijn (dagen, leeg = standaard)<input type="number" min="0" max="365" name="betaaltermijn" value="${klant.betaaltermijn ?? ''}"${dis}></label>
+      <label class="f">Btw-regeling<select name="btw_regeling"${dis}>${BTW_REGELINGEN.map(([k, l]) => `<option value="${k}" ${(klant.btw_regeling || 'nl') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
+    ${bewerkbaar ? '<div class="actions"><button class="btn primary">Opslaan</button></div>' : ''}
+  </form>
+</section>`;
+}

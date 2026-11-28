@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 11 (11.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 12 (12.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V11.zip
-└── transportmanager-app-V11\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V12.zip
+└── transportmanager-app-V12\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,64 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Facturatie (vanaf V12)
+
+De app maakt de complete verkoopfactuur: nummer, PDF in de huisstijl en een
+UBL-bestand (SI-UBL 2.0 / NLCIUS). Reeleezee blijft de boekhouding: elke
+verstuurde factuur gaat apart naar de verkoopfactuur-inbox van Reeleezee,
+waar de boekhouder hem boekt (net als bij SnelStart).
+
+1. **Vrijgeven** (menu Planning → *Vrijgeven voor facturatie*, of
+   Facturatie → Vrijgeven): afgeronde ritten en uren (opdrachten van een
+   werkdag) aanvinken. Mag met Bewerken op Planning óf Facturatie.
+2. **Factuur maken** (Facturatie → *Klaar om te factureren*): per klant
+   wordt alles wat vrijgegeven is een conceptfactuur. Ritten gaan met hun
+   klantprijs mee, uren volgens de tariefafspraak (per uur, per km, uur+km,
+   vast, per pallet; tol als aparte regel). Regels aanpassen, toevoegen of
+   wissen (de rit/uren gaan dan terug naar Vrijgeven). Ook een *losse
+   factuur* zonder ritten kan.
+3. **Goedkeuren** (instelbaar in Facturatie → Instellingen): staan er
+   goedkeurders, dan gaat een factuur pas weg als iedereen hem heeft
+   goedgekeurd (melding in de app). Niemand ingesteld = direct versturen.
+4. **Versturen**: nummer (jaar + volgnummer, bijv. 20260001), PDF en UBL
+   worden gemaakt en bewaard (/data/facturen/<jaar>/) en vanaf het ingestelde
+   postvak (administratie@devreugd-dt.nl) naar het factuur-e-mailadres van de
+   klant gestuurd, met de vaste CC. Daarna apart naar de Reeleezee-inbox.
+   Mislukt het mailen, dan blijft de factuur "Niet verstuurd" met de knop
+   *Opnieuw versturen* (het nummer blijft hetzelfde).
+5. **Betaald / crediteren**: betaling afvinken; *Crediteren* maakt een
+   conceptcreditfactuur (negatieve regels, aan te passen voor een
+   gedeeltelijke credit) en geeft desgewenst de ritten en uren weer vrij.
+
+Wat op een factuur staat (ook een concept), is vergrendeld: ritten en
+werkdagen kunnen dan niet meer worden gewijzigd of verwijderd, ook niet door
+de chauffeur. Klanten met facturen kunnen niet worden verwijderd.
+
+**Klantgegevens voor facturen**: Relaties → Klanten → klant openen →
+*Factuurgegevens* (adres, postcode, plaats, land, t.a.v., factuur-e-mail —
+meerdere met ; —, KvK, btw-nummer, betaaltermijn, btw-regeling: Nederland,
+btw verlegd of buiten de EU 0%).
+
+**Grootboek** (Facturatie → Grootboek): standaard transportindeling
+(8000 omzet vervoer, 8010 buitenland/verlegd, 8020 uren, 8030 doorbelaste
+tol, 8040 wachttijd; kosten 7000 charters, 7010 diesel, 7015 AdBlue,
+7020 tol, 4500 onderhoud wagenpark, 4510 banden, …). Pas de nummers aan
+zodat ze gelijk zijn aan het rekeningschema in Reeleezee.
+
+**Instellingen** (Facturatie → Instellingen, recht Beheer op Facturatie):
+bedrijfsgegevens (KvK, btw, IBAN — verplicht voor versturen), afzender,
+vaste CC, Reeleezee-inbox, mailteksten, goedkeurders en eventueel het
+eerstvolgende factuurnummer (om aan te sluiten op een bestaande reeks).
+
+**Rechten**: nieuwe module *Facturatie* — standaard Beheer voor Directie en
+Administratie, Geen voor Planning en Chauffeur.
+
+**Microsoft 365**: de app verstuurt facturen namens het postvak
+administratie@devreugd-dt.nl. Dat postvak moet bestaan; de app-registratie
+heeft al Mail.Send (toepassingsmachtiging), wat versturen namens elk postvak
+toestaat, tenzij jullie een *application access policy* hebben ingesteld —
+voeg het postvak daar dan aan toe.
 
 ## Beveiliging (vanaf V11)
 

@@ -977,3 +977,49 @@ document.addEventListener('click', (e) => {
   });
   count();
 })();
+
+// ---- Facturatie: regel toevoegen, bedrag live, alles aanvinken ----
+(function () {
+  const sjabloon = document.querySelector('template[data-regel-sjabloon]');
+  const tbody = document.querySelector('[data-regels]');
+  const getal = (v) => {
+    const t = String(v || '').trim();
+    const n = parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const euro = (n) => '€ ' + n.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function herbereken(rij) {
+    const cel = rij.querySelector('[data-regelbedrag]');
+    if (!cel) return;
+    const a = rij.querySelector('[name="regel_aantal"]');
+    const p = rij.querySelector('[name="regel_prijs"]');
+    if (a && p) cel.textContent = euro(Math.round(getal(a.value) * getal(p.value) * 100) / 100);
+  }
+  if (tbody) {
+    tbody.addEventListener('input', (e) => {
+      const rij = e.target.closest('tr');
+      if (rij && /regel_(aantal|prijs)/.test(e.target.name)) herbereken(rij);
+    });
+  }
+  document.addEventListener('click', (e) => {
+    const knop = e.target.closest('[data-regel-toevoegen]');
+    if (knop && sjabloon && tbody) {
+      tbody.appendChild(sjabloon.content.cloneNode(true));
+      const nieuw = tbody.lastElementChild;
+      if (nieuw) {
+        const oms = nieuw.querySelector('textarea');
+        if (oms) oms.focus();
+      }
+    }
+  });
+  document.addEventListener('change', (e) => {
+    if (!e.target.matches('input[data-alles]')) return;
+    const tabel = e.target.closest('table');
+    if (tabel) tabel.querySelectorAll('tbody input[type="checkbox"]').forEach((c) => (c.checked = e.target.checked));
+  });
+})();
+document.querySelectorAll('.factuurregels-tabel textarea').forEach((t) => {
+  const pas = () => { t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; };
+  pas();
+  t.addEventListener('input', pas);
+});

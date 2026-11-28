@@ -1742,9 +1742,10 @@ export function pagWerkdagDetail({
   isNieuw = false,
   opgeslagen,
   bewerkbaar = true,
+  vergrendeldTekst = 'Deze dag is al gefactureerd of te lang geleden om zelf nog te wijzigen. Klopt er iets niet? Vraag de planning om het aan te passen.',
 }) {
   return `
-${!bewerkbaar ? '<div class="melding">Deze dag is al gefactureerd of te lang geleden om zelf nog te wijzigen. Klopt er iets niet? Vraag de planning om het aan te passen.</div>' : ''}
+${!bewerkbaar ? `<div class="melding">${escapeHtml(vergrendeldTekst)}</div>` : ''}
 <div class="pagehead"><div><h1>${werkdag ? escapeHtml(langeDatum(werkdag.datum)).replace(/^./, (c) => c.toUpperCase()) : 'Nieuwe dag'}</h1><p>Urenregistratie</p></div>
   <a href="${terugUrl}" class="btn sm">← Terug</a>
 </div>

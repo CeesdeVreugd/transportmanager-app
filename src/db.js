@@ -685,6 +685,17 @@ export function initialiseerRollen({ ROLLEN, STANDAARD_MATRIX }) {
       }
     }
   }
+  // Nieuwe modules (bijv. facturatie in V12) krijgen voor bestaande rollen de
+  // standaardwaarde, zonder bestaande instellingen te overschrijven.
+  {
+    const rolId = Object.fromEntries(db.prepare('SELECT id, sleutel FROM functierollen').all().map((r) => [r.sleutel, r.id]));
+    const insNieuw = db.prepare('INSERT OR IGNORE INTO rol_rechten (rol_id, module, niveau) VALUES (?, ?, ?)');
+    for (const [module, perRol] of Object.entries(STANDAARD_MATRIX)) {
+      for (const [sleutel, niveau] of Object.entries(perRol)) {
+        if (rolId[sleutel]) insNieuw.run(rolId[sleutel], module, niveau);
+      }
+    }
+  }
   if (appInstelling('migratie_rollen_v2') !== '1') {
     const rolId = Object.fromEntries(db.prepare('SELECT id, sleutel FROM functierollen').all().map((r) => [r.sleutel, r.id]));
     const zonderRol = db
@@ -701,6 +712,146 @@ export function initialiseerRollen({ ROLLEN, STANDAARD_MATRIX }) {
     }
     zetAppInstelling('migratie_rollen_v2', '1');
   }
+}
+
+// ============================================================================
+// Facturatie (V12): grootboek, verkoopfacturen, factuurregels en logboek.
+// Ritten en opdrachten (uren) krijgen een facturatiestatus:
+//   open → vrijgegeven (klaar om te factureren) → gefactureerd.
+// ============================================================================
+db.exec(`
+CREATE TABLE IF NOT EXISTS grootboekrekeningen (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nummer TEXT NOT NULL UNIQUE,
+  naam TEXT NOT NULL,
+  soort TEXT NOT NULL DEFAULT 'kosten' CHECK (soort IN ('omzet', 'kosten', 'balans')),
+  btw_code TEXT NOT NULL DEFAULT 'hoog',
+  toelichting TEXT,
+  actief INTEGER NOT NULL DEFAULT 1,
+  aangemaakt_op TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS facturen (
+  id TEXT PRIMARY KEY,
+  nummer TEXT UNIQUE,
+  soort TEXT NOT NULL DEFAULT 'factuur' CHECK (soort IN ('factuur', 'credit')),
+  credit_van_id TEXT REFERENCES facturen(id) ON DELETE SET NULL,
+  credit_bronnen_vrijgeven INTEGER NOT NULL DEFAULT 0,
+  klant_id TEXT REFERENCES klanten(id) ON DELETE RESTRICT,
+  klant_snapshot TEXT,
+  status TEXT NOT NULL DEFAULT 'concept'
+    CHECK (status IN ('concept', 'ter_goedkeuring', 'definitief', 'verstuurd', 'betaald')),
+  factuurdatum TEXT,
+  vervaldatum TEXT,
+  betaaltermijn INTEGER NOT NULL DEFAULT 30,
+  uw_referentie TEXT,
+  onze_referentie TEXT,
+  opmerking TEXT,
+  bedrag_excl REAL NOT NULL DEFAULT 0,
+  btw_bedrag REAL NOT NULL DEFAULT 0,
+  bedrag_incl REAL NOT NULL DEFAULT 0,
+  pdf_bestand TEXT,
+  ubl_bestand TEXT,
+  verstuurd_op TEXT,
+  verstuurd_naar TEXT,
+  reeleezee_op TEXT,
+  verzendfout TEXT,
+  betaald_op TEXT,
+  aangemaakt_door TEXT REFERENCES gebruikers(id) ON DELETE SET NULL,
+  aangemaakt_op TEXT NOT NULL DEFAULT (datetime('now')),
+  bijgewerkt_op TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_facturen_klant ON facturen(klant_id);
+CREATE INDEX IF NOT EXISTS idx_facturen_status ON facturen(status);
+
+CREATE TABLE IF NOT EXISTS factuurregels (
+  id TEXT PRIMARY KEY,
+  factuur_id TEXT NOT NULL REFERENCES facturen(id) ON DELETE CASCADE,
+  volgorde INTEGER NOT NULL DEFAULT 0,
+  datum TEXT,
+  omschrijving TEXT NOT NULL,
+  aantal REAL NOT NULL DEFAULT 1,
+  eenheid TEXT,
+  prijs REAL NOT NULL DEFAULT 0,
+  btw_code TEXT NOT NULL DEFAULT 'hoog',
+  btw_percentage REAL NOT NULL DEFAULT 21,
+  bedrag_excl REAL NOT NULL DEFAULT 0,
+  grootboek_id INTEGER REFERENCES grootboekrekeningen(id) ON DELETE SET NULL,
+  bron_type TEXT CHECK (bron_type IS NULL OR bron_type IN ('rit', 'opdracht')),
+  bron_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_factuurregels_factuur ON factuurregels(factuur_id);
+CREATE INDEX IF NOT EXISTS idx_factuurregels_bron ON factuurregels(bron_type, bron_id);
+
+CREATE TABLE IF NOT EXISTS factuur_goedkeuringen (
+  factuur_id TEXT NOT NULL REFERENCES facturen(id) ON DELETE CASCADE,
+  gebruiker_id TEXT NOT NULL REFERENCES gebruikers(id) ON DELETE CASCADE,
+  goedgekeurd_op TEXT NOT NULL,
+  PRIMARY KEY (factuur_id, gebruiker_id)
+);
+
+CREATE TABLE IF NOT EXISTS factuur_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  factuur_id TEXT NOT NULL REFERENCES facturen(id) ON DELETE CASCADE,
+  gebruiker_id TEXT,
+  wie TEXT,
+  actie TEXT NOT NULL,
+  details TEXT,
+  op TEXT NOT NULL
+);
+`);
+
+voegKolomToeIndienNodig('facturen', 'verzenden_bezig', 'INTEGER NOT NULL DEFAULT 0');
+// Na een herstart is er niets meer "bezig met versturen".
+db.exec('UPDATE facturen SET verzenden_bezig = 0 WHERE verzenden_bezig = 1');
+voegKolomToeIndienNodig('ritten', 'factuur_status', "TEXT NOT NULL DEFAULT 'open'");
+voegKolomToeIndienNodig('ritten', 'factuur_id', 'TEXT');
+voegKolomToeIndienNodig('ritten', 'vrijgegeven_op', 'TEXT');
+voegKolomToeIndienNodig('opdrachten', 'factuur_status', "TEXT NOT NULL DEFAULT 'open'");
+voegKolomToeIndienNodig('opdrachten', 'factuur_id', 'TEXT');
+voegKolomToeIndienNodig('opdrachten', 'vrijgegeven_op', 'TEXT');
+// Factuurgegevens van klanten.
+voegKolomToeIndienNodig('klanten', 'postcode', 'TEXT');
+voegKolomToeIndienNodig('klanten', 'plaats', 'TEXT');
+voegKolomToeIndienNodig('klanten', 'land', "TEXT NOT NULL DEFAULT 'NL'");
+voegKolomToeIndienNodig('klanten', 'factuur_email', 'TEXT');
+voegKolomToeIndienNodig('klanten', 'tav', 'TEXT');
+voegKolomToeIndienNodig('klanten', 'kvk_nummer', 'TEXT');
+voegKolomToeIndienNodig('klanten', 'btw_nummer', 'TEXT');
+voegKolomToeIndienNodig('klanten', 'betaaltermijn', 'INTEGER');
+voegKolomToeIndienNodig('klanten', 'btw_regeling', "TEXT NOT NULL DEFAULT 'nl'");
+// Wat vóór V12 handmatig op "gefactureerd" stond, komt niet meer in de facturatie.
+db.exec(`UPDATE ritten SET factuur_status = 'gefactureerd' WHERE gefactureerd = 1 AND factuur_status = 'open' AND factuur_id IS NULL`);
+db.exec(`UPDATE opdrachten SET factuur_status = 'gefactureerd' WHERE gefactureerd = 1 AND factuur_status = 'open' AND factuur_id IS NULL`);
+
+// Standaard grootboekindeling voor transport (alleen bij een lege tabel).
+// Nummers zijn aan te passen in Facturatie → Grootboek, zodat ze gelijklopen
+// met het rekeningschema in Reeleezee.
+if (db.prepare('SELECT COUNT(*) AS n FROM grootboekrekeningen').get().n === 0) {
+  const ins = db.prepare('INSERT INTO grootboekrekeningen (nummer, naam, soort, btw_code, toelichting) VALUES (?, ?, ?, ?, ?)');
+  [
+    ['8000', 'Omzet vervoer binnenland', 'omzet', 'hoog', 'Ritten en transport binnen Nederland (21% btw)'],
+    ['8010', 'Omzet vervoer buitenland / btw verlegd', 'omzet', 'verlegd', 'Internationaal vervoer en verlegde btw (0%)'],
+    ['8020', 'Omzet uren chauffeur', 'omzet', 'hoog', 'Uren gefactureerd volgens tariefafspraak'],
+    ['8030', 'Doorbelaste tol', 'omzet', 'hoog', 'Tol die aan de klant wordt doorberekend'],
+    ['8040', 'Wachttijd en overige omzet', 'omzet', 'hoog', ''],
+    ['7000', 'Inhuur charters en onderaannemers', 'kosten', 'hoog', 'Ritten die door een andere vervoerder zijn gereden'],
+    ['7010', 'Brandstof diesel', 'kosten', 'hoog', ''],
+    ['7015', 'AdBlue', 'kosten', 'hoog', ''],
+    ['7020', 'Tolkosten', 'kosten', 'hoog', ''],
+    ['7030', 'Veerdiensten en parkeren', 'kosten', 'hoog', ''],
+    ['4500', 'Onderhoud en reparatie wagenpark', 'kosten', 'hoog', 'Op voertuig boeken'],
+    ['4510', 'Banden', 'kosten', 'hoog', 'Op voertuig boeken'],
+    ['4520', 'Verzekering wagenpark', 'kosten', 'vrij', ''],
+    ['4530', 'Motorrijtuigenbelasting en eurovignet', 'kosten', 'vrij', ''],
+    ['4540', 'Lease en huur wagenpark', 'kosten', 'hoog', ''],
+    ['4550', 'Overige wagenparkkosten', 'kosten', 'hoog', 'Keuringen, tachograaf, wassen'],
+    ['4000', 'Personeelskosten', 'kosten', 'vrij', ''],
+    ['4010', 'Inhuur personeel / uitzendkrachten', 'kosten', 'hoog', ''],
+    ['4100', 'Huisvestingskosten', 'kosten', 'hoog', ''],
+    ['4800', 'Kantoor- en automatiseringskosten', 'kosten', 'hoog', ''],
+    ['4900', 'Algemene kosten', 'kosten', 'hoog', ''],
+  ].forEach((r) => ins.run(...r));
 }
 
 /**

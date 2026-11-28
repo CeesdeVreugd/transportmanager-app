@@ -8,6 +8,7 @@ import { zetBeveiligingsHeaders, herkomstToegestaan, schoonParams, schoonVeld, b
 import { huidigeGebruiker, sessieStatus, behandelInloggen, meldAlleApparatenAf, stuurWelkomstmail, logActie } from './inloggen.js';
 import { kan, vereisteVoorPad, synchroniseerRolKolom, laadRechten } from './rechten.js';
 import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
+import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
 import { berekenAfstandKm, routeBerekeningActief, plaatsBijCoordinaten } from './routing.js';
@@ -589,6 +590,48 @@ function berekenOpdrachtTotalen(opdracht, dagregels) {
   }
   const nettoMinuten = Math.max(0, diensttijdMinuten - pauzeMinuten);
   return { kmTotaal, diensttijdMinuten, nettoMinuten, pauzeMinuten };
+}
+
+// ---- Facturatie: gegevens van één opdracht (uren/km/tarief) voor de factuur ----
+function opdrachtFactuurInfo(opdrachtId) {
+  const o = db
+    .prepare(
+      `SELECT o.*, w.datum, w.chauffeur_id, g.naam AS chauffeur_naam, k.naam AS klant_naam,
+              t.naam AS t_naam, t.type AS t_type, t.tarief_vast, t.tarief_per_uur, t.tarief_per_km, t.tarief_per_pallet
+       FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id
+       LEFT JOIN gebruikers g ON g.id = w.chauffeur_id
+       LEFT JOIN klanten k ON k.id = o.klant_id
+       LEFT JOIN tariefafspraken t ON t.id = o.tariefafspraak_id
+       WHERE o.id = ?`
+    )
+    .get(opdrachtId);
+  if (!o) return null;
+  const tot = berekenOpdrachtTotalen(o, haalDagregelsVoorOpdracht(o.id));
+  let pallets = 0;
+  if (o.route_id) {
+    const som = db.prepare('SELECT COALESCE(SUM(aantal_pallets), 0) AS p, COALESCE(SUM(aantal_colli), 0) AS c FROM taken WHERE route_id = ?').get(o.route_id);
+    pallets = som.p || som.c || 0;
+  }
+  return {
+    id: o.id,
+    datum: o.datum,
+    klant_id: o.klant_id,
+    klant_naam: o.klant_naam,
+    chauffeur_naam: o.chauffeur_naam,
+    start_plaats: o.start_plaats,
+    eind_plaats: o.eind_plaats,
+    uren: tot.nettoMinuten / 60,
+    km: tot.kmTotaal || 0,
+    pallets,
+    tolkosten: Number(o.tolkosten) || 0,
+    tarief: o.t_type
+      ? { naam: o.t_naam, type: o.t_type, tarief_vast: o.tarief_vast, tarief_per_uur: o.tarief_per_uur, tarief_per_km: o.tarief_per_km, tarief_per_pallet: o.tarief_per_pallet }
+      : null,
+  };
+}
+// Staat (een deel van) deze werkdag al op een factuur? Dan niet meer wijzigen.
+function dagOpFactuur(werkdagId) {
+  return !!db.prepare('SELECT 1 FROM opdrachten WHERE werkdag_id = ? AND factuur_id IS NOT NULL LIMIT 1').get(werkdagId);
 }
 
 // Totalen voor een hele werkdag: som van alle opdrachten van die dag, plus
@@ -1715,7 +1758,7 @@ const server = http.createServer(async (req, res) => {
 
     // ---- Rechten per module: elk scherm valt onder één module ----
     const vereiste = vereisteVoorPad(pathname, methode);
-    if (vereiste && !kan(gebruiker, vereiste.module, vereiste.niveau)) {
+    if (vereiste && !vereiste.eigenControle && !kan(gebruiker, vereiste.module, vereiste.niveau)) {
       return stuurHtml(
         res,
         403,
@@ -1733,6 +1776,9 @@ const server = http.createServer(async (req, res) => {
 
     // Alles hierna vereist een ingelogde gebruiker.
     if (!gebruiker) return redirect(res, '/login');
+
+    // ---- Facturatie (zie src/facturatie.js) ----
+    if (await behandelFacturatie(req, res, url, gebruiker, { leesFormulier, stuurHtml, stuurJson, redirect, layout, opdrachtFactuurInfo })) return;
 
     // ---- Geüploade bestanden (CMR, pakbon, foto's, handtekening) ----
     // Alleen voor wie er recht op heeft: planning/wagenpark/chauffeurs (lezen),
@@ -1881,6 +1927,7 @@ const server = http.createServer(async (req, res) => {
         const bestaandeRit = db.prepare('SELECT * FROM ritten WHERE id = ?').get(ritId);
         if (!bestaandeRit) return stuurHtml(res, 404, 'Rit niet gevonden.');
 
+        const opFactuur = bestaandeRit.factuur_id ? db.prepare('SELECT nummer FROM facturen WHERE id = ?').get(bestaandeRit.factuur_id) : null;
         if (methode === 'GET') {
           return stuurHtml(
             res,
@@ -1890,6 +1937,7 @@ const server = http.createServer(async (req, res) => {
               actief: 'ritten',
               gebruiker,
               inhoud: pagRitFormulier({
+                fout: bestaandeRit.factuur_id ? `Deze rit staat op ${opFactuur && opFactuur.nummer ? `factuur ${opFactuur.nummer}` : 'een conceptfactuur'} en kan niet meer worden gewijzigd.` : bestaandeRit.factuur_status === 'vrijgegeven' ? 'Let op: deze rit is vrijgegeven voor facturatie. Wijzigingen komen mee op de factuur.' : undefined,
                 rit: bestaandeRit,
                 stops: haalRitStops(bestaandeRit),
                 geselecteerdeTolIds: haalGeselecteerdeTolIds(ritId),
@@ -1901,6 +1949,7 @@ const server = http.createServer(async (req, res) => {
 
         if (methode === 'POST') {
           const v = await leesFormulier(req);
+          if (bestaandeRit.factuur_id) return redirect(res, `/planner/ritten/${encodeURIComponent(ritId)}/bewerken`);
           const stops = verzamelRitStops(v);
           if (stops.length) {
             v.ophaal_adres = stops[0].adres;
@@ -1944,19 +1993,25 @@ const server = http.createServer(async (req, res) => {
           );
           if (stops.length) slaRitStopsOp(ritId, stops);
           slaRitPrijsOp(ritId, v);
+          // Niet meer afgerond? Dan ook niet meer klaar om te factureren.
+          db.prepare("UPDATE ritten SET factuur_status = 'open', vrijgegeven_op = NULL WHERE id = ? AND status != 'afgerond' AND factuur_status = 'vrijgegeven'").run(ritId);
           return redirect(res, '/planner');
         }
       }
 
       const ritVerwijderMatch = pathname.match(/^\/planner\/ritten\/([^/]+)\/verwijderen$/);
       if (ritVerwijderMatch && methode === 'POST') {
-        db.prepare('DELETE FROM ritten WHERE id = ?').run(ritVerwijderMatch[1]);
+        // Een rit die op een factuur staat, blijft bewaard.
+        db.prepare('DELETE FROM ritten WHERE id = ? AND factuur_id IS NULL').run(ritVerwijderMatch[1]);
         return redirect(res, '/planner');
       }
 
       const ritGefactureerdMatch = pathname.match(/^\/planner\/ritten\/([^/]+)\/gefactureerd$/);
       if (ritGefactureerdMatch && methode === 'POST') {
-        db.prepare('UPDATE ritten SET gefactureerd = 1 - gefactureerd WHERE id = ?').run(ritGefactureerdMatch[1]);
+        // Handmatig (buiten de app om gefactureerd): niet voor ritten op een factuur in de app.
+        db.prepare(
+          "UPDATE ritten SET gefactureerd = 1 - gefactureerd, factuur_status = CASE WHEN gefactureerd = 1 THEN 'open' ELSE 'gefactureerd' END WHERE id = ? AND factuur_id IS NULL"
+        ).run(ritGefactureerdMatch[1]);
         return redirect(res, '/planner/financieel');
       }
 
@@ -2275,8 +2330,47 @@ const server = http.createServer(async (req, res) => {
 
       const klantVerwijderMatch = pathname.match(/^\/planner\/klanten\/([^/]+)\/verwijderen$/);
       if (klantVerwijderMatch && methode === 'POST') {
+        if (db.prepare('SELECT 1 FROM facturen WHERE klant_id = ? LIMIT 1').get(klantVerwijderMatch[1])) {
+          const klanten = haalKlantenMetTariefAantal();
+          return stuurHtml(res, 400, layout({ titel: 'Klanten', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, fout: 'Deze klant heeft facturen en kan daarom niet worden verwijderd.' }) }));
+        }
         db.prepare('DELETE FROM klanten WHERE id = ?').run(klantVerwijderMatch[1]);
         return redirect(res, '/planner/klanten');
+      }
+
+      // ---- Klant: factuurgegevens opslaan ----
+      const klantGegevensMatch = pathname.match(/^\/planner\/klanten\/([^/]+)\/gegevens$/);
+      if (klantGegevensMatch && methode === 'POST') {
+        const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantGegevensMatch[1]);
+        if (!klant) return stuurHtml(res, 404, 'Klant niet gevonden.');
+        const v = await leesFormulier(req);
+        const t = (x, n) => String(x || '').trim().slice(0, n) || null;
+        const naam = t(v.naam, 120);
+        if (!naam) return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?fout=naam`);
+        const termijn = parseInt(v.betaaltermijn, 10);
+        const btwNr = normaliseerBtw(v.btw_nummer);
+        if (btwNr === null) return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?fout=btw#factuurgegevens`);
+        db.prepare(
+          `UPDATE klanten SET naam = ?, tav = ?, adres = ?, postcode = ?, plaats = ?, land = ?, telefoon = ?, email = ?, factuur_email = ?,
+             kvk_nummer = ?, btw_nummer = ?, betaaltermijn = ?, btw_regeling = ? WHERE id = ?`
+        ).run(
+          naam,
+          t(v.tav, 120),
+          t(v.adres, 300),
+          t(v.postcode, 12),
+          t(v.plaats, 80),
+          (String(v.land || 'NL').trim().toUpperCase().match(/^[A-Z]{2}$/) || ['NL'])[0],
+          t(v.telefoon, 40),
+          t(v.email, 200),
+          t(v.factuur_email, 300),
+          t(v.kvk_nummer, 20),
+          btwNr || null,
+          Number.isFinite(termijn) && termijn >= 0 && termijn <= 365 ? termijn : null,
+          ['nl', 'verlegd', 'buitenland'].includes(v.btw_regeling) ? v.btw_regeling : 'nl',
+          klant.id
+        );
+        logActie(gebruiker, 'Klantgegevens gewijzigd', 'klant', klant.id, naam);
+        return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?succes=1#factuurgegevens`);
       }
 
       // ---- Klant-detail: tariefafspraken beheren ----
@@ -2288,7 +2382,19 @@ const server = http.createServer(async (req, res) => {
         return stuurHtml(
           res,
           200,
-          layout({ titel: klant.naam, actief: 'klanten', gebruiker, inhoud: pagKlantDetail({ klant, tariefafspraken }) })
+          layout({
+            titel: klant.naam,
+            actief: 'klanten',
+            gebruiker,
+            inhoud:
+              pagKlantDetail({
+                klant,
+                tariefafspraken,
+                succes: url.searchParams.get('succes') === '1' ? 'Opgeslagen.' : undefined,
+                fout: url.searchParams.get('fout') === 'btw' ? 'Ongeldig btw-nummer: gebruik landcode + nummer, bijv. NL123456789B01 of BE0123456789.' : url.searchParams.get('fout') === 'naam' ? 'Vul een naam in.' : undefined,
+              }) +
+              klantFactuurFormHtml(klant, { bewerkbaar: kan(gebruiker, 'relaties', 2) }),
+          })
         );
       }
 
@@ -2469,7 +2575,7 @@ const server = http.createServer(async (req, res) => {
         const chauffeurId = plannerUrenVandaagBijwerkenMatch[1];
         const werkdag = haalWerkdagVanVandaag(chauffeurId);
         const v = await leesFormulier(req);
-        if (werkdag) slaVolledigeDagOp(werkdag.id, v, { magTarief: true });
+        if (werkdag && !dagOpFactuur(werkdag.id)) slaVolledigeDagOp(werkdag.id, v, { magTarief: true });
         return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren?succes=1`);
       }
 
@@ -2477,7 +2583,7 @@ const server = http.createServer(async (req, res) => {
       if (plannerUrenVandaagVerwijderenMatch && methode === 'POST') {
         const chauffeurId = plannerUrenVandaagVerwijderenMatch[1];
         const werkdag = haalWerkdagVanVandaag(chauffeurId);
-        if (werkdag) db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+        if (werkdag && !dagOpFactuur(werkdag.id)) db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
         return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren`);
       }
 
@@ -2485,7 +2591,7 @@ const server = http.createServer(async (req, res) => {
       if (plannerWerkdagVerwijderenMatch && methode === 'POST') {
         const [, chauffeurId, werkdagId] = plannerWerkdagVerwijderenMatch;
         const werkdag = haalWerkdagVoorBewerken(werkdagId, chauffeurId);
-        if (werkdag) db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+        if (werkdag && !dagOpFactuur(werkdag.id)) db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
         return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren`);
       }
 
@@ -2494,6 +2600,7 @@ const server = http.createServer(async (req, res) => {
         const [, chauffeurId, werkdagId] = plannerWerkdagBijwerkenMatch;
         const werkdag = haalWerkdagVoorBewerken(werkdagId, chauffeurId);
         const v = await leesFormulier(req);
+        if (werkdag && dagOpFactuur(werkdag.id)) return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren/${werkdagId}`);
         if (werkdag) slaVolledigeDagOp(werkdag.id, v, { magTarief: true });
         return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren/${werkdagId}?succes=1`);
       }
@@ -2525,6 +2632,8 @@ const server = http.createServer(async (req, res) => {
               actiePrefix,
               terugUrl: `/planner/chauffeurs/${chauffeurId}/uren`,
               opgeslagen: url.searchParams.get('succes') === '1',
+              bewerkbaar: !dagOpFactuur(werkdag.id),
+              vergrendeldTekst: 'Deze dag staat (deels) op een factuur en kan niet meer worden gewijzigd. Crediteer de factuur om hem weer vrij te geven.',
             }),
           })
         );
@@ -2885,8 +2994,9 @@ const server = http.createServer(async (req, res) => {
         const v = await leesFormulier(req);
         if (v.klant_id && v.van && v.tot) {
           db.prepare(
-            `UPDATE opdrachten SET gefactureerd = 1
-             WHERE klant_id = ? AND status = 'afgerond'
+            // Buiten de app om gefactureerd: niet meer in Facturatie tonen (niet voor uren die al op een factuur in de app staan).
+            `UPDATE opdrachten SET gefactureerd = 1, factuur_status = 'gefactureerd'
+             WHERE klant_id = ? AND status = 'afgerond' AND factuur_id IS NULL
                AND werkdag_id IN (SELECT id FROM werkdagen WHERE datum BETWEEN ? AND ?)`
           ).run(v.klant_id, v.van, v.tot);
         }

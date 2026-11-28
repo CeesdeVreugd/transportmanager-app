@@ -17,6 +17,7 @@ export const MODULES = [
   ['mijnwerk', 'Mijn werk (ritopdrachten, uren, meldingen)'],
   ['planning', 'Planning (dashboard & ritten)'],
   ['overzichten', 'Weekoverzicht, financieel & prijscalculator'],
+  ['facturatie', 'Facturatie (verkoopfacturen & grootboek)'],
   ['wagenpark', 'Wagenpark (voertuigen & incidenten)'],
   ['relaties', 'Relaties (klanten & tarieven)'],
   ['chauffeurs', 'Chauffeurs & uren'],
@@ -29,7 +30,7 @@ export const MODULE_LABELS = Object.fromEntries(MODULES);
 export const MODULE_GROEPEN = [
   ['Mijn werk', ['mijnwerk']],
   ['Planning', ['planning']],
-  ['Overzichten & financiën', ['overzichten']],
+  ['Overzichten & financiën', ['overzichten', 'facturatie']],
   ['Wagenpark', ['wagenpark']],
   ['Relaties', ['relaties', 'chauffeurs']],
   ['Systeem', ['beheer']],
@@ -48,6 +49,7 @@ export const STANDAARD_MATRIX = {
   mijnwerk: { administratie: 0, directie: 2, planning: 2, chauffeur: 2 },
   planning: { administratie: 1, directie: 3, planning: 3, chauffeur: 0 },
   overzichten: { administratie: 3, directie: 3, planning: 2, chauffeur: 0 },
+  facturatie: { administratie: 3, directie: 3, planning: 0, chauffeur: 0 },
   wagenpark: { administratie: 1, directie: 3, planning: 3, chauffeur: 0 },
   relaties: { administratie: 3, directie: 3, planning: 2, chauffeur: 0 },
   chauffeurs: { administratie: 2, directie: 3, planning: 2, chauffeur: 0 },
@@ -112,6 +114,9 @@ export function vereisteVoorPad(pathname, methode) {
   else if (/^\/planner\/chauffeurs(\/|$)/.test(pathname)) module = 'chauffeurs';
   else if (/^\/planner\/(dashboard|week-uitdraai|financieel|prijscalculator|dagstaat)(\/|$|\.)/.test(pathname)) module = 'overzichten';
   else if (pathname === '/planner' || pathname.startsWith('/planner/')) module = 'planning';
+  // Vrijgeven voor facturatie: planning óf facturatie — de route controleert dat zelf.
+  else if (pathname === '/facturatie/vrijgeven') return { module: null, niveau: LEZEN, eigenControle: true };
+  else if (pathname === '/facturatie' || pathname.startsWith('/facturatie/')) module = 'facturatie';
   if (!module) return null;
 
   let niveau = LEZEN;

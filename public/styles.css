@@ -1072,3 +1072,61 @@ input[type="time"], input[type="date"] { min-width: 0; max-width: 100%; width: 1
 .opdracht-samenvatting > summary { position: relative; padding-right: 36px; }
 .opdracht-samenvatting > summary::after { content: ""; position: absolute; right: 16px; top: 50%; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-60%) rotate(-45deg); transition: transform .15s; }
 .opdracht-samenvatting[open] > summary::after { transform: translateY(-75%) rotate(45deg); }
+
+/* ===== Facturatie (V12) ===== */
+.kpis .kpi { text-decoration: none; color: inherit; display: flex; flex-direction: column; transition: border-color .15s, box-shadow .15s; }
+.kpis .kpi:hover { border-color: #BCDDFF; box-shadow: 0 6px 18px rgba(10,10,150,.06); }
+.kpis .kpi .value { font-size: 26px; }
+.subtabs { margin-top: 4px; }
+.sectiekop-klein { font-size: 14px; color: var(--muted); font-weight: 500; margin: 16px 18px 6px; }
+.uitklap-knop { position: relative; }
+.uitklap-knop > summary { list-style: none; }
+.uitklap-knop > summary::-webkit-details-marker { display: none; }
+.uitklap-knop > form { margin-top: 8px; }
+.filterbalk .fgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+th.chk, td.chk { width: 34px; }
+.kale-lijst { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.factuur-indeling { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+.factuur-hoofd, .factuur-zij { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.factuur-acties { gap: 10px; }
+.factuur-acties form { margin: 0; }
+.factuur-totalen { display: flex; flex-direction: column; gap: 8px; margin-left: auto; width: min(100%, 380px); }
+.factuur-totalen > div { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-2); }
+.factuur-totalen > div.totaal { border-top: 1px solid var(--line); padding-top: 10px; color: var(--basic); font-size: 18px; }
+.factuurregels-tabel td { vertical-align: top; }
+.factuurregels-tabel input, .factuurregels-tabel select, .factuurregels-tabel textarea { width: 100%; min-width: 0; font: inherit; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.factuurregels-tabel textarea { min-width: 220px; resize: vertical; }
+.factuurregels-tabel input.smal { width: 86px; }
+.factuurregels-tabel input[type="date"] { width: 138px; }
+.factuurregels-tabel select { min-width: 110px; }
+.factuurregels-tabel .leegprijs { border-color: var(--warn); background: var(--warn-bg); }
+.factuurregels-tabel .badge { margin-top: 4px; }
+@media (max-width: 1000px) {
+  .factuur-indeling { grid-template-columns: 1fr; }
+  .filterbalk .fgrid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 600px) {
+  .factuurregels-tabel textarea { min-width: 0; }
+  .factuurregels-tabel input.smal, .factuurregels-tabel input[type="date"], .factuurregels-tabel select { width: 100%; }
+  .factuur-totalen { width: 100%; }
+}
+.content .form.vrij, .content form.vrij { max-width: none; }
+.factuur-top { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.factuur-onder { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 20px; align-items: start; }
+.factuur-onder .factuur-totalen { width: 100%; }
+.regels-voet { display: flex; gap: 14px; align-items: center; padding: 14px 18px 18px; flex-wrap: wrap; }
+dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; }
+.factuur-acties .btn.btn-start { font-size: 16px; }
+@media (max-width: 1100px) { .factuur-top { grid-template-columns: 1fr 1fr; } .factuur-top > :first-child { grid-column: 1 / -1; } }
+@media (max-width: 700px) { .factuur-top, .factuur-onder { grid-template-columns: 1fr; } }
+.factuurregels-tabel th, .factuurregels-tabel td { padding: 8px 6px; }
+.factuurregels-tabel th:first-child, .factuurregels-tabel td:first-child { padding-left: 16px; }
+.factuurregels-tabel textarea { min-width: 200px; min-height: 40px; height: 58px; }
+.factuurregels-tabel input.smal { width: 66px; }
+.factuurregels-tabel input[type="date"] { width: 132px; }
+.factuurregels-tabel select[name="regel_btw"] { width: 84px; min-width: 0; }
+.factuurregels-tabel select[name="regel_grootboek"] { width: 150px; min-width: 0; }
+.factuurregels-tabel td[data-regelbedrag] { white-space: nowrap; padding-top: 16px; font-weight: 500; }
+.factuurregels-tabel .check { white-space: nowrap; font-size: 13px; color: var(--muted); padding-top: 10px; }

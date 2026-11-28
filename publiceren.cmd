@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V11: beveiligingsupdate (XSS, rechten, inloggen, CSRF, CSP, uploads, back-ups, Docker-afscherming)"
+set "OMSCHRIJVING=Transport Manager V12: facturatie (vrijgeven, factuur met nummer, PDF en UBL, goedkeuren, versturen naar klant en Reeleezee, crediteren) en grootboek"
 
 echo.
 echo ============================================

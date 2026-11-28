@@ -147,3 +147,90 @@ export async function verstuurMail({ naar, onderwerp, tekst = '', html = null })
   console.log('='.repeat(60));
   return true;
 }
+
+// ---- Mail met bijlagen vanaf een gekozen afzender (facturen) ----
+// Via Microsoft Graph: de app-registratie verstuurt namens het opgegeven
+// postvak (bijv. administratie@…). Zonder Graph: Resend, anders testmodus.
+function adressen(lijst) {
+  return [...new Set([].concat(lijst || []).map((a) => String(a || '').trim()).filter((a) => /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(a)))];
+}
+
+/** Opmaak van een zakelijke mail (geen TRANSPORTMANAGER-kader). */
+export function zakelijkeMailHtml(tekst, { afzenderNaam = branding.bedrijfsnaam, afdeling = 'Administratie' } = {}) {
+  const basis = (process.env.APP_URL || '').replace(/\/+$/, '');
+  const logo = basis
+    ? `<p style="margin:12px 0 0"><img src="${basis}/img/logo.png" alt="${esc(afzenderNaam)}" width="220" height="51" style="display:inline-block;border:0"></p>`
+    : '';
+  return (
+    `<div style="font-family:${FONT};font-size:11pt;max-width:640px;color:#000000">${tekstNaarHtml(tekst)}` +
+    `<div style="font-size:10pt;line-height:1.35;margin-top:18px"><p style="margin:0">${esc(afdeling)} | ${esc(afzenderNaam)}</p>${logo}</div></div>`
+  );
+}
+
+/**
+ * bijlagen: [{ naam, type, data: Buffer }]. Geeft { ok, fout } terug.
+ */
+export async function verstuurMailMetBijlagen({ van, naar, cc = [], onderwerp, tekst = '', html = null, bijlagen = [] }) {
+  const aan = adressen(naar);
+  const kopie = adressen(cc).filter((a) => !aan.includes(a));
+  if (!aan.length) return { ok: false, fout: 'Geen geldig e-mailadres om naar te versturen.' };
+  const inhoud = html || zakelijkeMailHtml(tekst);
+  try {
+    if (graphIngesteld()) {
+      const afzender = van || process.env.MAIL_FROM;
+      const resp = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(afzender)}/sendMail`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${await haalGraphToken()}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: {
+            subject: onderwerp,
+            body: { contentType: 'HTML', content: inhoud },
+            toRecipients: aan.map((a) => ({ emailAddress: { address: a } })),
+            ccRecipients: kopie.map((a) => ({ emailAddress: { address: a } })),
+            attachments: bijlagen.map((b) => ({
+              '@odata.type': '#microsoft.graph.fileAttachment',
+              name: b.naam,
+              contentType: b.type,
+              contentBytes: Buffer.from(b.data).toString('base64'),
+            })),
+          },
+          saveToSentItems: true,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (resp.status !== 200 && resp.status !== 202) {
+        const t = (await resp.text()).slice(0, 300);
+        throw new Error(`Microsoft 365 weigerde de mail (${resp.status}). ${/ErrorAccessDenied|MailboxNotEnabled|ResourceNotFound/.test(t) ? `Controleer of het postvak ${afzender} bestaat en de app-registratie er namens mag versturen.` : ''}`.trim());
+      }
+      return { ok: true };
+    }
+    if (process.env.RESEND_API_KEY) {
+      const afzender = van || process.env.RESEND_AFZENDER || process.env.MAIL_FROM;
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: `${branding.bedrijfsnaam} <${afzender}>`,
+          to: aan,
+          cc: kopie.length ? kopie : undefined,
+          subject: onderwerp,
+          html: inhoud,
+          text: tekst,
+          attachments: bijlagen.map((b) => ({ filename: b.naam, content: Buffer.from(b.data).toString('base64') })),
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!resp.ok) throw new Error(`Resend gaf ${resp.status}.`);
+      return { ok: true };
+    }
+  } catch (fout) {
+    console.error(`[TransportManager] Mail met bijlagen mislukt naar ${aan.join(', ')}: ${fout.message}`);
+    return { ok: false, fout: fout.name === 'TimeoutError' ? 'Microsoft 365 reageerde niet op tijd.' : fout.message };
+  }
+  console.log('='.repeat(60));
+  console.log(`[TransportManager] E-MAIL (mail niet ingesteld) van ${van || '-'} aan: ${aan.join(', ')}${kopie.length ? ` cc: ${kopie.join(', ')}` : ''}`);
+  console.log(`Onderwerp: ${onderwerp}`);
+  console.log(`Bijlagen: ${bijlagen.map((b) => `${b.naam} (${b.data.length} bytes)`).join(', ')}`);
+  console.log('='.repeat(60));
+  return { ok: true, testmodus: true };
+}
