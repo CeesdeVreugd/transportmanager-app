@@ -600,7 +600,7 @@ function pagOverzicht(gebruiker, url, h) {
   const subtabs = [
     ['klaar', `Klaar om te factureren (${klaar.length})`],
     ['concept', `Concepten (${(telling.concept || 0) + (telling.ter_goedkeuring || 0)})`],
-    ['open', `Open (${(telling.verstuurd || 0) + (telling.definitief || 0)})`],
+    ['open', `Open (${open.n + (telling.definitief ? db.prepare("SELECT COUNT(*) AS n FROM facturen WHERE status = 'definitief' AND soort = 'credit'").get().n : 0)})`],
     ['betaald', 'Betaald'],
     ['alle', 'Alle'],
   ];
@@ -629,7 +629,7 @@ function pagOverzicht(gebruiker, url, h) {
       actief === 'concept'
         ? "f.status IN ('concept', 'ter_goedkeuring')"
         : actief === 'open'
-          ? "f.status IN ('verstuurd', 'definitief')"
+          ? "(f.status = 'definitief' OR (f.status = 'verstuurd' AND f.soort = 'factuur'))"
           : actief === 'betaald'
             ? "f.status = 'betaald'"
             : '1 = 1';
@@ -657,7 +657,7 @@ function pagOverzicht(gebruiker, url, h) {
   ${
     magMaken
       ? `<div class="actions"><details class="uitklap-knop"><summary class="btn">${icoon('plus')}Losse factuur</summary>
-    <form method="post" action="/facturatie/los" class="card form" style="position:absolute;right:0;z-index:5;min-width:300px">
+    <form method="post" action="/facturatie/los" class="card form uitklap-paneel">
       <label class="f">Klant<select name="klant_id" required><option value="">— Kies klant —</option>${klanten.map((k) => `<option value="${e(k.id)}">${e(k.naam)}</option>`).join('')}</select></label>
       <button class="btn primary">Concept maken</button></form></details></div>`
       : ''

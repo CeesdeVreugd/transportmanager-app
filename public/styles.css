@@ -1130,3 +1130,28 @@ dl.kv dd { margin: 0; }
 .factuurregels-tabel select[name="regel_grootboek"] { width: 150px; min-width: 0; }
 .factuurregels-tabel td[data-regelbedrag] { white-space: nowrap; padding-top: 16px; font-weight: 500; }
 .factuurregels-tabel .check { white-space: nowrap; font-size: 13px; color: var(--muted); padding-top: 10px; }
+.uitklap-knop > .uitklap-paneel { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: 320px; max-width: calc(100vw - 32px); box-shadow: 0 12px 32px rgba(10,10,150,.12); }
+@media (max-width: 700px) {
+  .pagehead .actions:has(.uitklap-knop) { width: 100%; }
+  .uitklap-knop { width: 100%; }
+  .uitklap-knop > summary { width: 100%; justify-content: center; }
+  .uitklap-knop > .uitklap-paneel { position: static; width: 100%; max-width: none; margin-top: 10px; box-shadow: none; }
+}
+.pagehead .actions .uitklap-paneel .btn, .uitklap-paneel .btn { height: 44px; flex: none; }
+@media (max-width: 600px) {
+  /* Factuurregels op de telefoon: velden onder elkaar, in twee kolommen */
+  table.mobiel-kaarten.factuurregels-tabel tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 10px; padding: 14px; }
+  table.mobiel-kaarten.factuurregels-tabel td { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; text-align: left; gap: 5px; padding: 0; font-size: 15px; font-weight: 400; }
+  table.mobiel-kaarten.factuurregels-tabel td::before { display: block; max-width: none; }
+  table.mobiel-kaarten.factuurregels-tabel td:first-child::before { display: block; }
+  table.mobiel-kaarten.factuurregels-tabel td[data-label="Datum"],
+  table.mobiel-kaarten.factuurregels-tabel td[data-label="Omschrijving"],
+  table.mobiel-kaarten.factuurregels-tabel td[data-label="Grootboek"] { grid-column: 1 / -1; }
+  table.mobiel-kaarten.factuurregels-tabel td input,
+  table.mobiel-kaarten.factuurregels-tabel td select,
+  table.mobiel-kaarten.factuurregels-tabel td textarea { width: 100% !important; min-width: 0; }
+  table.mobiel-kaarten.factuurregels-tabel td[data-regelbedrag] { padding-top: 0; font-weight: 600; font-size: 16px; justify-content: flex-end; }
+  table.mobiel-kaarten.factuurregels-tabel td:last-child { justify-content: flex-end; align-items: flex-end; }
+  table.mobiel-kaarten.factuurregels-tabel td:last-child::before { display: none; }
+  .factuurregels-tabel td[data-label="Datum"] > div { margin-top: 2px; }
+}

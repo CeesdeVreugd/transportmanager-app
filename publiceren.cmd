@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V12: facturatie (vrijgeven, factuur met nummer, PDF en UBL, goedkeuren, versturen naar klant en Reeleezee, crediteren) en grootboek"
+set "OMSCHRIJVING=Transport Manager V13: facturatie op de telefoon netjes uitgelijnd (losse factuur, factuurregels), credits niet meer bij Open"
 
 echo.
 echo ============================================

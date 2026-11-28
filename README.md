@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 12 (12.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 13 (13.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V12.zip
-└── transportmanager-app-V12\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V13.zip
+└── transportmanager-app-V13\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
