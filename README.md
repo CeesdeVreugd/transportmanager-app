@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 23 (23.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 24 (24.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V23.zip
-└── transportmanager-app-V23\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V24.zip
+└── transportmanager-app-V24\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,17 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Relaties (V24)
+
+- Relatiepagina: **Bedrijfsgegevens** en **Factuurgegevens** (één formulier),
+  daarna **Contactpersonen** (naam, functie, telefoon, e-mail; tabel
+  `klant_contactpersonen`) en **Overige instellingen** (tariefafspraken).
+- Overal waar je een klant kiest (rit, zending) staat een **+**-knop: die opent
+  een pop-upvenster om een nieuwe relatie aan te maken met de belangrijkste
+  bedrijfsgegevens (naam, adres, postcode, plaats, land, taal, telefoon,
+  e-mail, btw- en KvK-nummer). De btw-regeling wordt afgeleid uit land en
+  btw-nummer. Ook "+ Nieuwe relatie" op de klantenlijst gebruikt dit venster.
 
 ## Formulier Nieuwe rit (V23)
 

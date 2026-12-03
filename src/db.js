@@ -895,6 +895,19 @@ CREATE INDEX IF NOT EXISTS idx_rit_zendingen_rit ON rit_zendingen(rit_id);
 CREATE INDEX IF NOT EXISTS idx_rit_zendingen_klant ON rit_zendingen(klant_id);
 `);
 voegKolomToeIndienNodig('rit_documenten', 'zending_id', 'TEXT');
+// Contactpersonen per relatie (V24).
+db.exec(`
+CREATE TABLE IF NOT EXISTS klant_contactpersonen (
+  id TEXT PRIMARY KEY,
+  klant_id TEXT NOT NULL REFERENCES klanten(id) ON DELETE CASCADE,
+  naam TEXT NOT NULL,
+  functie TEXT,
+  telefoon TEXT,
+  email TEXT,
+  aangemaakt_op TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_klant_contactpersonen_klant ON klant_contactpersonen(klant_id);
+`);
 // Factuurregels mogen vanaf V22 ook naar een zending verwijzen. SQLite kan een
 // CHECK niet wijzigen: de tabel wordt eenmalig opnieuw opgebouwd (zelfde kolommen).
 {

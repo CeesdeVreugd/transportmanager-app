@@ -1267,3 +1267,37 @@ dl.kv dd { margin: 0; }
 .zending-acties { display: flex; gap: 8px; align-items: center; }
 .zending-acties form { margin: 0; }
 .zendingform { display: flex; flex-direction: column; gap: 10px; }
+.relatieform { display: flex; flex-direction: column; gap: 16px; }
+.relatieform .card h2, #contactpersonen h2 { margin-top: 0; }
+#contactpersonen { margin-top: 16px; }
+.contactlijst { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.contact { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; flex-wrap: wrap; }
+.contact-av { width: 38px; height: 38px; border-radius: 50%; background: var(--accent-soft); color: var(--basic); display: grid; place-items: center; font-weight: 600; font-size: 13px; flex: none; }
+.contact-info { flex: 1; min-width: 180px; }
+.contact-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; margin-top: 2px; }
+.contact-wijzig { width: 100%; }
+.contact-wijzig > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.contact-wijzig > summary::-webkit-details-marker { display: none; }
+.contact-wijzig[open] > summary { display: none; }
+.contact-wijzig form { margin-top: 8px; }
+.contactform { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1.3fr auto; gap: 8px; align-items: center; }
+.contactform .btn { height: 44px; }
+@media (max-width: 800px) { .contactform { grid-template-columns: 1fr 1fr; } .contactform .btn { grid-column: 1 / -1; } }
+.contact:has(.contact-wijzig) .contact-wijzig:not([open]) { width: auto; }
+/* Nieuwe relatie: plusknop naast het klantveld en pop-upvenster (V24) */
+.klantzoek.met-plus { display: flex; gap: 8px; align-items: flex-start; }
+.klantzoek.met-plus > .klantzoek-veld { flex: 1; min-width: 0; }
+.klantzoek.met-plus > .klantzoek-lijst { right: 52px; }
+.kz-nieuw { flex: none; width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--basic); background: #fff; color: var(--basic); display: grid; place-items: center; cursor: pointer; }
+.kz-nieuw:hover { background: var(--accent-soft); }
+.kz-nieuw svg { width: 20px; height: 20px; }
+dialog.klantpopup { border: 0; border-radius: 16px; padding: 0; width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; box-shadow: 0 24px 64px rgba(10, 10, 80, .28); }
+dialog.klantpopup::backdrop { background: rgba(14, 16, 60, .45); }
+dialog.klantpopup form { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
+.klantpopup-kop { display: flex; align-items: center; justify-content: space-between; }
+.klantpopup-kop h2 { margin: 0; }
+.klantpopup-sluit { border: 0; background: transparent; font-size: 26px; line-height: 1; color: var(--muted); cursor: pointer; width: 36px; height: 36px; border-radius: 8px; }
+.klantpopup-sluit:hover { background: var(--bg); }
+dialog.klantpopup .melding[hidden] { display: none !important; }
+@media (max-width: 600px) { dialog.klantpopup form { padding: 16px; } }
+[data-tarief-veld][hidden] { display: none !important; }

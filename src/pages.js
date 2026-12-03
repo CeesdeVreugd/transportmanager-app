@@ -535,29 +535,7 @@ export function pagKlanten({ klanten, fout }) {
 <h1>Klanten &amp; opdrachtgevers</h1>
 <p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 1rem;">Zowel je eigen klanten als transporteurs waarvoor je rijdt. Klik op een naam om tariefafspraken te beheren.</p>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
-<div class="kaart">
-  <form method="post" action="/planner/klanten/nieuw" class="form-rij" style="align-items:flex-end;">
-    <label>Naam
-      <input type="text" name="naam" required>
-    </label>
-    <label>Type
-      <select name="type">
-        <option value="klant">Eigen klant</option>
-        <option value="transporteur">Transporteur</option>
-      </select>
-    </label>
-    <label>Adres
-      <input type="text" name="adres">
-    </label>
-    <label>Telefoon
-      <input type="text" name="telefoon">
-    </label>
-    <label>E-mail
-      <input type="email" name="email">
-    </label>
-    <button type="submit" class="knop knop-primair">Toevoegen</button>
-  </form>
-</div>
+<div class="knoppenrij" style="margin-bottom:14px"><button type="button" class="btn primary" data-klant-nieuw>+ Nieuwe relatie</button></div>
 <div class="kaart tabel-wrap">
   <table>
     <thead><tr><th>Naam</th><th>Type</th><th>Adres</th><th>Telefoon</th><th>E-mail</th><th>Tarieven</th><th></th></tr></thead>
@@ -583,7 +561,27 @@ export function tariefLabel(t) {
   return `${t.naam} — ${delen.join(' + ')}`;
 }
 
-export function pagKlantDetail({ klant, tariefafspraken, fout, succes }) {
+const BTW_REGELINGEN_KLANT = [
+  ['nl', 'Nederland – btw volgens grootboek (meestal 21%)'],
+  ['verlegd', 'Btw verlegd (EU-ondernemer of verleggingsregeling)'],
+  ['buitenland', 'Buiten de EU – 0%'],
+];
+const TALEN_KLANT = [
+  ['nl', 'Nederlands'],
+  ['de', 'Deutsch'],
+  ['en', 'English'],
+  ['fr', 'Français'],
+];
+
+/**
+ * Relatiepagina (V24): eerst de algemene bedrijfsgegevens, dan de
+ * factuurgegevens (samen één formulier), daaronder overige instellingen
+ * zoals tariefafspraken.
+ */
+export function pagKlantDetail({ klant, tariefafspraken, contactpersonen = [], fout, succes, bewerkbaar = true, magVerwijderen = false }) {
+  const v = (k) => escapeHtml(klant[k] ?? '');
+  const dis = bewerkbaar ? '' : ' disabled';
+  const kies = (lijst, waarde) => lijst.map(([k, l]) => `<option value="${k}"${waarde === k ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('');
   const tariefRijen = tariefafspraken.length
     ? tariefafspraken
         .map(
@@ -592,66 +590,141 @@ export function pagKlantDetail({ klant, tariefafspraken, fout, succes }) {
       <td>${TARIEF_TYPE_LABEL[t.type] || t.type}</td>
       <td>${escapeHtml(tariefLabel(t).split(' — ')[1] || '')}</td>
       <td>${t.actief ? 'Actief' : 'Inactief'}</td>
-      <td>
-        <form method="post" action="/planner/klanten/${klant.id}/tarieven/${t.id}/verwijderen" class="inline-form" data-confirm="Tariefafspraak verwijderen?">
-          <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
-        </form>
-      </td>
+      <td>${
+        bewerkbaar
+          ? `<form method="post" action="/planner/klanten/${klant.id}/tarieven/${t.id}/verwijderen" class="inline-form" data-confirm="Tariefafspraak verwijderen?">
+          <button type="submit" class="btn sm ghost danger">Verwijderen</button>
+        </form>`
+          : ''
+      }</td>
     </tr>`
         )
         .join('')
-    : `<tr><td colspan="5" class="leeg">Nog geen tariefafspraken voor deze opdrachtgever.</td></tr>`;
+    : `<tr><td colspan="5" class="leeg">Nog geen tariefafspraken.</td></tr>`;
 
   return `
-<div class="paginakop">
-  <h1>${escapeHtml(klant.naam)}</h1>
-  <a href="/planner/klanten" class="knop">← Alle klanten</a>
-</div>
+<div class="pagehead"><div><h1>${escapeHtml(klant.naam)}</h1><p>${TYPE_OPDRACHTGEVER_LABEL[klant.type] || klant.type || 'Klant'}${klant.plaats ? ` · ${escapeHtml(klant.plaats)}` : ''}</p></div>
+  <div class="actions"><a href="/planner/klanten" class="btn">← Alle klanten</a></div></div>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
 ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
-<div class="kaart">
-  <div class="rit-meta">${TYPE_OPDRACHTGEVER_LABEL[klant.type] || klant.type} · ${escapeHtml(klant.adres || 'geen adres')} · ${escapeHtml(klant.telefoon || 'geen telefoon')} · ${escapeHtml(klant.email || 'geen e-mail')}</div>
-</div>
 
-<h2>Tariefafspraken</h2>
-<p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 0.75rem;">Eén opdrachtgever kan meerdere afspraken hebben — kies bij elke rit of werkdag welke van toepassing is.</p>
-<div class="kaart">
-  <form method="post" action="/planner/klanten/${klant.id}/tarieven/nieuw" class="form" style="max-width:640px;" data-tarief-formulier>
-    <div class="form-rij">
-      <label>Naam van de afspraak
-        <input type="text" name="naam" required placeholder="Bijv. Standaard, Spoedrit, Palletvervoer">
-      </label>
-      <label>Type
-        <select name="type" data-tarief-type>
-          ${Object.entries(TARIEF_TYPE_LABEL).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
-        </select>
-      </label>
+<form method="post" action="/planner/klanten/${klant.id}/gegevens" class="form vrij relatieform" id="factuurgegevens">
+  <section class="card">
+    <h2>Bedrijfsgegevens</h2>
+    <div class="fgrid">
+      <label class="f">Bedrijfsnaam<input type="text" name="naam" value="${v('naam')}" required maxlength="120"${dis}></label>
+      <label class="f">Soort relatie<select name="type"${dis}>${kies(
+        [
+          ['klant', 'Eigen klant'],
+          ['transporteur', 'Transporteur'],
+        ],
+        klant.type || 'klant'
+      )}</select></label>
+      <label class="f breed">Adres (straat en huisnummer)<textarea name="adres" rows="2" maxlength="300"${dis}>${v('adres')}</textarea></label>
+      <label class="f">Postcode<input type="text" name="postcode" value="${v('postcode')}" maxlength="12"${dis}></label>
+      <label class="f">Plaats<input type="text" name="plaats" value="${v('plaats')}" maxlength="80"${dis}></label>
+      <label class="f">Land (code, bijv. NL, BE, DE)<input type="text" name="land" value="${escapeHtml(klant.land || 'NL')}" maxlength="2" pattern="[A-Za-z]{2}"${dis}></label>
+      <label class="f">Telefoon<input type="text" name="telefoon" value="${v('telefoon')}" maxlength="40"${dis}></label>
+      <label class="f">Algemeen e-mailadres<input type="email" name="email" value="${v('email')}" maxlength="200"${dis}></label>
+      <label class="f">KvK-nummer<input type="text" name="kvk_nummer" value="${v('kvk_nummer')}" maxlength="20"${dis}></label>
+      <label class="f">Btw-nummer<input type="text" name="btw_nummer" value="${v('btw_nummer')}" maxlength="30" placeholder="NL123456789B01"${dis}></label>
     </div>
-    <div class="form-rij">
-      <label data-tarief-veld="vast_per_rit">Vast bedrag per rit (€)
-        <input type="number" step="0.01" min="0" name="tarief_vast">
-      </label>
-      <label data-tarief-veld="per_uur,per_uur_en_km">Tarief per uur (€)
-        <input type="number" step="0.01" min="0" name="tarief_per_uur">
-      </label>
-      <label data-tarief-veld="per_km,per_uur_en_km">Tarief per km (€)
-        <input type="number" step="0.01" min="0" name="tarief_per_km">
-      </label>
-      <label data-tarief-veld="per_pallet">Tarief per pallet/colli (€)
-        <input type="number" step="0.01" min="0" name="tarief_per_pallet">
-      </label>
+  </section>
+  <section class="card">
+    <h2>Factuurgegevens</h2>
+    <div class="fgrid">
+      <label class="f">T.a.v.<input type="text" name="tav" value="${v('tav')}" maxlength="120" placeholder="Bijv. Crediteurenadministratie"${dis}></label>
+      <label class="f">Factuur-e-mailadres(sen)<input type="text" name="factuur_email" value="${v('factuur_email')}" maxlength="300" placeholder="facturen@klant.nl; boekhouding@klant.nl"${dis}></label>
+      <label class="f">Betaaltermijn (dagen, leeg = standaard)<input type="number" min="0" max="365" name="betaaltermijn" value="${klant.betaaltermijn ?? ''}"${dis}></label>
+      <label class="f">Btw-regeling<select name="btw_regeling"${dis}>${kies(BTW_REGELINGEN_KLANT, klant.btw_regeling || 'nl')}</select></label>
+      <label class="f">Taal van facturen<select name="taal"${dis}>${kies(TALEN_KLANT, klant.taal || 'nl')}</select></label>
     </div>
-    <div class="knoppenrij">
-      <button type="submit" class="knop knop-primair">Tariefafspraak toevoegen</button>
+    ${bewerkbaar ? '<div class="knoppenrij" style="margin-top:14px"><button class="btn primary">Opslaan</button></div>' : ''}
+  </section>
+</form>
+
+<section class="card" id="contactpersonen">
+  <h2>Contactpersonen</h2>
+  ${
+    contactpersonen.length
+      ? `<div class="contactlijst">${contactpersonen
+          .map(
+            (c) => `<div class="contact">
+        <div class="contact-av">${escapeHtml(
+          String(c.naam)
+            .trim()
+            .split(/\s+/)
+            .map((d) => d[0] || '')
+            .filter(Boolean)
+            .slice(0, 2)
+            .join('')
+            .toUpperCase()
+        )}</div>
+        <div class="contact-info"><b>${escapeHtml(c.naam)}</b>${c.functie ? `<span class="muted small"> · ${escapeHtml(c.functie)}</span>` : ''}
+          <div class="contact-links">${c.telefoon ? `<a href="tel:${escapeHtml(String(c.telefoon).replace(/[^\d+]/g, ''))}">${escapeHtml(c.telefoon)}</a>` : ''}${
+            c.email ? `<a href="mailto:${escapeHtml(c.email)}">${escapeHtml(c.email)}</a>` : ''
+          }</div></div>
+        ${
+          bewerkbaar
+            ? `<details class="contact-wijzig"><summary class="btn sm ghost">Wijzigen</summary>
+          <form method="post" action="/planner/klanten/${klant.id}/contactpersonen/${c.id}" class="form vrij contactform">
+            <input type="text" name="naam" value="${escapeHtml(c.naam)}" required maxlength="120" placeholder="Naam" aria-label="Naam">
+            <input type="text" name="functie" value="${escapeHtml(c.functie || '')}" maxlength="80" placeholder="Functie (optioneel)" aria-label="Functie">
+            <input type="tel" name="telefoon" value="${escapeHtml(c.telefoon || '')}" maxlength="40" placeholder="Telefoon" aria-label="Telefoon">
+            <input type="email" name="email" value="${escapeHtml(c.email || '')}" maxlength="200" placeholder="E-mail" aria-label="E-mail">
+            <button class="btn primary sm">Opslaan</button>
+          </form>
+          <form method="post" action="/planner/klanten/${klant.id}/contactpersonen/${c.id}/verwijderen" data-confirm="Contactpersoon verwijderen?"><button class="btn sm ghost danger">Verwijderen</button></form>
+        </details>`
+            : ''
+        }
+      </div>`
+          )
+          .join('')}</div>`
+      : '<p class="muted small" style="margin:0 0 10px">Nog geen contactpersonen.</p>'
+  }
+  ${
+    bewerkbaar
+      ? `<form method="post" action="/planner/klanten/${klant.id}/contactpersonen" class="form vrij contactform contactform-nieuw">
+    <input type="text" name="naam" required maxlength="120" placeholder="Naam" aria-label="Naam">
+    <input type="text" name="functie" maxlength="80" placeholder="Functie (optioneel)" aria-label="Functie">
+    <input type="tel" name="telefoon" maxlength="40" placeholder="Telefoon" aria-label="Telefoon">
+    <input type="email" name="email" maxlength="200" placeholder="E-mail" aria-label="E-mail">
+    <button class="btn">+ Contactpersoon</button>
+  </form>`
+      : ''
+  }
+</section>
+
+<h2 class="sectiekop-klein" style="margin-top:22px">Overige instellingen</h2>
+<section class="card">
+  <h2>Tariefafspraken</h2>
+  <p class="muted small" style="margin:0 0 12px">Standaardtarieven van deze relatie. Laat je bij een regierit een tarief leeg, dan wordt het tarief hieruit gebruikt.</p>
+  ${
+    bewerkbaar
+      ? `<form method="post" action="/planner/klanten/${klant.id}/tarieven/nieuw" class="form vrij" data-tarief-formulier>
+    <div class="fgrid">
+      <label class="f">Naam van de afspraak<input type="text" name="naam" required placeholder="Bijv. Standaard, Spoedrit, Palletvervoer"></label>
+      <label class="f">Type<select name="type" data-tarief-type>${Object.entries(TARIEF_TYPE_LABEL).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+      <label class="f" data-tarief-veld="vast_per_rit">Vast bedrag per rit (€)<input type="number" step="0.01" min="0" name="tarief_vast"></label>
+      <label class="f" data-tarief-veld="per_uur,per_uur_en_km">Tarief per uur (€)<input type="number" step="0.01" min="0" name="tarief_per_uur"></label>
+      <label class="f" data-tarief-veld="per_km,per_uur_en_km">Tarief per km (€)<input type="number" step="0.01" min="0" name="tarief_per_km"></label>
+      <label class="f" data-tarief-veld="per_pallet">Tarief per pallet/colli (€)<input type="number" step="0.01" min="0" name="tarief_per_pallet"></label>
     </div>
-  </form>
-</div>
-<div class="kaart tabel-wrap">
-  <table>
+    <div class="knoppenrij" style="margin-top:10px"><button type="submit" class="btn">Tariefafspraak toevoegen</button></div>
+  </form>`
+      : ''
+  }
+  <div class="tablewrap" style="margin-top:14px"><table class="table">
     <thead><tr><th>Naam</th><th>Type</th><th>Tarief</th><th>Status</th><th></th></tr></thead>
     <tbody>${tariefRijen}</tbody>
-  </table>
-</div>`;
+  </table></div>
+</section>
+${
+  magVerwijderen
+    ? `<form method="post" action="/planner/klanten/${klant.id}/verwijderen" class="inline-form" style="margin-top:16px" data-confirm="Relatie ${escapeHtml(klant.naam)} verwijderen?"><button class="btn ghost danger">Relatie verwijderen</button></form>`
+    : ''
+}`;
 }
 
 export function pagChauffeurs({ chauffeurs, fout, nieuweInloggegevens, nieuwWachtwoordVoor }) {

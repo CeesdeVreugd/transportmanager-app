@@ -549,6 +549,90 @@ document.addEventListener('click', (event) => {
 document.addEventListener('DOMContentLoaded', herNummerOpdrachten);
 
 // ---------------------------------------------------------------------------
+// Nieuwe relatie in een klein pop-upvenster (V24): de belangrijkste
+// bedrijfsgegevens invullen zonder de pagina te verlaten. Geeft {id, naam}
+// terug, of null bij annuleren.
+// ---------------------------------------------------------------------------
+window.openKlantPopup = function (naamVooraf) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'klantpopup';
+    dlg.innerHTML =
+      '<form method="dialog" class="form vrij">' +
+      '<div class="klantpopup-kop"><h2>Nieuwe relatie</h2><button type="button" class="klantpopup-sluit" aria-label="Sluiten">×</button></div>' +
+      '<div class="melding melding-fout" hidden></div>' +
+      '<div class="fgrid">' +
+      '<label class="f breed">Bedrijfsnaam<input type="text" name="naam" required maxlength="120"></label>' +
+      '<label class="f breed">Adres (straat en huisnummer)<input type="text" name="adres" maxlength="300"></label>' +
+      '<label class="f">Postcode<input type="text" name="postcode" maxlength="12"></label>' +
+      '<label class="f">Plaats<input type="text" name="plaats" maxlength="80"></label>' +
+      '<label class="f">Land<select name="land">' +
+      [['NL', 'Nederland'], ['BE', 'België'], ['DE', 'Duitsland'], ['FR', 'Frankrijk'], ['LU', 'Luxemburg'], ['IT', 'Italië'], ['ES', 'Spanje'], ['AT', 'Oostenrijk'], ['PL', 'Polen'], ['CZ', 'Tsjechië'], ['DK', 'Denemarken'], ['SE', 'Zweden'], ['GB', 'Verenigd Koninkrijk'], ['CH', 'Zwitserland'], ['NO', 'Noorwegen']]
+        .map(([k, l]) => '<option value="' + k + '">' + l + '</option>')
+        .join('') +
+      '</select></label>' +
+      '<label class="f">Taal van facturen<select name="taal"><option value="nl">Nederlands</option><option value="de">Deutsch</option><option value="en">English</option><option value="fr">Français</option></select></label>' +
+      '<label class="f">Telefoon<input type="tel" name="telefoon" maxlength="40"></label>' +
+      '<label class="f">E-mail (ook voor facturen)<input type="email" name="email" maxlength="200"></label>' +
+      '<label class="f">Btw-nummer<input type="text" name="btw_nummer" maxlength="30" placeholder="NL123456789B01"></label>' +
+      '<label class="f">KvK-nummer<input type="text" name="kvk_nummer" maxlength="20"></label>' +
+      '</div>' +
+      '<p class="muted small" style="margin:0">Overige gegevens (factuurgegevens, contactpersonen, tarieven) vul je later aan op de relatiepagina.</p>' +
+      '<div class="knoppenrij"><button type="submit" class="btn primary">Relatie aanmaken</button><button type="button" class="btn ghost klantpopup-annuleer">Annuleren</button></div>' +
+      '</form>';
+    document.body.appendChild(dlg);
+    const form = dlg.querySelector('form');
+    const fout = dlg.querySelector('.melding-fout');
+    const naam = form.elements.naam;
+    naam.value = naamVooraf || '';
+    // Taal volgt het land (aan te passen).
+    form.elements.land.addEventListener('change', () => {
+      const l = form.elements.land.value;
+      form.elements.taal.value = l === 'NL' || l === 'BE' ? 'nl' : l === 'DE' || l === 'AT' || l === 'CH' ? 'de' : l === 'FR' || l === 'LU' ? 'fr' : 'en';
+    });
+    let klaar = false;
+    const sluit = (waarde) => {
+      if (klaar) return;
+      klaar = true;
+      dlg.close();
+      dlg.remove();
+      resolve(waarde);
+    };
+    dlg.querySelector('.klantpopup-sluit').addEventListener('click', () => sluit(null));
+    dlg.querySelector('.klantpopup-annuleer').addEventListener('click', () => sluit(null));
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); sluit(null); });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!naam.value.trim()) { naam.focus(); return; }
+      const knop = form.querySelector('button[type="submit"]');
+      knop.disabled = true;
+      fout.hidden = true;
+      const data = {};
+      ['naam', 'adres', 'postcode', 'plaats', 'land', 'taal', 'telefoon', 'email', 'btw_nummer', 'kvk_nummer'].forEach((k) => (data[k] = form.elements[k].value));
+      try {
+        const resp = await fetch('/planner/klanten/snel', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+        const res = await resp.json().catch(() => ({}));
+        if (!resp.ok || !res.id) throw new Error(res.fout || 'Aanmaken mislukt.');
+        sluit({ id: res.id, naam: res.naam, bestond: !!res.bestond });
+      } catch (err) {
+        fout.textContent = err.message || 'Aanmaken mislukt.';
+        fout.hidden = false;
+        knop.disabled = false;
+      }
+    });
+    dlg.showModal();
+    setTimeout(() => (naam.value ? form.elements.adres : naam).focus(), 30);
+  });
+};
+document.addEventListener('click', async (e) => {
+  const knop = e.target.closest('[data-klant-nieuw]');
+  if (!knop) return;
+  e.preventDefault();
+  const r = await window.openKlantPopup('');
+  if (r) window.location.href = '/planner/klanten/' + encodeURIComponent(r.id);
+});
+
+// ---------------------------------------------------------------------------
 // Zoekveld bij het kiezen van een klant / opdrachtgever. Het gewone
 // keuzemenu blijft (verborgen) bestaan voor het formulier; daaroverheen komt
 // een zoekveld met een lijst. Wie klanten mag bewerken (meta
@@ -610,7 +694,9 @@ document.addEventListener('DOMContentLoaded', herNummerOpdrachten);
       '<input type="text" autocomplete="off" role="combobox" aria-expanded="false" spellcheck="false">' +
       `<button type="button" class="kz-wis" aria-label="Keuze wissen" hidden>${ICOON.wis}</button>` +
       `<span class="kz-pijl">${ICOON.pijl}</span></div>` +
-      '<div class="klantzoek-lijst" role="listbox" hidden></div>';
+      '<div class="klantzoek-lijst" role="listbox" hidden></div>' +
+      (magAanmaken ? `<button type="button" class="kz-nieuw" title="Nieuwe relatie aanmaken" aria-label="Nieuwe relatie aanmaken">${ICOON.plus}</button>` : '');
+    if (magAanmaken) wrap.classList.add('met-plus');
     select.insertAdjacentElement('afterend', wrap);
     const invoer = wrap.querySelector('input');
     const lijst = wrap.querySelector('.klantzoek-lijst');
@@ -675,23 +761,14 @@ document.addEventListener('DOMContentLoaded', herNummerOpdrachten);
       if (el) el.scrollIntoView({ block: 'nearest' });
     }
     async function maakAan(naam) {
-      const knop = lijst.querySelector('.klantzoek-item.nieuw .kz-naam');
-      if (knop) knop.innerHTML = '<b>Bezig met aanmaken…</b>';
-      try {
-        const resp = await fetch('/planner/klanten/snel', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ naam }),
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok || !data.id) throw new Error(data.fout || 'Aanmaken mislukt.');
-        voegOveralToe(data.id, data.naam);
-        kies(data.id);
-      } catch (fout) {
-        if (knop) knop.innerHTML = `<b>${esc(fout.message || 'Aanmaken mislukt.')}</b>`;
-      }
+      sluit();
+      invoer.blur();
+      const data = await window.openKlantPopup(naam || '');
+      if (!data) return;
+      voegOveralToe(data.id, data.naam);
+      kies(data.id);
     }
+    if (magAanmaken) wrap.querySelector('.kz-nieuw').addEventListener('click', () => maakAan(''));
     function voerUit(item) {
       if (!item) return;
       if (item.type === 'nieuw') maakAan(item.naam);

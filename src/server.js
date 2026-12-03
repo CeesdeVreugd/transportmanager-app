@@ -2438,14 +2438,40 @@ const server = http.createServer(async (req, res) => {
 
       // Snel een klant aanmaken vanuit het zoekveld bij "Klant / Opdrachtgever"
       // (recht Bewerken op Relaties, gecontroleerd via de module "relaties").
+      const EU_LANDEN = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK'];
       if (methode === 'POST' && pathname === '/planner/klanten/snel') {
         const v = await leesJson(req).catch(() => ({}));
         const naam = String(v.naam || '').trim().slice(0, 120);
         if (!naam) return stuurJson(res, 400, { fout: 'Vul een naam in.' });
         const bestaand = db.prepare('SELECT id, naam FROM klanten WHERE lower(naam) = lower(?)').get(naam);
         if (bestaand) return stuurJson(res, 200, { id: bestaand.id, naam: bestaand.naam, bestond: true });
+        // Belangrijkste bedrijfsgegevens uit het pop-upvenster (alles behalve de naam is optioneel).
+        const t = (x, n) => String(x ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) || null;
+        const btwNr = normaliseerBtw(v.btw_nummer);
+        if (btwNr === null) return stuurJson(res, 400, { fout: 'Ongeldig btw-nummer (bijv. NL123456789B01 of BE0123456789).' });
+        const email = t(v.email, 200);
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return stuurJson(res, 400, { fout: 'Ongeldig e-mailadres.' });
+        const land = (String(v.land || 'NL').trim().toUpperCase().match(/^[A-Z]{2}$/) || ['NL'])[0];
         const id = nieuweId();
-        db.prepare('INSERT INTO klanten (id, naam, type) VALUES (?, ?, ?)').run(id, naam, v.type === 'transporteur' ? 'transporteur' : 'klant');
+        db.prepare(
+          `INSERT INTO klanten (id, naam, type, adres, postcode, plaats, land, telefoon, email, factuur_email, btw_nummer, kvk_nummer, taal, btw_regeling)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          naam,
+          v.type === 'transporteur' ? 'transporteur' : 'klant',
+          t(v.adres, 300),
+          t(v.postcode, 12),
+          t(v.plaats, 80),
+          land,
+          t(v.telefoon, 40),
+          email,
+          email,
+          btwNr || null,
+          t(v.kvk_nummer, 20),
+          ['nl', 'de', 'en', 'fr'].includes(v.taal) ? v.taal : 'nl',
+          land === 'NL' ? 'nl' : EU_LANDEN.includes(land) ? (btwNr ? 'verlegd' : 'nl') : 'buitenland'
+        );
         logActie(gebruiker, 'Klant aangemaakt', 'klant', id, naam);
         return stuurJson(res, 201, { id, naam });
       }
@@ -2491,7 +2517,7 @@ const server = http.createServer(async (req, res) => {
         if (btwNr === null) return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?fout=btw#factuurgegevens`);
         db.prepare(
           `UPDATE klanten SET naam = ?, tav = ?, adres = ?, postcode = ?, plaats = ?, land = ?, telefoon = ?, email = ?, factuur_email = ?,
-             kvk_nummer = ?, btw_nummer = ?, betaaltermijn = ?, btw_regeling = ?, taal = ? WHERE id = ?`
+             kvk_nummer = ?, btw_nummer = ?, betaaltermijn = ?, btw_regeling = ?, taal = ?, type = ? WHERE id = ?`
         ).run(
           naam,
           t(v.tav, 120),
@@ -2507,10 +2533,35 @@ const server = http.createServer(async (req, res) => {
           Number.isFinite(termijn) && termijn >= 0 && termijn <= 365 ? termijn : null,
           ['nl', 'verlegd', 'buitenland'].includes(v.btw_regeling) ? v.btw_regeling : 'nl',
           ['nl', 'de', 'en', 'fr'].includes(v.taal) ? v.taal : 'nl',
+          v.type === 'transporteur' ? 'transporteur' : v.type === 'klant' ? 'klant' : klant.type || 'klant',
           klant.id
         );
         logActie(gebruiker, 'Klantgegevens gewijzigd', 'klant', klant.id, naam);
-        return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?succes=1#factuurgegevens`);
+        return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?succes=1`);
+      }
+
+      // ---- Klant: contactpersonen ----
+      const contactMatch = pathname.match(/^\/planner\/klanten\/([^/]+)\/contactpersonen(?:\/([^/]+))?(\/verwijderen)?$/);
+      if (contactMatch && methode === 'POST') {
+        const klant = db.prepare('SELECT id, naam FROM klanten WHERE id = ?').get(contactMatch[1]);
+        if (!klant) return stuurHtml(res, 404, 'Klant niet gevonden.');
+        const terugUrl = `/planner/klanten/${encodeURIComponent(klant.id)}`;
+        const cid = contactMatch[2];
+        if (cid && contactMatch[3]) {
+          db.prepare('DELETE FROM klant_contactpersonen WHERE id = ? AND klant_id = ?').run(cid, klant.id);
+          logActie(gebruiker, 'Contactpersoon verwijderd', 'klant', klant.id, klant.naam);
+          return redirect(res, `${terugUrl}#contactpersonen`);
+        }
+        const v = await leesFormulier(req);
+        const t = (x, n) => String(x || '').trim().slice(0, n) || null;
+        const naam = t(v.naam, 120);
+        if (!naam) return redirect(res, `${terugUrl}?fout=contact#contactpersonen`);
+        const email = t(v.email, 200);
+        const waarden = [naam, t(v.functie, 80), t(v.telefoon, 40), email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null];
+        if (cid) db.prepare('UPDATE klant_contactpersonen SET naam = ?, functie = ?, telefoon = ?, email = ? WHERE id = ? AND klant_id = ?').run(...waarden, cid, klant.id);
+        else db.prepare('INSERT INTO klant_contactpersonen (id, klant_id, naam, functie, telefoon, email) VALUES (?, ?, ?, ?, ?, ?)').run(nieuweId(), klant.id, ...waarden);
+        logActie(gebruiker, cid ? 'Contactpersoon gewijzigd' : 'Contactpersoon toegevoegd', 'klant', klant.id, `${klant.naam}: ${naam}`);
+        return redirect(res, `${terugUrl}#contactpersonen`);
       }
 
       // ---- Klant-detail: tariefafspraken beheren ----
@@ -2519,6 +2570,8 @@ const server = http.createServer(async (req, res) => {
         const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantDetailMatch[1]);
         if (!klant) return stuurHtml(res, 404, 'Klant niet gevonden.');
         const tariefafspraken = db.prepare('SELECT * FROM tariefafspraken WHERE klant_id = ? ORDER BY naam').all(klant.id);
+        const contactpersonen = db.prepare('SELECT * FROM klant_contactpersonen WHERE klant_id = ? ORDER BY naam').all(klant.id);
+        const foutCode = url.searchParams.get('fout');
         return stuurHtml(
           res,
           200,
@@ -2526,14 +2579,22 @@ const server = http.createServer(async (req, res) => {
             titel: klant.naam,
             actief: 'klanten',
             gebruiker,
-            inhoud:
-              pagKlantDetail({
-                klant,
-                tariefafspraken,
-                succes: url.searchParams.get('succes') === '1' ? 'Opgeslagen.' : undefined,
-                fout: url.searchParams.get('fout') === 'btw' ? 'Ongeldig btw-nummer: gebruik landcode + nummer, bijv. NL123456789B01 of BE0123456789.' : url.searchParams.get('fout') === 'naam' ? 'Vul een naam in.' : undefined,
-              }) +
-              klantFactuurFormHtml(klant, { bewerkbaar: kan(gebruiker, 'relaties', 2) }),
+            inhoud: pagKlantDetail({
+              klant,
+              tariefafspraken,
+              contactpersonen,
+              bewerkbaar: kan(gebruiker, 'relaties', BEWERKEN),
+              magVerwijderen: kan(gebruiker, 'relaties', BEHEER),
+              succes: url.searchParams.get('succes') === '1' ? 'Opgeslagen.' : undefined,
+              fout:
+                foutCode === 'btw'
+                  ? 'Ongeldig btw-nummer: gebruik landcode + nummer, bijv. NL123456789B01 of BE0123456789.'
+                  : foutCode === 'naam'
+                    ? 'Vul een naam in.'
+                    : foutCode === 'contact'
+                      ? 'Vul de naam van de contactpersoon in.'
+                      : undefined,
+            }),
           })
         );
       }
