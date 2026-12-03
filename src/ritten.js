@@ -1,0 +1,863 @@
+// Ritregistratie (vanaf V14)
+//
+// Werkwijze
+//  1. Nieuwe rit – de directie (module "ritbeheer") maakt een rit aan: er komt
+//     direct een ritnummer. Per rit kies je vast bedrag of regie (uurtarief,
+//     eventueel plus km-tarief); dat bepaalt straks de factuurregels.
+//  2. Rijden – de chauffeur kiest in de Ritregistratie de rit en start (begin-
+//     plaats + km). Tijden, stops en km worden op de rit vastgelegd (een
+//     opdracht met rit_id binnen zijn werkdag). Een rit mag over meerdere
+//     dagen en chauffeurs lopen: "Stoppen voor vandaag" laat de rit open.
+//  3. Documenten – CMR, pakbonnen en douanepapieren worden met de telefoon
+//     gefotografeerd; alle pagina's samen worden één PDF op de rit.
+//  4. Kosten – tol, veerboot, overnachting e.d. worden op de rit geboekt
+//     (met foto van de bon). Alleen voor de nacalculatie, niet op de factuur.
+//  5. Afronden en klaarzetten – de rit wordt afgerond en klaargezet voor
+//     facturatie (factuur_status 'vrijgegeven'); daarna pakt de facturatie
+//     hem op zoals elke andere rit.
+import fs from 'node:fs';
+import path from 'node:path';
+import db, { nieuweId, volgendRitnummer } from './db.js';
+import { escapeHtml as e, icoon } from './render.js';
+import { kan, LEZEN, BEWERKEN, BEHEER } from './rechten.js';
+import { logActie } from './inloggen.js';
+import { leesMultipart } from './multipart.js';
+import { bestandTypeUitInhoud, slaBestandOp, bestandPad, bestandBestaat, verwijderBestand, UPLOAD_FOUT } from './opslag.js';
+import { huidigeDatum } from './tijd.js';
+import { euro } from './factuurdocument.js';
+
+export const DOC_SOORTEN = [
+  ['cmr', 'CMR'],
+  ['pakbon', 'Pakbon'],
+  ['douane', 'Douane'],
+  ['overig', 'Overig'],
+];
+const DOC_LABEL = Object.fromEntries(DOC_SOORTEN);
+export const KOSTEN_SOORTEN = [
+  ['tol', 'Tol'],
+  ['veerboot', 'Veerboot'],
+  ['overnachting', 'Overnachting'],
+  ['parkeren', 'Parkeren'],
+  ['diesel', 'Diesel'],
+  ['adblue', 'AdBlue'],
+  ['maaltijd', 'Maaltijd / verblijf'],
+  ['overig', 'Overig'],
+];
+const KOSTEN_LABEL = Object.fromEntries(KOSTEN_SOORTEN);
+const STATUS_LABEL = { gepland: 'Nieuw', onderweg: 'Onderweg', afgerond: 'Afgerond', geannuleerd: 'Geannuleerd' };
+const STATUS_BADGE = { gepland: 'b-blue', onderweg: 'badge-onderweg', afgerond: 'b-ok', geannuleerd: 'b-bad' };
+const FACTUUR_LABEL = { open: 'Nog niet klaargezet', vrijgegeven: 'Klaar voor facturatie', gefactureerd: 'Gefactureerd' };
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+function getal(w) {
+  // "1.250,50" → 1250.5 · "1250.5" → 1250.5 · "1.250" → 1250
+  let s = String(w ?? '').trim().replace(/\s|€/g, '');
+  if (!s) return null;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+function datumNl(iso) {
+  if (!iso) return '';
+  const [j, m, d] = String(iso).slice(0, 10).split('-');
+  return `${d}-${m}-${j}`;
+}
+function urenTekst(u) {
+  const m = Math.round((u || 0) * 60);
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} u`;
+}
+const kmTekst = (km) => `${Math.round(km || 0).toLocaleString('nl-NL')} km`;
+
+// ---------------------------------------------------------------- rechten
+const magBeheren = (g, niveau = BEWERKEN) => kan(g, 'ritbeheer', niveau);
+const magKantoorZien = (g) => kan(g, 'ritbeheer', LEZEN) || kan(g, 'planning', LEZEN) || kan(g, 'facturatie', LEZEN);
+const magKlaarzetten = (g) => kan(g, 'ritbeheer', BEWERKEN) || kan(g, 'planning', BEWERKEN) || kan(g, 'facturatie', BEWERKEN);
+const magPrijsZien = (g) => kan(g, 'ritbeheer', LEZEN) || kan(g, 'facturatie', LEZEN) || kan(g, 'overzichten', LEZEN);
+
+function heeftDeelOpRit(gebruikerId, ritId) {
+  return !!db
+    .prepare('SELECT 1 FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.rit_id = ? AND w.chauffeur_id = ? LIMIT 1')
+    .get(ritId, gebruikerId);
+}
+function magRitZien(g, rit) {
+  if (!rit) return false;
+  if (magKantoorZien(g)) return true;
+  if (!kan(g, 'mijnwerk', LEZEN)) return false;
+  if (heeftDeelOpRit(g.id, rit.id)) return true;
+  return ['gepland', 'onderweg'].includes(rit.status) && (!rit.chauffeur_id || rit.chauffeur_id === g.id);
+}
+// Documenten en kosten toevoegen: tot de rit gefactureerd is.
+function magRitAanvullen(g, rit) {
+  if (!rit || rit.factuur_id || rit.status === 'geannuleerd') return false;
+  if (magBeheren(g)) return true;
+  return kan(g, 'mijnwerk', BEWERKEN) && magRitZien(g, rit);
+}
+
+// ---------------------------------------------------------------- data
+export function haalRit(id) {
+  return db
+    .prepare(
+      `SELECT r.*, k.naam AS klant_naam, g.naam AS chauffeur_naam, v.kenteken, f.nummer AS factuur_nummer, a.naam AS aangemaakt_door_naam
+       FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id LEFT JOIN gebruikers g ON g.id = r.chauffeur_id
+       LEFT JOIN voertuigen v ON v.id = r.voertuig_id LEFT JOIN facturen f ON f.id = r.factuur_id
+       LEFT JOIN gebruikers a ON a.id = r.aangemaakt_door
+       WHERE r.id = ? AND r.soort = 'registratie'`
+    )
+    .get(String(id || ''));
+}
+function documentenVan(ritId) {
+  return db
+    .prepare('SELECT d.*, g.naam AS door_naam FROM rit_documenten d LEFT JOIN gebruikers g ON g.id = d.geupload_door WHERE d.rit_id = ? ORDER BY d.aangemaakt_op')
+    .all(ritId);
+}
+function kostenVan(ritId) {
+  return db
+    .prepare('SELECT c.*, g.naam AS door_naam FROM rit_kosten c LEFT JOIN gebruikers g ON g.id = c.geboekt_door WHERE c.rit_id = ? ORDER BY c.datum, c.aangemaakt_op')
+    .all(ritId);
+}
+
+/** Opbrengst van een rit: vast bedrag, of bij regie de som van uren × uurtarief (+ km × km-tarief). */
+export function ritOpbrengst(rit, segmenten) {
+  if (rit.prijs_type !== 'regie') return { bedrag: r2(rit.klantprijs), uren: segmenten.reduce((s, x) => s + x.uren, 0), km: segmenten.reduce((s, x) => s + x.km, 0) };
+  let bedrag = 0;
+  let uren = 0;
+  let km = 0;
+  for (const x of segmenten) {
+    uren += r2(x.uren);
+    km += r2(x.km);
+    bedrag += r2(r2(x.uren) * (Number(rit.uurtarief) || 0)) + r2(r2(x.km) * (Number(rit.km_tarief) || 0));
+  }
+  return { bedrag: r2(bedrag), uren, km };
+}
+
+// ---------------------------------------------------------------- PDF van foto's
+// Haalt breedte, hoogte en kleurkanalen uit een JPEG (SOF-marker).
+function jpegInfo(buf) {
+  let i = 2;
+  while (i + 9 < buf.length) {
+    if (buf[i] !== 0xff) {
+      i++;
+      continue;
+    }
+    const marker = buf[i + 1];
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    const len = buf.readUInt16BE(i + 2);
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7), comps: buf[i + 9] };
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+/** Eén PDF met per foto een A4-pagina (staand of liggend, foto passend gemaakt). */
+export function pdfVanJpegs(jpegs) {
+  const delen = [];
+  let offset = 0;
+  const offsets = [];
+  const schrijf = (b) => {
+    const buf = Buffer.isBuffer(b) ? b : Buffer.from(b, 'latin1');
+    delen.push(buf);
+    offset += buf.length;
+  };
+  const object = (nr, inhoud) => {
+    offsets[nr] = offset;
+    schrijf(`${nr} 0 obj\n`);
+    for (const d of [].concat(inhoud)) schrijf(d);
+    schrijf('\nendobj\n');
+  };
+  schrijf('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
+  const paginaNrs = [];
+  let nr = 3;
+  const items = [];
+  for (const jpg of jpegs) {
+    const info = jpegInfo(jpg);
+    if (!info || !info.w || !info.h) continue;
+    const liggend = info.w > info.h;
+    const pw = liggend ? 842 : 595;
+    const ph = liggend ? 595 : 842;
+    const marge = 14;
+    const schaal = Math.min((pw - 2 * marge) / info.w, (ph - 2 * marge) / info.h);
+    const w = info.w * schaal;
+    const h = info.h * schaal;
+    const x = (pw - w) / 2;
+    const y = (ph - h) / 2;
+    items.push({ jpg, info, pw, ph, w, h, x, y, pagina: nr, inhoud: nr + 1, beeld: nr + 2 });
+    paginaNrs.push(nr);
+    nr += 3;
+  }
+  if (!items.length) return null;
+  object(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  object(2, `<< /Type /Pages /Kids [${paginaNrs.map((n) => `${n} 0 R`).join(' ')}] /Count ${paginaNrs.length} >>`);
+  for (const it of items) {
+    object(it.pagina, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${it.pw} ${it.ph}] /Resources << /XObject << /Im0 ${it.beeld} 0 R >> >> /Contents ${it.inhoud} 0 R >>`);
+    const stroom = `q ${it.w.toFixed(2)} 0 0 ${it.h.toFixed(2)} ${it.x.toFixed(2)} ${it.y.toFixed(2)} cm /Im0 Do Q`;
+    object(it.inhoud, `<< /Length ${stroom.length} >>\nstream\n${stroom}\nendstream`);
+    const kleur = it.info.comps === 1 ? '/DeviceGray' : it.info.comps === 4 ? '/DeviceCMYK /Decode [1 0 1 0 1 0 1 0]' : '/DeviceRGB';
+    object(it.beeld, [
+      `<< /Type /XObject /Subtype /Image /Width ${it.info.w} /Height ${it.info.h} /ColorSpace ${kleur} /BitsPerComponent 8 /Filter /DCTDecode /Length ${it.jpg.length} >>\nstream\n`,
+      it.jpg,
+      '\nendstream',
+    ]);
+  }
+  const xref = offset;
+  let x = `xref\n0 ${nr}\n0000000000 65535 f \n`;
+  for (let i = 1; i < nr; i++) x += `${String(offsets[i] || 0).padStart(10, '0')} 00000 n \n`;
+  schrijf(x);
+  schrijf(`trailer\n<< /Size ${nr} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return { pdf: Buffer.concat(delen), paginas: items.length };
+}
+
+// ---------------------------------------------------------------- weergave
+function flash(url) {
+  const ok = url.searchParams.get('ok');
+  const fout = url.searchParams.get('fout');
+  return `${ok ? `<div class="melding melding-succes">${e(ok)}</div>` : ''}${fout ? `<div class="melding melding-fout">${e(fout)}</div>` : ''}`;
+}
+function statusBadges(rit) {
+  return `<span class="badge ${STATUS_BADGE[rit.status] || ''}">${e(STATUS_LABEL[rit.status] || rit.status)}</span>${
+    rit.status === 'afgerond' || rit.factuur_status !== 'open'
+      ? ` <span class="badge ${rit.factuur_status === 'gefactureerd' ? 'b-ok' : rit.factuur_status === 'vrijgegeven' ? 'b-warn' : ''}">${e(FACTUUR_LABEL[rit.factuur_status] || '')}${rit.factuur_nummer ? ` ${e(rit.factuur_nummer)}` : ''}</span>`
+      : ''
+  }`;
+}
+function prijsTekst(rit) {
+  if (rit.prijs_type === 'regie') {
+    const delen = [`${euro(rit.uurtarief || 0)} per uur`];
+    if (Number(rit.km_tarief)) delen.push(`${euro(rit.km_tarief)} per km`);
+    return `Regie · ${delen.join(' + ')}`;
+  }
+  return `Vast bedrag · ${euro(rit.klantprijs || 0)}`;
+}
+
+// ---- Overzicht ----
+const TABS = [
+  ['open', 'Open'],
+  ['afgerond', 'Afgerond'],
+  ['klaar', 'Klaar voor factuur'],
+  ['gefactureerd', 'Gefactureerd'],
+  ['alle', 'Alle'],
+];
+function pagOverzicht(gebruiker, url) {
+  const tab = TABS.some(([t]) => t === url.searchParams.get('tab')) ? url.searchParams.get('tab') : 'open';
+  const q = String(url.searchParams.get('q') || '').trim().slice(0, 100);
+  const waar = {
+    open: "r.status IN ('gepland', 'onderweg')",
+    afgerond: "r.status = 'afgerond' AND r.factuur_status = 'open'",
+    klaar: "r.factuur_status = 'vrijgegeven'",
+    gefactureerd: "r.factuur_status = 'gefactureerd'",
+    alle: '1 = 1',
+  }[tab];
+  const params = [];
+  let zoek = '';
+  if (q) {
+    zoek = ` AND (CAST(r.ritnummer AS TEXT) LIKE ? OR k.naam LIKE ? OR r.naam LIKE ? OR r.referentie LIKE ? OR r.ophaal_adres LIKE ? OR r.aflever_adres LIKE ?)`;
+    for (let i = 0; i < 6; i++) params.push(`%${q}%`);
+  }
+  const lijst = db
+    .prepare(
+      `SELECT r.*, k.naam AS klant_naam,
+         (SELECT COUNT(*) FROM rit_documenten d WHERE d.rit_id = r.id) AS docs,
+         (SELECT COUNT(*) FROM opdrachten o WHERE o.rit_id = r.id AND o.status = 'bezig') AS bezig
+       FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
+       WHERE r.soort = 'registratie' AND ${waar}${zoek}
+       ORDER BY r.ritnummer DESC LIMIT 500`
+    )
+    .all(...params);
+  const aantal = Object.fromEntries(
+    db
+      .prepare(
+        `SELECT
+          SUM(CASE WHEN status IN ('gepland','onderweg') THEN 1 ELSE 0 END) AS open,
+          SUM(CASE WHEN status = 'afgerond' AND factuur_status = 'open' THEN 1 ELSE 0 END) AS afgerond,
+          SUM(CASE WHEN factuur_status = 'vrijgegeven' THEN 1 ELSE 0 END) AS klaar
+         FROM ritten WHERE soort = 'registratie'`
+      )
+      .all()
+      .flatMap((r) => Object.entries(r))
+  );
+  const prijs = magPrijsZien(gebruiker);
+  return `<div class="pagehead"><div><h1>Ritten</h1><p>Alle geregistreerde ritten. Open ritten staan voor de chauffeurs klaar in de ritregistratie.</p></div>
+  <div class="actions">${magBeheren(gebruiker) ? `<a class="btn primary" href="/rit/nieuw">${icoon('plus')}Nieuwe rit</a>` : ''}</div></div>
+${flash(url)}
+<nav class="tabs subtabs">${TABS.map(([t, l]) => `<a href="/rit?tab=${t}${q ? `&q=${encodeURIComponent(q)}` : ''}" class="${t === tab ? 'active' : ''}">${l}${aantal[t] ? `<span class="tab-aantal">${aantal[t]}</span>` : ''}</a>`).join('')}</nav>
+<form method="get" action="/rit" class="card form filterbalk vrij"><input type="hidden" name="tab" value="${tab}">
+  <div class="fgrid"><label class="f">Zoeken<input type="search" name="q" value="${e(q)}" placeholder="Ritnummer, klant, omschrijving of referentie"></label>
+  <div style="display:flex;align-items:flex-end"><button class="btn">Zoek</button></div></div></form>
+<div class="card flush">${
+    lijst.length
+      ? `<div class="tablewrap"><table class="table"><thead><tr><th>Rit</th><th>Start</th><th>Klant</th><th>Omschrijving</th><th>Soort</th>${prijs ? '<th class="num">Bedrag</th>' : ''}<th>Documenten</th><th>Status</th></tr></thead><tbody>${lijst
+          .map(
+            (r) => `<tr><td><a href="/rit/${e(r.id)}"><b>Rit ${e(String(r.ritnummer))}</b></a></td><td>${datumNl(r.datum)}</td><td>${e(r.klant_naam || '—')}</td>
+          <td>${e(r.naam || [r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → ') || '')}${r.referentie ? ` <span class="muted small">ref. ${e(r.referentie)}</span>` : ''}</td>
+          <td>${r.prijs_type === 'regie' ? 'Regie' : 'Vast'}</td>${prijs ? `<td class="num">${r.klantprijs ? euro(r.klantprijs) : '—'}</td>` : ''}
+          <td>${r.docs ? `${r.docs}` : '<span class="muted">—</span>'}</td>
+          <td>${r.bezig ? '<span class="badge badge-onderweg">Rijdt nu</span> ' : ''}${statusBadges(r)}</td></tr>`
+          )
+          .join('')}</tbody></table></div>`
+      : `<div class="empty">Geen ritten${q ? ' gevonden' : ' in deze lijst'}.</div>`
+  }</div>`;
+}
+
+// ---- Formulier nieuwe rit / rit wijzigen ----
+function ritFormulier({ rit = {}, fout = '', nieuw = true }) {
+  const klanten = db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all();
+  const chauffeurs = db
+    .prepare(
+      `SELECT DISTINCT g.id, g.naam FROM gebruikers g JOIN gebruiker_rollen gr ON gr.gebruiker_id = g.id JOIN rol_rechten rr ON rr.rol_id = gr.rol_id
+       WHERE rr.module = 'mijnwerk' AND rr.niveau >= 2 AND g.actief = 1 AND g.verwijderd = 0 ORDER BY g.naam`
+    )
+    .all();
+  const voertuigen = db.prepare('SELECT id, kenteken, omschrijving FROM voertuigen ORDER BY kenteken').all();
+  const type = rit.prijs_type === 'regie' ? 'regie' : 'vast';
+  const opt = (lijst, waarde, label) => lijst.map((x) => `<option value="${e(x.id)}"${x.id === waarde ? ' selected' : ''}>${e(label(x))}</option>`).join('');
+  const bedrag = (n) => (n === null || n === undefined || n === '' ? '' : String(n).replace('.', ','));
+  return `<form method="post" action="${nieuw ? '/rit/nieuw' : `/rit/${e(rit.id)}/bewerken`}" class="card form vrij ritformulier">
+  ${fout ? `<div class="melding melding-fout">${e(fout)}</div>` : ''}
+  <div class="fgrid">
+    <label class="f breed">Klant
+      <select name="klant_id" required><option value="">— Kies klant —</option>${opt(klanten, rit.klant_id, (k) => k.naam)}</select>
+    </label>
+    <label class="f breed">Omschrijving (bijv. lading of route)
+      <input type="text" name="naam" value="${e(rit.naam || '')}" maxlength="200" placeholder="Bijv. 33 pallets Rotterdam – Milaan">
+    </label>
+    <label class="f">Van<input type="text" name="ophaal_adres" value="${e(rit.ophaal_adres || '')}" maxlength="200" placeholder="Laadadres of plaats"></label>
+    <label class="f">Naar<input type="text" name="aflever_adres" value="${e(rit.aflever_adres || '')}" maxlength="200" placeholder="Losadres of plaats"></label>
+    <label class="f">Referentie klant (opdrachtnummer)<input type="text" name="referentie" value="${e(rit.referentie || '')}" maxlength="100"></label>
+    <label class="f">Startdatum<input type="date" name="datum" value="${e(rit.datum || huidigeDatum())}" required></label>
+  </div>
+
+  <fieldset class="prijskeuze" data-prijskeuze>
+    <legend>Prijs</legend>
+    <div class="keuze-2">
+      <label class="keuzeknop"><input type="radio" name="prijs_type" value="vast"${type === 'vast' ? ' checked' : ''}><span><b>Vast bedrag</b><small>Eén vaste prijs voor de hele rit</small></span></label>
+      <label class="keuzeknop"><input type="radio" name="prijs_type" value="regie"${type === 'regie' ? ' checked' : ''}><span><b>Regie</b><small>Gewerkte uren × uurtarief (eventueel + km)</small></span></label>
+    </div>
+    <div class="fgrid">
+      <label class="f" data-alleen="vast">Bedrag excl. btw (€)<input type="text" inputmode="decimal" name="klantprijs" value="${type === 'vast' ? bedrag(rit.klantprijs) : ''}" placeholder="0,00"></label>
+      <label class="f" data-alleen="regie">Uurtarief (€)<input type="text" inputmode="decimal" name="uurtarief" value="${bedrag(rit.uurtarief)}" placeholder="Leeg = tarief van de klant"></label>
+      <label class="f" data-alleen="regie">Km-tarief (€, optioneel)<input type="text" inputmode="decimal" name="km_tarief" value="${bedrag(rit.km_tarief)}" placeholder="0,00"></label>
+    </div>
+  </fieldset>
+
+  <div class="fgrid">
+    <label class="f">Chauffeur (optioneel)
+      <select name="chauffeur_id"><option value="">Iedere chauffeur</option>${opt(chauffeurs, rit.chauffeur_id, (c) => c.naam)}</select>
+    </label>
+    <label class="f">Voertuig (optioneel)
+      <select name="voertuig_id"><option value="">—</option>${opt(voertuigen, rit.voertuig_id, (v) => `${v.kenteken}${v.omschrijving ? ` · ${v.omschrijving}` : ''}`)}</select>
+    </label>
+    <label class="f breed">Instructies voor de chauffeur (optioneel)
+      <textarea name="opmerkingen" rows="2" maxlength="2000">${e(rit.opmerkingen || '')}</textarea>
+    </label>
+  </div>
+  <div class="knoppenrij"><button type="submit" class="btn primary">${nieuw ? 'Rit aanmaken' : 'Opslaan'}</button>
+  <a class="btn ghost" href="${nieuw ? '/rit' : `/rit/${e(rit.id)}`}">Annuleren</a></div>
+</form>`;
+}
+
+function leesRitFormulier(v) {
+  const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(String(v.klant_id || ''));
+  if (!klant) return { fout: 'Kies een klant.' };
+  const prijs_type = v.prijs_type === 'regie' ? 'regie' : 'vast';
+  const klantprijs = getal(v.klantprijs);
+  let uurtarief = getal(v.uurtarief);
+  const km_tarief = getal(v.km_tarief);
+  if (prijs_type === 'vast' && !(klantprijs > 0)) return { fout: 'Vul het vaste bedrag in.' };
+  if (prijs_type === 'regie' && (uurtarief === null || uurtarief === 0)) {
+    const t = db.prepare("SELECT tarief_per_uur FROM tariefafspraken WHERE klant_id = ? AND actief = 1 AND tarief_per_uur > 0 ORDER BY aangemaakt_op LIMIT 1").get(klant.id);
+    uurtarief = t ? t.tarief_per_uur : null;
+    if (!uurtarief) return { fout: 'Vul het uurtarief in (deze klant heeft geen tariefafspraak per uur).' };
+  }
+  if ([klantprijs, uurtarief, km_tarief].some((n) => n !== null && (n < 0 || n > 1e7))) return { fout: 'Controleer de bedragen.' };
+  const chauffeur = v.chauffeur_id ? db.prepare('SELECT id FROM gebruikers WHERE id = ?').get(String(v.chauffeur_id)) : null;
+  const voertuig = v.voertuig_id ? db.prepare('SELECT id FROM voertuigen WHERE id = ?').get(String(v.voertuig_id)) : null;
+  const tekst = (w, max) => String(w || '').trim().slice(0, max) || null;
+  return {
+    data: {
+      klant_id: klant.id,
+      naam: tekst(v.naam, 200),
+      ophaal_adres: tekst(v.ophaal_adres, 200) || '',
+      aflever_adres: tekst(v.aflever_adres, 200) || '',
+      referentie: tekst(v.referentie, 100),
+      datum: v.datum || huidigeDatum(),
+      prijs_type,
+      klantprijs: prijs_type === 'vast' ? r2(klantprijs) : null,
+      uurtarief: prijs_type === 'regie' ? r2(uurtarief) : null,
+      km_tarief: prijs_type === 'regie' && km_tarief ? r2(km_tarief) : null,
+      chauffeur_id: chauffeur ? chauffeur.id : null,
+      voertuig_id: voertuig ? voertuig.id : null,
+      opmerkingen: tekst(v.opmerkingen, 2000),
+    },
+  };
+}
+
+// ---- Ritpagina ----
+function pagRit(gebruiker, rit, url, h) {
+  const segmenten = h.ritSegmenten(rit.id);
+  const docs = documentenVan(rit.id);
+  const kosten = kostenVan(rit.id);
+  const aanvullen = magRitAanvullen(gebruiker, rit);
+  const beheer = magBeheren(gebruiker);
+  const prijs = magPrijsZien(gebruiker);
+  const opbrengst = ritOpbrengst(rit, segmenten);
+  const kostenTotaal = r2(kosten.reduce((s, c) => s + (Number(c.bedrag) || 0), 0));
+  const lopend = segmenten.find((x) => x.status === 'bezig');
+  const kanStarten =
+    kan(gebruiker, 'mijnwerk', BEWERKEN) && ['gepland', 'onderweg'].includes(rit.status) && !rit.factuur_id && (!rit.chauffeur_id || rit.chauffeur_id === gebruiker.id) && !lopend;
+
+  // Kop
+  const acties = [
+    kanStarten ? `<a class="btn primary" href="/chauffeur/uren?rit=${e(rit.id)}">${icoon('timer')}Rit starten</a>` : '',
+    beheer && !rit.factuur_id ? `<a class="btn" href="/rit/${e(rit.id)}/bewerken">${icoon('edit')}Wijzigen</a>` : '',
+  ].join('');
+  const kop = `<div class="pagehead"><div><h1>Rit ${e(String(rit.ritnummer))}</h1><p>${e(rit.klant_naam || 'Geen klant')}${rit.naam ? ` · ${e(rit.naam)}` : ''}</p><div class="ritbadges">${statusBadges(rit)}${lopend ? ` <span class="badge badge-onderweg">${e(lopend.chauffeur_naam || 'Chauffeur')} rijdt nu</span>` : ''}</div></div>
+  ${acties ? `<div class="actions">${acties}</div>` : ''}</div>`;
+
+  // Gegevens
+  const gegevens = `<section class="card"><div class="card-head"><h2>Gegevens</h2>${magKantoorZien(gebruiker) ? '<a class="small" href="/rit">Alle ritten</a>' : ''}</div><dl class="kv">
+    <dt>Klant</dt><dd>${e(rit.klant_naam || '—')}</dd>
+    ${rit.ophaal_adres || rit.aflever_adres ? `<dt>Traject</dt><dd>${e([rit.ophaal_adres, rit.aflever_adres].filter(Boolean).join(' → '))}</dd>` : ''}
+    ${rit.referentie ? `<dt>Referentie klant</dt><dd>${e(rit.referentie)}</dd>` : ''}
+    <dt>Start</dt><dd>${datumNl(rit.datum)}</dd>
+    ${prijs ? `<dt>Prijs</dt><dd>${e(prijsTekst(rit))}</dd>` : `<dt>Soort</dt><dd>${rit.prijs_type === 'regie' ? 'Regie (op uren)' : 'Vaste prijs'}</dd>`}
+    <dt>Chauffeur</dt><dd>${e(rit.chauffeur_naam || 'Iedere chauffeur')}</dd>
+    ${rit.kenteken ? `<dt>Voertuig</dt><dd>${e(rit.kenteken)}</dd>` : ''}
+    ${rit.aangemaakt_door_naam ? `<dt>Aangemaakt door</dt><dd>${e(rit.aangemaakt_door_naam)}</dd>` : ''}
+  </dl>${rit.opmerkingen ? `<div class="dagopmerking">${e(rit.opmerkingen)}</div>` : ''}</section>`;
+
+  // Registratie
+  const dagLink = (x) =>
+    x.chauffeur_id === gebruiker.id
+      ? `/chauffeur/uren/${e(x.werkdag_id)}`
+      : kan(gebruiker, 'chauffeurs', LEZEN)
+        ? `/planner/chauffeurs/${e(x.chauffeur_id)}/uren/${e(x.werkdag_id)}`
+        : '';
+  const registratie = `<section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Registratie</h2><span class="muted small">${urenTekst(opbrengst.uren)} · ${kmTekst(opbrengst.km)}</span></div>${
+    segmenten.length
+      ? `<div class="tablewrap"><table class="table"><thead><tr><th>Datum</th><th>Chauffeur</th><th>Tijd</th><th>Traject</th><th class="num">Km</th><th class="num">Uren</th><th>Stops</th></tr></thead><tbody>${segmenten
+          .map((x) => {
+            const link = dagLink(x);
+            return `<tr><td>${link ? `<a href="${link}">${datumNl(x.datum)}</a>` : datumNl(x.datum)}</td><td>${e(x.chauffeur_naam || '')}</td>
+          <td>${e(x.start_tijd || '—')}–${x.status === 'bezig' ? '<span class="badge badge-onderweg">nu</span>' : e(x.eind_tijd || '—')}</td>
+          <td>${e([x.start_plaats, x.eind_plaats].filter(Boolean).join(' → ') || '—')}</td>
+          <td class="num">${x.totalen.kmTotaal != null ? Math.round(x.km) : '—'}</td><td class="num">${urenTekst(x.uren)}</td><td>${x.dagregels.length}</td></tr>`;
+          })
+          .join('')}</tbody></table></div>`
+      : '<div class="empty small">Er is nog niet op deze rit gereden.</div>'
+  }</section>`;
+
+  // Documenten
+  const docLijst = docs.length
+    ? `<div class="doclijst">${docs
+        .map((d) => {
+          const magWeg = aanvullen && (beheer || d.geupload_door === gebruiker.id);
+          return `<div class="docitem">
+        <a class="docitem-link" href="/rit/${e(rit.id)}/document/${e(d.id)}" target="_blank" rel="noopener">
+          <span class="docitem-ico">${icoon('document')}</span>
+          <span class="docitem-tekst"><b>${e(DOC_LABEL[d.soort] || d.soort)}${d.omschrijving ? `<span class="muted"> · ${e(d.omschrijving)}</span>` : ''}</b><small>${d.paginas} ${d.paginas === 1 ? 'pagina' : "pagina's"} · ${e(datumNl(d.aangemaakt_op))}${d.door_naam ? ` · ${e(d.door_naam)}` : ''}</small></span>
+        </a>
+        ${magWeg ? `<form method="post" action="/rit/${e(rit.id)}/document/${e(d.id)}/verwijderen"><button class="btn sm ghost danger" data-confirm="Dit document verwijderen?" title="Verwijderen" aria-label="Verwijderen">${icoon('trash')}</button></form>` : ''}
+      </div>`;
+        })
+        .join('')}</div>`
+    : '<div class="empty small">Nog geen documenten.</div>';
+  const scanForm = aanvullen
+    ? `<form method="post" action="/rit/${e(rit.id)}/documenten" enctype="multipart/form-data" class="form vrij scanform" data-scanform>
+      <div class="scan-soorten" role="radiogroup" aria-label="Soort document">
+        ${DOC_SOORTEN.map(([k, l], i) => `<label class="chipkeuze"><input type="radio" name="soort" value="${k}"${i === 0 ? ' checked' : ''}><span>${l}</span></label>`).join('')}
+      </div>
+      <div class="scan-knoppen">
+        <label class="btn primary scan-knop">${icoon('camera')}Pagina fotograferen<input type="file" name="bestand" accept="image/*" capture="environment" data-scan-invoer hidden></label>
+        <label class="btn scan-knop">${icoon('upload')}Bestand kiezen<input type="file" name="bestand" accept="image/*,application/pdf" multiple data-scan-invoer hidden></label>
+      </div>
+      <div class="scan-paginas" data-scan-paginas hidden></div>
+      <label>Omschrijving (optioneel)<input type="text" name="omschrijving" maxlength="120" placeholder="Bijv. CMR laadadres Tilburg"></label>
+      <button type="submit" class="btn btn-start block" data-scan-opslaan>Document opslaan</button>
+      <p class="muted small" style="margin:0">Fotografeer elke pagina; alle pagina's worden samen één PDF op deze rit.</p>
+    </form>`
+    : '';
+  const documenten = `<section class="card" id="documenten"><div class="card-head"><h2>${icoon('document')}Documenten</h2><span class="muted small">${docs.length}</span></div>${docLijst}${scanForm}</section>`;
+
+  // Kosten
+  const kostenLijst = kosten.length
+    ? `<div class="tablewrap"><table class="table"><thead><tr><th>Datum</th><th>Soort</th><th>Omschrijving</th><th class="num">Bedrag</th><th>Bon</th><th></th></tr></thead><tbody>${kosten
+        .map((c) => {
+          const magWeg = aanvullen && (beheer || c.geboekt_door === gebruiker.id);
+          return `<tr><td>${datumNl(c.datum)}</td><td>${e(KOSTEN_LABEL[c.soort] || c.soort)}</td><td>${e(c.omschrijving || '')}${c.door_naam ? ` <span class="muted small">${e(c.door_naam)}</span>` : ''}</td>
+        <td class="num">${euro(c.bedrag)}</td><td>${c.bon_bestand ? `<a href="/rit/${e(rit.id)}/bon/${e(c.id)}" target="_blank" rel="noopener">Bekijk</a>` : '—'}</td>
+        <td>${magWeg ? `<form method="post" action="/rit/${e(rit.id)}/kosten/${e(c.id)}/verwijderen"><button class="btn sm ghost danger" data-confirm="Deze kostenpost verwijderen?" aria-label="Verwijderen">${icoon('trash')}</button></form>` : ''}</td></tr>`;
+        })
+        .join('')}</tbody><tfoot><tr><td colspan="3"><b>Totaal</b></td><td class="num"><b>${euro(kostenTotaal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`
+    : '<div class="empty small">Nog geen kosten geboekt.</div>';
+  const kostenForm = aanvullen
+    ? `<details class="uitklap licht"${kosten.length ? '' : ' open'}><summary>Kosten boeken</summary>
+      <form method="post" action="/rit/${e(rit.id)}/kosten" enctype="multipart/form-data" class="form vrij kostenform">
+        <div class="scan-soorten" role="radiogroup" aria-label="Soort kosten">
+          ${KOSTEN_SOORTEN.map(([k, l], i) => `<label class="chipkeuze"><input type="radio" name="soort" value="${k}"${i === 0 ? ' checked' : ''}><span>${l}</span></label>`).join('')}
+        </div>
+        <div class="fgrid">
+          <label class="f">Bedrag (€)<input type="text" inputmode="decimal" name="bedrag" required placeholder="0,00"></label>
+          <label class="f">Datum<input type="date" name="datum" value="${huidigeDatum()}" required></label>
+          <label class="f breed">Omschrijving (optioneel)<input type="text" name="omschrijving" maxlength="200" placeholder="Bijv. Brennerpas, veer Hoek van Holland"></label>
+        </div>
+        <label class="btn scan-knop">${icoon('camera')}Foto van de bon<input type="file" name="bon" accept="image/*,application/pdf" capture="environment" hidden data-bon-invoer></label>
+        <span class="muted small" data-bon-naam></span>
+        <button type="submit" class="btn primary block">Kosten opslaan</button>
+        <p class="muted small" style="margin:0">Alleen voor de nacalculatie; deze kosten komen niet op de factuur.</p>
+      </form></details>`
+    : '';
+  const kostenKaart = `<section class="card" id="kosten"><div class="card-head"><h2>${icoon('euro')}Kosten</h2><span class="muted small">${euro(kostenTotaal)}</span></div>${kostenLijst}${kostenForm}</section>`;
+
+  // Nacalculatie
+  let nacalculatie = '';
+  if (prijs) {
+    const kp = h.kostprijzen();
+    const eigen = r2(opbrengst.uren * kp.perUur + opbrengst.km * kp.perKm);
+    const resultaat = r2(opbrengst.bedrag - kostenTotaal - eigen);
+    const marge = opbrengst.bedrag ? Math.round((resultaat / opbrengst.bedrag) * 1000) / 10 : null;
+    nacalculatie = `<section class="card"><div class="card-head"><h2>${icoon('nacalculatie')}Nacalculatie</h2></div>
+    <div class="factuur-totalen">
+      <div><span>Opbrengst${rit.prijs_type === 'regie' ? ` (${urenTekst(opbrengst.uren)}${Number(rit.km_tarief) ? ` + ${kmTekst(opbrengst.km)}` : ''})` : ''}</span><b>${euro(opbrengst.bedrag)}</b></div>
+      <div><span>Kosten op de rit</span><b>− ${euro(kostenTotaal)}</b></div>
+      <div><span>Eigen kosten (${urenTekst(opbrengst.uren)} × ${euro(kp.perUur)} + ${kmTekst(opbrengst.km)} × ${euro(kp.perKm)})</span><b>− ${euro(eigen)}</b></div>
+      <div class="totaal"><span>Resultaat${marge !== null ? ` (${String(marge).replace('.', ',')}%)` : ''}</span><b class="${resultaat < 0 ? 'neg' : ''}">${euro(resultaat)}</b></div>
+    </div>
+    <p class="muted small" style="margin:8px 0 0">Eigen kosten per uur en per km komen uit Tarieven → kostprijs.</p></section>`;
+  }
+
+  // Afronden / klaarzetten
+  const stappen = [];
+  if (['gepland', 'onderweg'].includes(rit.status) && (beheer || (kan(gebruiker, 'mijnwerk', BEWERKEN) && magRitZien(gebruiker, rit)))) {
+    if (lopend) {
+      stappen.push(`<p class="muted" style="margin:0">Er wordt nog op deze rit gereden (${e(lopend.chauffeur_naam || 'chauffeur')} sinds ${e(lopend.start_tijd || '—')}). Stop of rond eerst af in de ritregistratie.</p>`);
+    } else {
+      stappen.push(`<form method="post" action="/rit/${e(rit.id)}/afronden" class="form vrij">
+        ${magKlaarzetten(gebruiker) ? '<label class="vinkje"><input type="checkbox" name="klaarzetten" value="1" checked> Direct klaarzetten voor facturatie</label>' : ''}
+        <button class="btn btn-start block" data-confirm="Rit ${e(String(rit.ritnummer))} afronden?">${icoon('check')}Rit afronden</button></form>`);
+    }
+  }
+  if (rit.status === 'afgerond' && !rit.factuur_id && magKlaarzetten(gebruiker)) {
+    if (rit.factuur_status === 'open')
+      stappen.push(`<form method="post" action="/rit/${e(rit.id)}/klaarzetten"><button class="btn primary block">${icoon('check')}Klaarzetten voor facturatie</button></form>`);
+    if (rit.factuur_status === 'vrijgegeven' && kan(gebruiker, 'facturatie', BEWERKEN))
+      stappen.push(`<form method="post" action="/facturatie/maken-rit"><input type="hidden" name="rit_id" value="${e(rit.id)}"><button class="btn primary block">${icoon('euro')}Factuur maken</button></form>`);
+    if (rit.factuur_status === 'vrijgegeven')
+      stappen.push(`<form method="post" action="/rit/${e(rit.id)}/terugzetten"><button class="btn block">Terug van facturatie</button></form>`);
+  }
+  if (rit.status === 'afgerond' && !rit.factuur_id && beheer)
+    stappen.push(`<form method="post" action="/rit/${e(rit.id)}/heropenen"><button class="btn ghost block" data-confirm="Rit heropenen? Hij gaat dan ook terug van de facturatie.">Rit heropenen</button></form>`);
+  if (rit.factuur_id && kan(gebruiker, 'facturatie', LEZEN)) stappen.push(`<a class="btn block" href="/facturatie/${e(rit.factuur_id)}">Factuur ${e(rit.factuur_nummer || '(concept)')} bekijken</a>`);
+  if (!rit.factuur_id && rit.status !== 'geannuleerd' && magBeheren(gebruiker, BEHEER) && !lopend)
+    stappen.push(`<form method="post" action="/rit/${e(rit.id)}/verwijderen"><button class="btn ghost danger block" data-confirm="${
+      segmenten.length || docs.length || kosten.length ? 'Rit annuleren? Registratie, documenten en kosten blijven bewaard.' : 'Deze rit verwijderen?'
+    }">${segmenten.length || docs.length || kosten.length ? 'Rit annuleren' : 'Rit verwijderen'}</button></form>`);
+  const afronden = stappen.length ? `<section class="card ritacties"><h2>${['gepland', 'onderweg'].includes(rit.status) ? 'Afronden' : 'Acties'}</h2>${stappen.join('')}</section>` : '';
+
+  const instructie = rit.opmerkingen && ['gepland', 'onderweg'].includes(rit.status) ? `<div class="melding rit-instructie"><b>Instructies:</b> ${e(rit.opmerkingen)}</div>` : '';
+  return `${kop}${flash(url)}${instructie}
+<div class="rit-grid">
+  <div class="rit-hoofd">${documenten}${registratie}${kostenKaart}</div>
+  <div class="rit-zij">${afronden}${gegevens}${nacalculatie}</div>
+</div>`;
+}
+
+// ---------------------------------------------------------------- bestanden serveren
+function stuurBestand(res, relPad, naam) {
+  if (!relPad || !bestandBestaat(relPad)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Bestand niet gevonden.');
+  }
+  const vol = bestandPad(relPad);
+  const ext = path.extname(vol).toLowerCase();
+  const types = { '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.heic': 'image/heic' };
+  // Foto's en door de app zelf gemaakte scans (…-scan.pdf) openen in de
+  // browser; een geüploade PDF van buiten gaat als download (kan script bevatten).
+  const zelfGemaakt = ext === '.pdf' && vol.endsWith('-scan.pdf');
+  const foto = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext);
+  res.writeHead(200, {
+    'Content-Type': types[ext] || 'application/octet-stream',
+    'Cache-Control': 'private, no-store',
+    'Content-Security-Policy': zelfGemaakt ? "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'" : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': `${zelfGemaakt || foto ? 'inline' : 'attachment'}; filename="${String(naam || 'document').replace(/[^\w.-]/g, '_')}${ext}"`,
+  });
+  const s = fs.createReadStream(vol);
+  s.on('error', () => res.destroy());
+  s.pipe(res);
+}
+
+// ---------------------------------------------------------------- routes
+export async function behandelRitten(req, res, url, gebruiker, h) {
+  const { pathname } = url;
+  const methode = req.method;
+  if (pathname !== '/rit' && !pathname.startsWith('/rit/')) return false;
+  const toon = (titel, inhoud, status = 200, actief = 'ritten-overzicht') => h.stuurHtml(res, status, h.layout({ titel, actief, gebruiker, inhoud }));
+  const geenToegang = () => toon('Geen toegang', '<div class="card"><h1>Geen toegang</h1><p class="muted">Je hebt hiervoor niet genoeg rechten.</p></div>', 403);
+  const nietGevonden = () => toon('Niet gevonden', '<div class="card"><h1>Rit niet gevonden</h1><p class="muted"><a href="/chauffeur/uren">Naar de ritregistratie</a></p></div>', 404);
+  const terug = (pad, { ok, fout } = {}) => h.redirect(res, `${pad}${ok ? `?ok=${encodeURIComponent(ok)}` : fout ? `?fout=${encodeURIComponent(fout)}` : ''}`);
+
+  // ---- Overzicht ----
+  if (pathname === '/rit') {
+    if (methode !== 'GET') return h.redirect(res, '/rit'), true;
+    if (!magKantoorZien(gebruiker)) return kan(gebruiker, 'mijnwerk', LEZEN) ? h.redirect(res, '/chauffeur/uren') : geenToegang(), true;
+    return toon('Ritten', pagOverzicht(gebruiker, url)), true;
+  }
+
+  // ---- Nieuwe rit ----
+  if (pathname === '/rit/nieuw') {
+    if (!magBeheren(gebruiker)) return geenToegang(), true;
+    if (methode === 'GET') return toon('Nieuwe rit', `<div class="pagehead"><div><h1>Nieuwe rit</h1><p>Er komt direct een ritnummer. Daarna kan de chauffeur de rit kiezen in de ritregistratie.</p></div></div>${ritFormulier({})}`), true;
+    const v = await h.leesFormulier(req);
+    const { data, fout } = leesRitFormulier(v);
+    if (fout) return toon('Nieuwe rit', `<div class="pagehead"><div><h1>Nieuwe rit</h1></div></div>${ritFormulier({ rit: v, fout })}`, 400), true;
+    const id = nieuweId();
+    db.exec('BEGIN IMMEDIATE');
+    let ritnummer;
+    try {
+      ritnummer = volgendRitnummer();
+      db.prepare(
+        `INSERT INTO ritten (id, soort, ritnummer, datum, klant_id, naam, ophaal_adres, aflever_adres, referentie, prijs_type, klantprijs, uurtarief, km_tarief,
+                             chauffeur_id, voertuig_id, opmerkingen, status, aangemaakt_door)
+         VALUES (?, 'registratie', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gepland', ?)`
+      ).run(
+        id,
+        ritnummer,
+        data.datum,
+        data.klant_id,
+        data.naam,
+        data.ophaal_adres,
+        data.aflever_adres,
+        data.referentie,
+        data.prijs_type,
+        data.klantprijs,
+        data.uurtarief,
+        data.km_tarief,
+        data.chauffeur_id,
+        data.voertuig_id,
+        data.opmerkingen,
+        gebruiker.id
+      );
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    logActie(gebruiker, 'Rit aangemaakt', 'rit', id, `Rit ${ritnummer}`);
+    return terug(`/rit/${id}`, { ok: `Rit ${ritnummer} is aangemaakt.` }), true;
+  }
+
+  const m = pathname.match(/^\/rit\/([^/]+)(?:\/(.+))?$/);
+  if (!m) return nietGevonden(), true;
+  const rit = haalRit(m[1]);
+  if (!rit || !magRitZien(gebruiker, rit)) return nietGevonden(), true;
+  const sub = m[2] || '';
+  const ritPad = `/rit/${rit.id}`;
+
+  if (!sub && methode === 'GET') {
+    if (!rit.factuur_id) h.herberekenRit(rit.id);
+    return toon(`Rit ${rit.ritnummer}`, pagRit(gebruiker, haalRit(rit.id), url, h), 200, magKantoorZien(gebruiker) ? 'ritten-overzicht' : 'urenregistratie'), true;
+  }
+
+  // ---- Wijzigen ----
+  if (sub === 'bewerken') {
+    if (!magBeheren(gebruiker)) return geenToegang(), true;
+    if (rit.factuur_id) return terug(ritPad, { fout: 'Deze rit staat op een factuur en kan niet meer worden gewijzigd.' }), true;
+    const kopHtml = `<div class="pagehead"><div><h1>Rit ${e(String(rit.ritnummer))} wijzigen</h1></div><a class="btn sm" href="${ritPad}">← Terug</a></div>`;
+    if (methode === 'GET') return toon(`Rit ${rit.ritnummer}`, `${kopHtml}${ritFormulier({ rit, nieuw: false })}`), true;
+    const v = await h.leesFormulier(req);
+    const { data, fout } = leesRitFormulier(v);
+    if (fout) return toon(`Rit ${rit.ritnummer}`, `${kopHtml}${ritFormulier({ rit: { ...v, id: rit.id }, fout, nieuw: false })}`, 400), true;
+    db.prepare(
+      `UPDATE ritten SET datum = ?, klant_id = ?, naam = ?, ophaal_adres = ?, aflever_adres = ?, referentie = ?, prijs_type = ?, klantprijs = ?, uurtarief = ?,
+       km_tarief = ?, chauffeur_id = ?, voertuig_id = ?, opmerkingen = ?, bijgewerkt_op = datetime('now') WHERE id = ? AND factuur_id IS NULL`
+    ).run(
+      data.datum,
+      data.klant_id,
+      data.naam,
+      data.ophaal_adres,
+      data.aflever_adres,
+      data.referentie,
+      data.prijs_type,
+      data.klantprijs,
+      data.uurtarief,
+      data.km_tarief,
+      data.chauffeur_id,
+      data.voertuig_id,
+      data.opmerkingen,
+      rit.id
+    );
+    // De klant van de geregistreerde delen loopt mee.
+    db.prepare('UPDATE opdrachten SET klant_id = ? WHERE rit_id = ?').run(data.klant_id, rit.id);
+    h.herberekenRit(rit.id);
+    logActie(gebruiker, 'Rit gewijzigd', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+    return terug(ritPad, { ok: 'Opgeslagen.' }), true;
+  }
+
+  // ---- Documenten ----
+  const docMatch = sub.match(/^document\/([^/]+)(\/verwijderen)?$/);
+  if (docMatch) {
+    const doc = db.prepare('SELECT * FROM rit_documenten WHERE id = ? AND rit_id = ?').get(docMatch[1], rit.id);
+    if (!doc) return nietGevonden(), true;
+    if (!docMatch[2] && methode === 'GET') return stuurBestand(res, doc.bestand, `Rit${rit.ritnummer}-${DOC_LABEL[doc.soort] || 'document'}`), true;
+    if (docMatch[2] && methode === 'POST') {
+      if (!magRitAanvullen(gebruiker, rit) || !(magBeheren(gebruiker) || doc.geupload_door === gebruiker.id)) return geenToegang(), true;
+      db.prepare('DELETE FROM rit_documenten WHERE id = ?').run(doc.id);
+      verwijderBestand(doc.bestand);
+      logActie(gebruiker, 'Ritdocument verwijderd', 'rit', rit.id, `${DOC_LABEL[doc.soort] || doc.soort}`);
+      return terug(`${ritPad}#documenten`), true;
+    }
+  }
+  if (sub === 'documenten' && methode === 'POST') {
+    if (!magRitAanvullen(gebruiker, rit)) return geenToegang(), true;
+    let velden;
+    let bestanden;
+    try {
+      ({ velden, bestanden } = await leesMultipart(req, { maxBytes: 60 * 1024 * 1024 }));
+      bestanden = bestanden.filter((b) => b.data && b.data.length);
+      if (!bestanden.length) throw new Error('Maak eerst een foto of kies een bestand.');
+      if (bestanden.length > 40) throw new Error("Maximaal 40 pagina's per keer.");
+      for (const b of bestanden) if (!bestandTypeUitInhoud(b.data)) throw new Error(UPLOAD_FOUT);
+    } catch (fout) {
+      return terug(ritPad, { fout: fout.message }), true;
+    }
+    const soort = DOC_LABEL[velden.soort] ? velden.soort : 'overig';
+    const omschrijving = String(velden.omschrijving || '').trim().slice(0, 120) || null;
+    const jpegs = bestanden.filter((b) => bestandTypeUitInhoud(b.data) === '.jpg').map((b) => b.data);
+    const overig = bestanden.filter((b) => bestandTypeUitInhoud(b.data) !== '.jpg');
+    const ins = db.prepare('INSERT INTO rit_documenten (id, rit_id, soort, bestand, paginas, omschrijving, geupload_door) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const basis = `rit${rit.ritnummer}-${soort}`;
+    let aantal = 0;
+    if (jpegs.length) {
+      const pdf = pdfVanJpegs(jpegs);
+      if (pdf) {
+        ins.run(nieuweId(), rit.id, soort, slaBestandOp(pdf.pdf, `${basis}-scan.pdf`, 'ritten'), pdf.paginas, omschrijving, gebruiker.id);
+        aantal++;
+      } else {
+        for (const j of jpegs) overig.push({ data: j, bestandsnaam: `${basis}.jpg` });
+      }
+    }
+    for (const b of overig) {
+      ins.run(nieuweId(), rit.id, soort, slaBestandOp(b.data, basis, 'ritten'), 1, omschrijving, gebruiker.id);
+      aantal++;
+    }
+    logActie(gebruiker, 'Ritdocument toegevoegd', 'rit', rit.id, `${DOC_LABEL[soort]} (${bestanden.length} bestand(en))`);
+    return terug(ritPad, { ok: `${DOC_LABEL[soort]} opgeslagen${bestanden.length > 1 && jpegs.length > 1 ? ` (${jpegs.length} pagina's)` : ''}.` }), true;
+  }
+
+  // ---- Kosten ----
+  const bonMatch = sub.match(/^bon\/([^/]+)$/);
+  if (bonMatch && methode === 'GET') {
+    const k = db.prepare('SELECT * FROM rit_kosten WHERE id = ? AND rit_id = ?').get(bonMatch[1], rit.id);
+    if (!k || !k.bon_bestand) return nietGevonden(), true;
+    return stuurBestand(res, k.bon_bestand, `Rit${rit.ritnummer}-bon`), true;
+  }
+  const kostWegMatch = sub.match(/^kosten\/([^/]+)\/verwijderen$/);
+  if (kostWegMatch && methode === 'POST') {
+    const k = db.prepare('SELECT * FROM rit_kosten WHERE id = ? AND rit_id = ?').get(kostWegMatch[1], rit.id);
+    if (!k) return nietGevonden(), true;
+    if (!magRitAanvullen(gebruiker, rit) || !(magBeheren(gebruiker) || k.geboekt_door === gebruiker.id)) return geenToegang(), true;
+    db.prepare('DELETE FROM rit_kosten WHERE id = ?').run(k.id);
+    if (k.bon_bestand) verwijderBestand(k.bon_bestand);
+    h.herberekenRit(rit.id);
+    logActie(gebruiker, 'Ritkosten verwijderd', 'rit', rit.id, `${KOSTEN_LABEL[k.soort] || k.soort} ${euro(k.bedrag)}`);
+    return terug(`${ritPad}#kosten`), true;
+  }
+  if (sub === 'kosten' && methode === 'POST') {
+    if (!magRitAanvullen(gebruiker, rit)) return geenToegang(), true;
+    let velden;
+    let bestanden;
+    try {
+      ({ velden, bestanden } = await leesMultipart(req, { maxBytes: 25 * 1024 * 1024 }));
+      bestanden = bestanden.filter((b) => b.veld === 'bon' && b.data && b.data.length);
+      for (const b of bestanden) if (!bestandTypeUitInhoud(b.data)) throw new Error(UPLOAD_FOUT);
+    } catch (fout) {
+      return terug(ritPad, { fout: fout.message }), true;
+    }
+    const bedrag = getal(velden.bedrag);
+    if (bedrag === null || bedrag <= 0 || bedrag > 1e6) return terug(ritPad, { fout: 'Vul een geldig bedrag in.' }), true;
+    const soort = KOSTEN_LABEL[velden.soort] ? velden.soort : 'overig';
+    let bon = null;
+    if (bestanden[0]) {
+      const b = bestanden[0];
+      const scan = bestandTypeUitInhoud(b.data) === '.jpg' ? pdfVanJpegs([b.data]) : null;
+      bon = scan ? slaBestandOp(scan.pdf, `rit${rit.ritnummer}-bon-${soort}-scan.pdf`, 'ritten') : slaBestandOp(b.data, `rit${rit.ritnummer}-bon-${soort}`, 'ritten');
+    }
+    db.prepare('INSERT INTO rit_kosten (id, rit_id, datum, soort, omschrijving, bedrag, bon_bestand, geboekt_door) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+      nieuweId(),
+      rit.id,
+      velden.datum || huidigeDatum(),
+      soort,
+      String(velden.omschrijving || '').trim().slice(0, 200) || null,
+      r2(bedrag),
+      bon,
+      gebruiker.id
+    );
+    h.herberekenRit(rit.id);
+    logActie(gebruiker, 'Ritkosten geboekt', 'rit', rit.id, `${KOSTEN_LABEL[soort]} ${euro(bedrag)}`);
+    return terug(ritPad, { ok: `${KOSTEN_LABEL[soort]} ${euro(bedrag)} geboekt.` }), true;
+  }
+
+  // ---- Status ----
+  if (methode === 'POST' && sub === 'afronden') {
+    const mag = magBeheren(gebruiker) || kan(gebruiker, 'mijnwerk', BEWERKEN);
+    if (!mag) return geenToegang(), true;
+    if (db.prepare("SELECT 1 FROM opdrachten WHERE rit_id = ? AND status = 'bezig'").get(rit.id))
+      return terug(ritPad, { fout: 'Er wordt nog op deze rit gereden. Stop eerst in de ritregistratie.' }), true;
+    const v = await h.leesFormulier(req);
+    const n = db.prepare("UPDATE ritten SET status = 'afgerond', afgerond_op = datetime('now'), bijgewerkt_op = datetime('now') WHERE id = ? AND status IN ('gepland', 'onderweg')").run(rit.id).changes;
+    h.herberekenRit(rit.id);
+    if (n && v.klaarzetten === '1' && magKlaarzetten(gebruiker)) {
+      db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND factuur_id IS NULL").run(rit.id);
+    }
+    logActie(gebruiker, 'Rit afgerond', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+    return terug(ritPad, { ok: v.klaarzetten === '1' && magKlaarzetten(gebruiker) ? 'Rit afgerond en klaargezet voor facturatie.' : 'Rit afgerond.' }), true;
+  }
+  if (methode === 'POST' && (sub === 'klaarzetten' || sub === 'terugzetten')) {
+    if (!magKlaarzetten(gebruiker)) return geenToegang(), true;
+    if (sub === 'klaarzetten') {
+      h.herberekenRit(rit.id);
+      const r = haalRit(rit.id);
+      if (r.prijs_type === 'vast' && !(r.klantprijs > 0)) return terug(ritPad, { fout: 'Vul eerst het vaste bedrag in (Wijzigen).' }), true;
+      if (r.prijs_type === 'regie' && !(r.uurtarief > 0)) return terug(ritPad, { fout: 'Vul eerst het uurtarief in (Wijzigen).' }), true;
+      db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND status = 'afgerond' AND factuur_status = 'open' AND factuur_id IS NULL").run(rit.id);
+      logActie(gebruiker, 'Rit klaargezet voor facturatie', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+      return terug(ritPad, { ok: 'Klaargezet voor facturatie.' }), true;
+    }
+    db.prepare("UPDATE ritten SET factuur_status = 'open', vrijgegeven_op = NULL WHERE id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL").run(rit.id);
+    logActie(gebruiker, 'Rit terug van facturatie', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+    return terug(ritPad, { ok: 'Teruggezet; de rit staat niet meer klaar voor facturatie.' }), true;
+  }
+  if (methode === 'POST' && sub === 'heropenen') {
+    if (!magBeheren(gebruiker)) return geenToegang(), true;
+    db.prepare(
+      `UPDATE ritten SET status = CASE WHEN EXISTS (SELECT 1 FROM opdrachten o WHERE o.rit_id = ritten.id) THEN 'onderweg' ELSE 'gepland' END,
+       afgerond_op = NULL, factuur_status = 'open', vrijgegeven_op = NULL, bijgewerkt_op = datetime('now')
+       WHERE id = ? AND status = 'afgerond' AND factuur_id IS NULL`
+    ).run(rit.id);
+    logActie(gebruiker, 'Rit heropend', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+    return terug(ritPad, { ok: 'Rit heropend.' }), true;
+  }
+  if (methode === 'POST' && sub === 'verwijderen') {
+    if (!magBeheren(gebruiker, BEHEER)) return geenToegang(), true;
+    if (rit.factuur_id) return terug(ritPad, { fout: 'Deze rit staat op een factuur.' }), true;
+    if (db.prepare("SELECT 1 FROM opdrachten WHERE rit_id = ? AND status = 'bezig'").get(rit.id)) return terug(ritPad, { fout: 'Er wordt nog op deze rit gereden.' }), true;
+    const inGebruik =
+      db.prepare('SELECT 1 FROM opdrachten WHERE rit_id = ?').get(rit.id) ||
+      db.prepare('SELECT 1 FROM rit_documenten WHERE rit_id = ?').get(rit.id) ||
+      db.prepare('SELECT 1 FROM rit_kosten WHERE rit_id = ?').get(rit.id);
+    if (inGebruik) {
+      db.prepare("UPDATE ritten SET status = 'geannuleerd', factuur_status = 'open', vrijgegeven_op = NULL, bijgewerkt_op = datetime('now') WHERE id = ? AND factuur_id IS NULL").run(rit.id);
+      logActie(gebruiker, 'Rit geannuleerd', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+      return terug(ritPad, { ok: 'Rit geannuleerd.' }), true;
+    }
+    db.prepare('DELETE FROM ritten WHERE id = ? AND factuur_id IS NULL').run(rit.id);
+    logActie(gebruiker, 'Rit verwijderd', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+    return h.redirect(res, magKantoorZien(gebruiker) ? '/rit?ok=' + encodeURIComponent(`Rit ${rit.ritnummer} verwijderd.`) : '/chauffeur/uren'), true;
+  }
+
+  return nietGevonden(), true;
+}

@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 13 (13.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 18 (18.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V13.zip
-└── transportmanager-app-V13\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V18.zip
+└── transportmanager-app-V18\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,53 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Factuur per rit, opmaak en talen (vanaf V16)
+
+- Elke geregistreerde rit krijgt een eigen factuur ("Factuur maken" op de
+  ritpagina, of bij Klaar om te factureren: "n facturen maken"). Oude
+  geplande ritten en losse uren gaan nog samen op één verzamelfactuur.
+- Referentie van de klant (bij de rit) staat vetgedrukt rechts naast de factuurgegevens
+  ("Uw referentie"); onze referentie = ritnummer.
+- Laad- en losadres van de rit staan in de factuurregel zelf (vanaf V17).
+- Opmaak gelijk aan de facturen van De Vreugd Productietechniek: logo links,
+  bedrijfsgegevens rechts, factuuradres, factuurgegevens,
+  tabel Pos./Aantal/Eenheid/Omschrijving/Prijs per eenheid/Subtotaal,
+  totalen, betaaltekst, voettekst (naam, optionele slogan en voorwaarden in
+  Facturatie → Instellingen).
+- Talen: Nederlands, Duits, Engels, Frans. Instellen per klant (Klanten →
+  factuurgegevens → Taal van facturen); de factuur neemt bij het maken de taal
+  van de klant over en kan op de conceptfactuur nog worden gewijzigd. De
+  regelteksten worden gemaakt in de taal van de klant op het moment van
+  maken. De mail aan de klant gaat in dezelfde taal (NL-tekst uit de
+  instellingen, DE/EN/FR vast in `src/talen.js`).
+
+## Ritregistratie (vanaf V14)
+
+Ritten worden niet meer vooraf gepland (menu "Ritten" onder Planning en
+"Ritopdrachten" zijn weg). Urenregistratie heet nu **Ritregistratie**.
+
+1. **Nieuwe rit** (alleen met recht *Ritten aanmaken*, standaard Directie):
+   klant, omschrijving, van/naar, referentie klant, en **vast bedrag** of
+   **regie** (uurtarief, optioneel km-tarief; leeg uurtarief = tariefafspraak
+   per uur van de klant). Er komt direct een ritnummer.
+2. **Rijden**: de chauffeur kiest in Ritregistratie een open rit (nieuw of
+   "verder"), vult beginplaats en km in en meldt per stop aankomst/vertrek.
+   *Stoppen voor vandaag* laat de rit open (volgende dag verder, ook door een
+   andere chauffeur); *Rit afronden* sluit hem af. De dag wordt automatisch
+   afgesloten als er niets meer open staat.
+3. **Documenten**: op de ritpagina CMR, pakbon, douane of overig
+   fotograferen; alle pagina's worden samen één PDF (`/data/uploads/ritten`).
+4. **Kosten**: tol, veerboot, overnachting, parkeren, diesel enz. met foto
+   van de bon. Alleen voor de nacalculatie, komen niet op de factuur.
+5. **Afronden en klaarzetten voor facturatie** op de ritpagina (of via
+   Vrijgeven). Factuurregels: vast = één regel; regie = per gereden dag
+   uren × uurtarief (+ km × km-tarief).
+
+Technisch: `src/ritten.js` (routes /rit…, PDF van foto's), tabellen
+`rit_documenten` en `rit_kosten`, kolommen `ritten.soort/prijs_type/uurtarief/
+km_tarief/referentie`, `opdrachten.rit_id` (de geregistreerde delen van een
+rit). Recht `ritbeheer` in Beheer → Rechten.
 
 ## Facturatie (vanaf V12)
 

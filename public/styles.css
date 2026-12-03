@@ -595,7 +595,7 @@ tfoot td { font-weight: 700; background: #F7F8FC; border-top: 1px solid var(--li
 .content .form { max-width: 560px; }
 .form-rij { display: flex; gap: 14px 18px; flex-wrap: wrap; }
 .form-rij > label { flex: 1; min-width: 180px; }
-label:not(.check):not(.chip):not(.tick):not(.rolechip):not(.kindopt):not(.choice):not(.tol-optie) { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+label:not(.check):not(.chip):not(.tick):not(.rolechip):not(.kindopt):not(.choice):not(.tol-optie):not(.ritkeuze):not(.keuzeknop):not(.scan-knop):not(.chipkeuze):not(.vinkje) { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
 .tol-optie { display: flex; flex-direction: row; }
 .tol-lijst { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 16px; }
 .tol-optie { align-items: center; gap: 10px !important; font-size: 15px; color: var(--ink); font-weight: 400; }
@@ -1155,3 +1155,90 @@ dl.kv dd { margin: 0; }
   table.mobiel-kaarten.factuurregels-tabel td:last-child::before { display: none; }
   .factuurregels-tabel td[data-label="Datum"] > div { margin-top: 2px; }
 }
+
+/* ===== Ritregistratie (V14) ===== */
+.ritkiezer .card-head { align-items: flex-start; }
+.ritkeuze-lijst { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 14px; }
+.ritkeuze { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; transition: border-color .15s, background .15s; }
+.ritkeuze:hover { border-color: #BCDDFF; }
+.ritkeuze:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+.ritkeuze input[type="radio"] { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--basic); }
+.ritkeuze-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ritkeuze-kop { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ritkeuze-kop b { color: var(--basic); font-size: 16px; }
+.ritkeuze-klant { font-weight: 500; color: var(--ink); }
+.ritkeuze-sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.ritkeuze-instructie { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 6px 9px; margin-top: 4px; }
+.rit-snelknoppen { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin: 0; padding: 0 20px 16px; }
+.rit-snelknoppen .btn { justify-content: center; height: 48px; min-width: 0; padding: 0 10px; white-space: normal; text-align: center; line-height: 1.15; }
+@media (max-width: 700px) { .rit-snelknoppen { padding: 0 14px 14px; } .rit-snelknoppen .btn { font-size: 14px; gap: 6px; } }
+.knoppen-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.knoppen-2 .btn { height: 48px; }
+.knoppenrij { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.ritbadges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.rit-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+.rit-hoofd, .rit-zij { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.rit-zij .card h2, .rit-hoofd .card h2 { display: flex; align-items: center; gap: 8px; }
+.rit-zij .card h2 svg, .rit-hoofd .card h2 svg { width: 20px; height: 20px; }
+.ritacties { display: flex; flex-direction: column; gap: 10px; }
+.ritacties h2 { margin: 0 0 2px; }
+.ritacties form { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.ritacties .btn { height: 46px; justify-content: center; }
+.vinkje { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink-2); }
+.vinkje input { width: 20px; height: 20px; accent-color: var(--basic); }
+.doclijst { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.docitem { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.docitem form { margin: 0; }
+.docitem-link { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; text-decoration: none; color: var(--ink); }
+.docitem-ico { width: 40px; height: 40px; border-radius: 10px; background: var(--accent-soft); color: var(--basic); display: grid; place-items: center; flex: none; }
+.docitem-ico svg { width: 22px; height: 22px; }
+.docitem-tekst { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.docitem-tekst small { color: var(--muted); font-size: 12.5px; }
+.scanform { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--line-2); padding-top: 14px; }
+.scan-soorten { display: flex; flex-wrap: wrap; gap: 8px; }
+.chipkeuze { position: relative; }
+.chipkeuze input { position: absolute; opacity: 0; pointer-events: none; }
+.chipkeuze span { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border: 1px solid #D5DAE8; border-radius: 999px; background: #fff; color: var(--ink-2); font-size: 14px; font-weight: 500; cursor: pointer; }
+.chipkeuze input:checked + span { background: var(--basic); border-color: var(--basic); color: #fff; }
+.chipkeuze input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scan-knoppen { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.scan-knop { justify-content: center; height: 52px; cursor: pointer; }
+.scan-paginas { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px; }
+.scan-paginas[hidden] { display: none; }
+.scan-pagina { position: relative; aspect-ratio: 3 / 4; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+.scan-pagina img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.scan-pagina b { position: absolute; left: 6px; bottom: 6px; background: var(--basic); color: #fff; font-size: 12px; border-radius: 999px; min-width: 22px; height: 22px; display: grid; place-items: center; }
+.scan-pdf { display: grid; place-items: center; height: 100%; font-weight: 700; color: var(--basic); }
+.scan-weg { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(20,22,58,.72); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+.kostenform { display: flex; flex-direction: column; gap: 12px; padding-top: 10px; }
+.kostenform .scan-knop { width: 100%; }
+.prijskeuze { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 16px 0; display: flex; flex-direction: column; gap: 14px; }
+.prijskeuze legend { padding: 0 6px; font-weight: 500; color: var(--basic); }
+.keuze-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.keuzeknop { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer; background: #fff; }
+.keuzeknop:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.keuzeknop input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--basic); flex: none; }
+.keuzeknop span { display: flex; flex-direction: column; gap: 2px; }
+.keuzeknop small { color: var(--muted); font-size: 12.5px; }
+.ritformulier label.f.breed, .fgrid .breed { grid-column: 1 / -1; }
+.ritformulier textarea { font: inherit; }
+[data-alleen][hidden] { display: none !important; }
+.factuur-totalen b.neg { color: var(--bad); }
+.rit-zij .factuur-totalen { width: 100%; font-size: 14px; }
+@media (max-width: 1000px) {
+  .rit-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .keuze-2 { grid-template-columns: 1fr; }
+  .scan-knoppen { grid-template-columns: 1fr; }
+}
+
+.form label.scan-knop, label.scan-knop { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 500; }
+.form label.btn.primary.scan-knop { color: #fff; }
+.form label.btn.scan-knop:not(.primary) { color: var(--basic); }
+.scan-knop svg { width: 20px; height: 20px; }
+.rit-instructie { margin: 0 0 16px; }
+.form label.ritkeuze, .form label.keuzeknop { flex-direction: row; color: var(--ink); font-size: 15px; font-weight: 400; }
+.ritkiezer .card-head { margin-bottom: 4px; }
+.ritkiezer .card-head p { margin: 2px 0 0; }
+.factuur-totalen b { white-space: nowrap; }

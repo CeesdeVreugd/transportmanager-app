@@ -31,6 +31,8 @@ const ICONEN = {
   project: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 12h18"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
+  camera: '<path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  document: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h8M9 17h6"/>',
   edit: '<path d="M4 20h4L20 8l-4-4L4 16z"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -49,7 +51,7 @@ export function icoon(naam) {
   return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONEN[naam] || ''}</svg>`;
 }
 
-export const APP_VERSIE = '13.0.0';
+export const APP_VERSIE = '18.0.0';
 
 function kanModule(gebruiker, module) {
   return !!gebruiker && ((gebruiker.rechten || {})[module] || 0) >= 1;
@@ -60,16 +62,15 @@ function menuGroepen(gebruiker) {
   const mijnwerk = kanModule(gebruiker, 'mijnwerk');
   const fin = kanModule(gebruiker, 'overzichten');
   return [
-    [null, [[mijnwerk ? '/chauffeur' : fin ? '/planner/dashboard' : '/planner', 'Dashboard', 'dashboard', mijnwerk ? 'dashboard' : 'bedrijfsdashboard', null]]],
+    [null, [[mijnwerk ? '/chauffeur' : fin ? '/planner/dashboard' : '/rit', 'Dashboard', 'dashboard', mijnwerk ? 'dashboard' : 'bedrijfsdashboard', null]]],
     ['Mijn werk', [
-      ['/chauffeur/ritopdrachten', 'Ritopdrachten', 'route', 'ritopdrachten', 'mijnwerk'],
-      ['/chauffeur/uren', 'Urenregistratie', 'timer', 'urenregistratie', 'mijnwerk'],
+      ['/chauffeur/uren', 'Ritregistratie', 'route', 'urenregistratie', 'mijnwerk'],
       ['/chauffeur/weekoverzicht', 'Mijn weekoverzicht', 'kalender', 'weekoverzicht', 'mijnwerk'],
       ['/chauffeur/meldingen', 'Meldingen & schade', 'waarschuwing', 'meldingen', 'mijnwerk'],
     ]],
     ['Planning', [
       ...(mijnwerk ? [['/planner/dashboard', 'Bedrijfsdashboard', 'nacalculatie', 'bedrijfsdashboard', 'overzichten']] : []),
-      ['/planner', 'Ritten', 'truck', 'ritten', 'planning'],
+      ['/rit', 'Ritten', 'truck', 'ritten-overzicht', 'ritbeheer'],
       ['/facturatie/vrijgeven', 'Vrijgeven voor facturatie', 'check', 'vrijgeven', 'planning'],
     ]],
     ['Overzichten & financiën', [
@@ -117,9 +118,9 @@ function initialen(naam) {
 // Onderbalk op de telefoon: Start + de eerste drie toegestane snelkoppelingen + Meer.
 function onderbalkHtml(gebruiker, actief) {
   const opties = [
-    ['/chauffeur/ritopdrachten', 'Ritten', 'route', ['ritopdrachten'], 'mijnwerk'],
-    ['/chauffeur/uren', 'Uren', 'timer', ['urenregistratie'], 'mijnwerk'],
-    ['/planner', 'Planning', 'truck', ['ritten', 'bedrijfsdashboard'], 'planning'],
+    ['/chauffeur/uren', 'Rit', 'route', ['urenregistratie'], 'mijnwerk'],
+    ['/rit', 'Ritten', 'truck', ['ritten-overzicht'], 'ritbeheer'],
+    ['/facturatie', 'Facturatie', 'euro', ['facturatie', 'vrijgeven'], 'facturatie'],
     ['/chauffeur/meldingen', 'Meldingen', 'waarschuwing', ['meldingen'], 'mijnwerk'],
     ['/planner/voertuigen', 'Wagenpark', 'truck', ['voertuigen', 'incidenten'], 'wagenpark'],
     ['/planner/klanten', 'Klanten', 'klanten', ['klanten', 'tarieven'], 'relaties'],
@@ -127,7 +128,7 @@ function onderbalkHtml(gebruiker, actief) {
   const mijnwerk = kanModule(gebruiker, 'mijnwerk');
   const snel = opties.slice(0, 3);
   const inSnel = snel.some((o) => o[3].includes(actief));
-  const start = mijnwerk ? '/chauffeur' : kanModule(gebruiker, 'overzichten') ? '/planner/dashboard' : '/planner';
+  const start = mijnwerk ? '/chauffeur' : kanModule(gebruiker, 'overzichten') ? '/planner/dashboard' : '/rit';
   return `<nav class="bottomnav" aria-label="Snelmenu">
   <a href="${start}" class="${actief === 'dashboard' || (!mijnwerk && actief === 'bedrijfsdashboard') ? 'active' : ''}">${icoon('home')}Start</a>
   ${snel.map(([href, label, ico, sleutels]) => `<a href="${href}" class="${sleutels.includes(actief) ? 'active' : ''}">${icoon(ico)}${label}</a>`).join('\n  ')}

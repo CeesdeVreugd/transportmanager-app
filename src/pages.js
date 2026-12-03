@@ -849,6 +849,8 @@ const ICO = {
   bel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21a2 2 0 0 0 4 0"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   let: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  euro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6.5A7 7 0 1 0 18 17.5M4 10h10M4 14h10"/></svg>',
 };
 const TAAK_LABEL = { laden: 'Laden', lossen: 'Lossen', ophalen: 'Ophalen', afleveren: 'Afleveren', pauze: 'Pauze', tanken: 'Tanken' };
 
@@ -873,15 +875,15 @@ export function pagChauffeurDashboard({
   const afgerond = werkdag && werkdag.status === 'afgerond';
   const statusTitel = bezig ? 'Aan het werk' : afgerond ? 'Dag afgerond' : 'Nog niet begonnen';
   const statusSub = bezig
-    ? `Sinds ${escapeHtml(werkdag.start_tijd || '—')}${openOpdracht ? ` · bezig voor ${escapeHtml(openOpdrachtKlant || 'een opdracht')}` : ''}`
+    ? `Sinds ${escapeHtml(werkdag.start_tijd || '—')}${
+        openOpdracht ? ` · ${openOpdracht.rit_nummer ? `Rit ${escapeHtml(String(openOpdracht.rit_nummer))}` : 'bezig'} voor ${escapeHtml(openOpdrachtKlant || 'een klant')}` : ''
+      }`
     : afgerond
       ? `Gestart om ${escapeHtml(werkdag.start_tijd || '—')}${werkdag.eind_tijd ? `, klaar om ${escapeHtml(werkdag.eind_tijd)}` : ''}`
-      : 'Start je dag in de urenregistratie zodra je begint.';
+      : 'Kies in de ritregistratie de rit waarmee je gaat rijden.';
   const actieKnop = bezig
-    ? `<a class="btn hero-btn" href="/chauffeur/uren">${ICO.klok}Naar mijn dag</a>`
-    : afgerond
-      ? `<a class="btn hero-btn" href="/chauffeur/uren">Dag bekijken</a>`
-      : `<a class="btn hero-btn" href="/chauffeur/uren">${ICO.plus}Nieuwe dag beginnen</a>`;
+    ? `<a class="btn hero-btn" href="/chauffeur/uren">${ICO.klok}Naar mijn rit</a>`
+    : `<a class="btn hero-btn" href="/chauffeur/uren">${ICO.plus}Rit starten</a>`;
   const vandaagKaart = `<section class="hero">
   <div class="hero-hoofd">
     <div class="hero-label"><span class="hero-dot ${bezig ? 'aan' : afgerond ? 'klaar' : ''}"></span>Vandaag</div>
@@ -892,15 +894,13 @@ export function pagChauffeurDashboard({
   <div class="hero-cijfers">
     <div><span>Gewerkt</span><b>${urenKort(totalenVandaag.nettoMinuten)}</b></div>
     <div><span>Gereden</span><b>${totalenVandaag.kmTotaal != null ? kmTekst(totalenVandaag.kmTotaal) : '—'}</b></div>
-    <div><span>Opdrachten</span><b>${aantalOpdrachtenVandaag}</b></div>
+    <div><span>Ritten</span><b>${aantalOpdrachtenVandaag}</b></div>
   </div>
 </section>`;
 
   // ---- Kerncijfers ----
-  const geplandeRitten = ritten.filter((r) => r.status === 'gepland');
+  const nieuweRitten = ritten.filter((r) => r.status === 'gepland');
   const onderweg = ritten.filter((r) => r.status === 'onderweg');
-  const aantalOpen = onderweg.length + openTaken.length + (openOpdracht ? 1 : 0);
-  const eerstvolgende = geplandeRitten[0];
   const doelMinuten = 40 * 60;
   const pct = Math.min(100, Math.round((urenDezeWeekMinuten / doelMinuten) * 100));
   const kpis = `<div class="grid g4 chauffeur-kpis">
@@ -908,10 +908,10 @@ export function pagChauffeurDashboard({
     <div class="kpi-balk"><div style="width:${pct}%"></div></div><div class="sub">${dagenGewerkt} ${dagenGewerkt === 1 ? 'dag' : 'dagen'} gewerkt</div></a>
   <a class="card kpi" href="/chauffeur/weekoverzicht"><div class="kpi-ico">${ICO.weg}</div><div class="label">Gereden deze week</div><div class="value">${kmTekst(kmDezeWeek)}</div>
     <div class="sub">${dagenGewerkt ? `gem. ${kmTekst(kmDezeWeek / dagenGewerkt)} per dag` : 'nog geen kilometers'}</div></a>
-  <a class="card kpi" href="/chauffeur/ritopdrachten"><div class="kpi-ico">${ICO.truck}</div><div class="label">Geplande ritten</div><div class="value">${geplandeRitten.length}</div>
-    <div class="sub">${eerstvolgende ? `eerstvolgende ${datumDelen(eerstvolgende.datum).weekdag} ${datumDelen(eerstvolgende.datum).dag} ${datumDelen(eerstvolgende.datum).maand}` : 'niets gepland'}</div></a>
-  <a class="card kpi${aantalOpen ? ' kpi-let' : ''}" href="/chauffeur/ritopdrachten"><div class="kpi-ico">${ICO.lijst}</div><div class="label">Openstaand</div><div class="value">${aantalOpen}</div>
-    <div class="sub">${[onderweg.length ? `${onderweg.length} onderweg` : '', openTaken.length ? `${openTaken.length} ${openTaken.length === 1 ? 'stop' : 'stops'}` : '', openOpdracht ? '1 lopende opdracht' : ''].filter(Boolean).join(' · ') || 'alles afgerond'}</div></a>
+  <a class="card kpi" href="/chauffeur/uren"><div class="kpi-ico">${ICO.truck}</div><div class="label">Open ritten</div><div class="value">${ritten.length}</div>
+    <div class="sub">${[nieuweRitten.length ? `${nieuweRitten.length} nieuw` : '', onderweg.length ? `${onderweg.length} onderweg` : ''].filter(Boolean).join(' · ') || 'geen open ritten'}</div></a>
+  <a class="card kpi${openOpdracht ? ' kpi-let' : ''}" href="${openOpdracht && openOpdracht.rit_id ? `/rit/${escapeHtml(openOpdracht.rit_id)}` : '/chauffeur/uren'}"><div class="kpi-ico">${ICO.camera}</div><div class="label">Lopende rit</div><div class="value">${openOpdracht && openOpdracht.rit_nummer ? escapeHtml(String(openOpdracht.rit_nummer)) : '—'}</div>
+    <div class="sub">${openOpdracht ? 'documenten en kosten' : 'je rijdt nu geen rit'}</div></a>
 </div>`;
 
   // ---- Deze week (staafjes per dag) ----
@@ -941,10 +941,10 @@ export function pagChauffeurDashboard({
   const regels = [
     ...ritten.map((r) => ({
       datum: r.datum,
-      href: '/chauffeur/ritopdrachten',
-      titel: `${escapeHtml(r.ophaal_adres)} → ${escapeHtml(r.aflever_adres)}`,
-      sub: [r.klant_naam, r.kenteken].filter(Boolean).map(escapeHtml).join(' · ') || 'Rit',
-      badge: `<span class="badge badge-${escapeHtml(r.status)}">${statusLabel(r.status)}</span>`,
+      href: `/rit/${escapeHtml(r.id)}`,
+      titel: `Rit ${escapeHtml(String(r.ritnummer))} · ${escapeHtml(r.klant_naam || 'Geen klant')}`,
+      sub: escapeHtml(r.naam || [r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → ') || 'Rit'),
+      badge: `<span class="badge ${r.status === 'onderweg' ? 'badge-onderweg' : 'b-blue'}">${r.status === 'onderweg' ? 'Onderweg' : 'Nieuw'}</span>`,
     })),
     ...openTaken.map((t) => ({
       datum: t.datum,
@@ -955,7 +955,7 @@ export function pagChauffeurDashboard({
     })),
   ].sort((x, y) => (x.datum < y.datum ? -1 : x.datum > y.datum ? 1 : 0));
   const lijstKaart = `<section class="card">
-  <div class="card-head"><h2>Komende ritten &amp; opdrachten</h2><a class="small" href="/chauffeur/ritopdrachten">Alles</a></div>
+  <div class="card-head"><h2>Open ritten</h2><a class="small" href="/chauffeur/uren">Ritregistratie</a></div>
   <div class="rows">${
     regels
       .slice(0, 8)
@@ -967,7 +967,7 @@ export function pagChauffeurDashboard({
       ${r.badge}
     </a>`;
       })
-      .join('') || '<div class="empty">Geen geplande ritten of openstaande opdrachten.</div>'
+      .join('') || '<div class="empty">Er staan geen open ritten klaar.</div>'
   }</div>
 </section>`;
 
@@ -990,7 +990,7 @@ export function pagChauffeurDashboard({
   <div><h1>${begroeting}</h1><p>${escapeHtml(langeDatum(datumVandaag))} · week ${weekNummer(datumVandaag)}</p></div>
   <div class="actions">
     <a class="btn" href="/chauffeur/meldingen">${ICO.let}Schade melden</a>
-    <a class="btn primary" href="/chauffeur/uren">${ICO.klok}Urenregistratie</a>
+    <a class="btn primary" href="/chauffeur/uren">${ICO.klok}Ritregistratie</a>
   </div>
 </div>
 ${meldingenKaart}
@@ -1107,7 +1107,7 @@ function ritKaartHtml(r, { tab }) {
     ${r.naam ? `<dt>Naam</dt><dd>${escapeHtml(r.naam)}</dd>` : ''}
     ${r.klant_naam ? `<dt>Opdrachtgever</dt><dd>${escapeHtml(r.klant_naam)}</dd>` : ''}
     <dt>Voertuig</dt><dd>${r.kenteken ? escapeHtml(r.kenteken) + (r.voertuig_omschrijving ? ' – ' + escapeHtml(r.voertuig_omschrijving) : '') : 'Nog niet toegewezen'}</dd>
-    <dt>Stops</dt><dd>${stops.length}${onderweg ? ` <span class="muted">(${afgerond} afgerond)</span>` : ''}</dd>
+    <dt>Stops</dt><dd>${stops.length}${onderweg ? ` (${afgerond} afgerond)` : ''}</dd>
   </dl>
   ${r.opmerkingen ? `<div class="ritkaart-opmerking">${escapeHtml(r.opmerkingen)}</div>` : ''}
   ${hoofdActie}
@@ -1383,8 +1383,42 @@ function dagformPuntHtml(soort, opdracht) {
 // Eén opdracht-blok binnen het grote dagformulier: opdrachtgever/tarief,
 // begin, stops en eind voor één opdrachtgever-segment van de dag. Meerdere
 // van deze blokken samen vormen de hele dag (zie opdrachtenEditorHtml).
-function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspraken = [], magTariefZien } = {}) {
+function ritOptieLabel(r) {
+  return `Rit ${r.ritnummer}${r.klant_naam ? ` · ${r.klant_naam}` : ''}${r.naam ? ` · ${r.naam}` : ''}${r.status === 'afgerond' ? ' (afgerond)' : ''}`;
+}
+function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspraken = [], ritten = [], magTariefZien } = {}) {
   const dagregels = opdracht.dagregels || [];
+  const gebruikRit = ritten.length || opdracht.rit_id;
+  if (gebruikRit) {
+    // Vanaf V14 hoort elk deel van de dag bij een rit; de klant komt van de rit.
+    const lijst = [...ritten];
+    if (opdracht.rit_id && !lijst.some((r) => r.id === opdracht.rit_id)) lijst.unshift({ id: opdracht.rit_id, ritnummer: opdracht.rit_nummer, naam: opdracht.rit_naam, klant_naam: opdracht.klant_naam });
+    return `<section class="dagform-opdracht opdracht-blok">
+    <input type="hidden" name="opdracht_id" value="${escapeHtml(opdracht.id || '')}" class="opdracht-id-veld">
+    <input type="hidden" name="opdracht_klant_id" value="${escapeHtml(opdracht.rit_id ? '' : opdracht.klant_id || '')}">
+    <div class="dagform-opdrachtkop">
+      <span class="dagform-nr groot opdracht-volgnummer">${index + 1}</span>
+      <span class="dagform-opdrachttitel">Rit</span>
+      <button type="button" class="btn sm ghost danger opdracht-verwijderen-knop" title="Dit deel verwijderen">Verwijderen</button>
+    </div>
+    <div class="dagform-velden dv-klant">
+      <label class="v-breed">Rit
+        <select name="opdracht_rit_id">
+          <option value="">— ${!opdracht.rit_id && opdracht.klant_naam ? `Geen rit (${escapeHtml(opdracht.klant_naam)})` : 'Kies een rit'} —</option>
+          ${lijst.map((r) => optie(r.id, ritOptieLabel(r), opdracht.rit_id || '')).join('')}
+        </select>
+      </label>
+    </div>
+    <div class="dagform-tijdlijn">
+      ${dagformPuntHtml('start', opdracht)}
+      <div class="dagform-stops">
+        <div class="dagform-puntkop"><span class="dagform-ico">${DAG_ICO.overig}</span>Stops onderweg</div>
+        ${stopsEditorHtml(dagregels, index)}
+      </div>
+      ${dagformPuntHtml('eind', opdracht)}
+    </div>
+  </section>`;
+  }
   return `<section class="dagform-opdracht opdracht-blok">
     <input type="hidden" name="opdracht_id" value="${escapeHtml(opdracht.id || '')}" class="opdracht-id-veld">
     <div class="dagform-opdrachtkop">
@@ -1424,13 +1458,13 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
 // Alle opdracht-blokken van de dag samen, plus een knop om er nog één toe te
 // voegen. Als er nog geen enkele opdracht is (nieuwe dag), begint het
 // formulier met precies één leeg blok.
-function opdrachtenEditorHtml(opdrachten = [], { klanten = [], tariefafspraken = [], magTariefZien } = {}) {
+function opdrachtenEditorHtml(opdrachten = [], { klanten = [], tariefafspraken = [], ritten = [], magTariefZien } = {}) {
   const lijst = opdrachten.length ? opdrachten : [{}];
-  const blokken = lijst.map((o, i) => opdrachtBlokHtml(o, i, { klanten, tariefafspraken, magTariefZien })).join('');
+  const blokken = lijst.map((o, i) => opdrachtBlokHtml(o, i, { klanten, tariefafspraken, ritten, magTariefZien })).join('');
   return `
     <div class="opdrachten-lijst">${blokken}</div>
-    <button type="button" class="btn block dagform-toevoegen opdracht-toevoegen-knop">+ Opdracht toevoegen</button>
-    <template class="opdracht-blok-sjabloon">${opdrachtBlokHtml({}, 0, { klanten, tariefafspraken, magTariefZien })}</template>
+    <button type="button" class="btn block dagform-toevoegen opdracht-toevoegen-knop">+ ${ritten.length ? 'Nog een rit op deze dag' : 'Opdracht toevoegen'}</button>
+    <template class="opdracht-blok-sjabloon">${opdrachtBlokHtml({}, 0, { klanten, tariefafspraken, ritten, magTariefZien })}</template>
     ${activiteitDatalistHtml()}`;
 }
 
@@ -1439,7 +1473,7 @@ function opdrachtenEditorHtml(opdrachten = [], { klanten = [], tariefafspraken =
 // de hele dag. Wordt gebruikt om zowel een nieuwe dag in één keer in te
 // voeren ("Dag toevoegen") als een al bestaande dag (vandaag afgerond, of
 // een historische dag) te corrigeren.
-function volledigeDagFormHtml({ werkdag, opdrachten = [], klanten = [], tariefafspraken = [], magTariefZien, actiePrefix, isNieuw, toonDatum }) {
+function volledigeDagFormHtml({ werkdag, opdrachten = [], klanten = [], tariefafspraken = [], ritten = [], magTariefZien, actiePrefix, isNieuw, toonDatum }) {
   const actie = isNieuw ? `${actiePrefix}/nieuw` : `${actiePrefix}/bijwerken`;
   return `
   <form method="post" action="${actie}" class="form dagform">
@@ -1451,7 +1485,7 @@ function volledigeDagFormHtml({ werkdag, opdrachten = [], klanten = [], tariefaf
         : ''
     }
 
-    ${opdrachtenEditorHtml(opdrachten, { klanten, tariefafspraken, magTariefZien })}
+    ${opdrachtenEditorHtml(opdrachten, { klanten, tariefafspraken, ritten, magTariefZien })}
 
     <section class="dagform-overig">
       <div class="dagform-puntkop"><span class="dagform-ico">${DAG_ICO.tanken}</span>Brandstof &amp; bijzonderheden</div>
@@ -1459,9 +1493,13 @@ function volledigeDagFormHtml({ werkdag, opdrachten = [], klanten = [], tariefaf
         <label>Liters getankt / verbruikt (hele dag)
           <input type="number" step="0.1" min="0" inputmode="decimal" name="liters_verbruikt" value="${werkdag && werkdag.liters_verbruikt != null ? werkdag.liters_verbruikt : ''}">
         </label>
-        <label>Ritnummer (optioneel)
+${
+  ritten.length
+    ? ''
+    : `        <label>Ritnummer (optioneel)
           <input type="text" name="ritnummer" value="${escapeHtml((werkdag && werkdag.ritnummer) || '')}">
-        </label>
+        </label>`
+}
         <label class="v-breed">Opmerkingen (optioneel)
           <input type="text" name="opmerkingen" value="${escapeHtml((werkdag && werkdag.opmerkingen) || '')}">
         </label>
@@ -1482,7 +1520,7 @@ function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = 
   const dagregels = opdracht.dagregels || [];
   return `<details class="opdracht-samenvatting"${open ? ' open' : ''}>
     <summary>
-      <div class="os-titel">${escapeHtml(opdracht.klant_naam || 'Geen opdrachtgever')}</div>
+      <div class="os-titel">${opdracht.rit_nummer ? `Rit ${escapeHtml(String(opdracht.rit_nummer))} · ` : ''}${escapeHtml(opdracht.klant_naam || 'Geen opdrachtgever')}</div>
       <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${escapeHtml(opdracht.eind_tijd || '—')} · ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '— km'} · ${formatMinuten(totalen.nettoMinuten)} netto · ${dagregels.length} ${dagregels.length === 1 ? 'stop' : 'stops'}</div>
     </summary>
     ${dagOverzichtHtml(opdracht, dagregels, { bewerkbaar, actiePrefix })}
@@ -1491,8 +1529,9 @@ function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = 
 
 // werkdag mag null zijn (nog geen dag gestart/aangemaakt).
 function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
-  const { vandaag, bewerkbaar, magTariefZien, klanten = [], tariefafspraken = [], standaardBeginplaats = null, actiePrefix, isNieuw, opgeslagen } = opties;
+  const { vandaag, bewerkbaar, magTariefZien, klanten = [], tariefafspraken = [], ritten = [], standaardBeginplaats = null, actiePrefix, isNieuw, opgeslagen, ritKiezer = '', ritModus = false } = opties;
 
+  if (!werkdag && ritKiezer) return ritKiezer;
   if (!werkdag) {
     // Alleen relevant voor het live "vandaag"-blok: nog geen dag gestart.
     return `
@@ -1508,7 +1547,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
         <label class="v-km2">Kilometerstand bij vertrek
           <input type="number" step="1" min="0" name="start_km" required inputmode="numeric">
         </label>
-        <label class="v-breed">Opdrachtgever <span class="muted">(optioneel als er een route is toegewezen)</span>
+        <label class="v-breed">Opdrachtgever (optioneel als er een route is toegewezen)
           <select name="klant_id">
             <option value="">— Kies opdrachtgever —</option>
             ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
@@ -1578,26 +1617,49 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
         : '';
       const afsluiten = bewerkbaar
         ? `<details class="uitklap">
-            <summary>Opdracht afsluiten</summary>
-            <form method="post" action="${actiePrefix}/opdracht/afsluiten" class="form" data-confirm="Deze opdracht afsluiten?">
+            <summary>${openOpdracht.rit_id ? 'Stoppen of rit afronden' : 'Opdracht afsluiten'}</summary>
+            <form method="post" action="${actiePrefix}/opdracht/afsluiten" class="form">
               <label>Eindplaats
-                <input type="text" data-locatie name="eind_plaats" placeholder="Waar sluit je deze opdracht af?">
+                <input type="text" data-locatie name="eind_plaats" placeholder="Waar stop je?">
               </label>
               <label>Kilometerstand bij einde
                 <input type="number" step="1" min="${openOpdracht.start_km || 0}" name="eind_km" required inputmode="numeric">
               </label>
-              <button type="submit" class="btn primary block">Opdracht afsluiten</button>
+              <label>Brandstof verbruikt (liters, optioneel)
+                <input type="number" step="0.1" min="0" name="liters_verbruikt" inputmode="decimal">
+              </label>
+              ${
+                openOpdracht.rit_id
+                  ? `<div class="knoppen-2">
+                  <button type="submit" name="klaar" value="0" class="btn block" data-confirm="Stoppen voor vandaag? De rit blijft open, je kunt later verder.">Stoppen voor vandaag</button>
+                  <button type="submit" name="klaar" value="1" class="btn btn-start block" data-confirm="Rit afronden? Daarna kan er niet meer op worden gereden.">Rit afronden</button>
+                </div>
+                <p class="muted small" style="margin:0">Stoppen: de rit blijft open en je gaat er later mee verder. Afronden: de rit is klaar en gaat naar kantoor voor de factuur.</p>`
+                  : `<button type="submit" class="btn primary block" data-confirm="Deze opdracht afsluiten?">Opdracht afsluiten</button>`
+              }
             </form>
           </details>`
         : '';
+      const isRit = !!openOpdracht.rit_id;
+      const ritKnoppen = isRit
+        ? `<div class="rit-snelknoppen">
+            <a class="btn" href="/rit/${escapeHtml(openOpdracht.rit_id)}#documenten">${ICO.camera}Documenten scannen</a>
+            <a class="btn" href="/rit/${escapeHtml(openOpdracht.rit_id)}#kosten">${ICO.euro}Kosten boeken</a>
+          </div>`
+        : '';
       hoofdHtml = `<section class="card dagopdracht">
-        <div class="card-head"><div><div class="stop-label">Huidige opdracht</div><h2 style="margin:2px 0 0">${escapeHtml(openOpdracht.klant_naam || 'Geen opdrachtgever')}</h2></div>
+        <div class="card-head"><div><div class="stop-label">${isRit ? 'Huidige rit' : 'Huidige opdracht'}</div><h2 style="margin:2px 0 0">${
+          isRit ? `<a href="/rit/${escapeHtml(openOpdracht.rit_id)}">Rit ${escapeHtml(String(openOpdracht.rit_nummer || ''))}</a>` : escapeHtml(openOpdracht.klant_naam || 'Geen opdrachtgever')
+        }</h2>${isRit ? `<div class="muted small">${escapeHtml([openOpdracht.klant_naam, openOpdracht.rit_naam].filter(Boolean).join(' · '))}</div>` : ''}</div>
           <span class="badge badge-onderweg">Bezig sinds ${escapeHtml(openOpdracht.start_tijd || '—')}</span></div>
+        ${ritKnoppen}
         ${activiteitDatalistHtml()}
         ${dagOverzichtHtml(openOpdracht, dagregels, { bewerkbaar, actiePrefix })}
         ${actie}
         ${afsluiten}
       </section>`;
+    } else if (bewerkbaar && ritKiezer) {
+      hoofdHtml = ritKiezer;
     } else if (bewerkbaar) {
       hoofdHtml = `<div class="grid g2 stack">
         <form method="post" action="${actiePrefix}/opdracht/toevoegen" class="card form">
@@ -1631,7 +1693,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
       ? `<section class="card"><h2>Eerder vandaag</h2>${afgeslotenOpdrachten.map((o) => opdrachtSamenvattingHtml(o, { bewerkbaar, actiePrefix })).join('')}</section>`
       : '';
 
-    const ritnummerForm = bewerkbaar
+    const ritnummerForm = bewerkbaar && !ritKiezer && !ritModus
       ? `<details class="uitklap licht">
           <summary>Ritnummer / bijzonderheden</summary>
           <form method="post" action="${actiePrefix}/ritnummer" class="form">
@@ -1671,7 +1733,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
       ${extra.length ? `<div class="dagkop-extra">${extra.join('<span>·</span>')}</div>` : ''}
     </div>`;
   const verloop = opdrachten.length
-    ? `<section class="card dagverloop"><div class="card-head"><h2>Verloop van de dag</h2><span class="muted small">${opdrachten.length} ${opdrachten.length === 1 ? 'opdracht' : 'opdrachten'}</span></div>
+    ? `<section class="card dagverloop"><div class="card-head"><h2>Verloop van de dag</h2><span class="muted small">${opdrachten.length} ${opdrachten.length === 1 ? (opdrachten[0].rit_id ? 'rit' : 'opdracht') : opdrachten.some((o) => o.rit_id) ? 'ritten' : 'opdrachten'}</span></div>
         ${opdrachten.map((o) => opdrachtSamenvattingHtml(o, { open: opdrachten.length === 1 })).join('')}
         ${werkdag.opmerkingen ? `<div class="dagopmerking">${escapeHtml(werkdag.opmerkingen)}</div>` : ''}
       </section>`
@@ -1679,14 +1741,57 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
   const correctie = bewerkbaar
     ? `<details class="uitklap licht dagcorrectie"${opdrachten.length ? '' : ' open'}>
         <summary><span><b>Dag corrigeren</b><span class="muted small">Tijden, plaatsen, kilometers of stops aanpassen</span></span></summary>
-        <div class="uitklap-inhoud">${volledigeDagFormHtml({ werkdag, opdrachten, klanten, tariefafspraken, magTariefZien, actiePrefix, isNieuw: false, toonDatum: false })}</div>
+        <div class="uitklap-inhoud">${volledigeDagFormHtml({ werkdag, opdrachten, klanten, tariefafspraken, ritten, magTariefZien, actiePrefix, isNieuw: false, toonDatum: false })}</div>
       </details>`
     : '';
-  return `${dagKopAf}${opgeslagenMelding}${verloop}${correctie}`;
+  return `${vandaag && ritKiezer ? ritKiezer : ''}${dagKopAf}${opgeslagenMelding}${verloop}${correctie}`;
 }
 
 // ---- Urenregistratie: hoofdpagina (vandaag + 2 weken historie) ----
+// Kiezen met welke rit je gaat rijden (of verder gaat), met beginplaats en km.
+const RIT_STATUS_LABEL = { gepland: 'Nieuw', onderweg: 'Onderweg', afgerond: 'Afgerond', geannuleerd: 'Geannuleerd' };
+export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', standaardBeginplaats = '', actiePrefix = '/chauffeur/uren' }) {
+  const kop = `<div class="card-head"><div><h2>Rit starten of verder</h2><p class="muted small" style="margin:2px 0 0">Kies de rit waarmee je nu gaat rijden.</p></div>${
+    magAanmaken ? `<a class="btn primary sm" href="/rit/nieuw">${ICO.plus}Nieuwe rit</a>` : ''
+  }</div>`;
+  if (!ritten.length) {
+    return `<section class="card ritkiezer">${kop}<div class="empty">Er staan geen open ritten klaar.${
+      magAanmaken ? ' Maak hierboven een nieuwe rit aan.' : ' Vraag kantoor om een rit aan te maken.'
+    }</div></section>`;
+  }
+  const keuzeId = ritten.some((r) => r.id === gekozen) ? gekozen : ritten[0].id;
+  return `<form method="post" action="${actiePrefix}/rit/starten" class="card form ritkiezer vrij">
+  ${kop}
+  <div class="ritkeuze-lijst" role="radiogroup" aria-label="Rit">
+    ${ritten
+      .map(
+        (r) => `<label class="ritkeuze">
+      <input type="radio" name="rit_id" value="${escapeHtml(r.id)}"${r.id === keuzeId ? ' checked' : ''} required>
+      <span class="ritkeuze-body">
+        <span class="ritkeuze-kop"><b>Rit ${escapeHtml(String(r.ritnummer))}</b><span class="badge ${r.status === 'onderweg' ? 'badge-onderweg' : 'b-blue'}">${r.delen ? 'Verder' : RIT_STATUS_LABEL[r.status] || r.status}</span></span>
+        <span class="ritkeuze-klant">${escapeHtml(r.klant_naam || 'Geen klant')}</span>
+        ${r.naam || r.ophaal_adres || r.aflever_adres ? `<span class="ritkeuze-sub">${escapeHtml(r.naam || '')}${(r.ophaal_adres || r.aflever_adres) && r.naam ? ' · ' : ''}${escapeHtml([r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → '))}</span>` : ''}
+        ${r.opmerkingen ? `<span class="ritkeuze-sub ritkeuze-instructie">${escapeHtml(r.opmerkingen)}</span>` : ''}
+      </span>
+    </label>`
+      )
+      .join('')}
+  </div>
+  <div class="dagform-velden dv-punt">
+    <label class="v-plaats">Beginplaats
+      <input type="text" data-locatie name="start_plaats" value="${escapeHtml(standaardBeginplaats || '')}" placeholder="Waar begin je?">
+    </label>
+    <label class="v-km2">Kilometerstand nu
+      <input type="number" step="1" min="0" name="start_km" required inputmode="numeric">
+    </label>
+  </div>
+  <button type="submit" class="btn btn-start block">Rit starten</button>
+</form>`;
+}
+
 export function pagUrenregistratie({
+  ritStart = null,
+  ritten = [],
   vandaagWerkdag,
   vandaagOpdrachten = [],
   vandaagTotalen = { kmTotaal: null, diensttijdMinuten: 0, nettoMinuten: 0, pauzeMinuten: 0 },
@@ -1712,7 +1817,9 @@ export function pagUrenregistratie({
     : `<div class="card"><div class="empty">Geen dagen in de afgelopen 2 weken.</div></div>`;
 
   return `
-<div class="pagehead"><div><h1>Urenregistratie</h1><p>${!vandaagWerkdag ? 'Begin je dag zodra je gaat rijden.' : vandaagWerkdag.status === 'bezig' ? 'Meld per stop je aankomst en vertrek.' : 'Je dag zit erop. Klopt er iets niet? Corrigeer het hieronder.'}</p></div></div>
+<div class="pagehead"><div><h1>Ritregistratie</h1><p>${
+    vandaagOpdrachten.some((o) => o.status === 'bezig') ? 'Meld per stop je aankomst en vertrek. Scan je documenten en boek je kosten op de rit.' : 'Kies een rit om te starten of om mee verder te gaan.'
+  }</p></div>${ritStart && ritStart.magAanmaken ? `<div class="actions"><a class="btn" href="/rit">${ICO.lijst}Alle ritten</a></div>` : ''}</div>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
 <div class="dagblok">
   ${werkdagBlokHtml(vandaagWerkdag, vandaagOpdrachten, vandaagTotalen, {
@@ -1720,17 +1827,21 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
     bewerkbaar: true,
     magTariefZien: false,
     klanten,
+    ritten,
     standaardBeginplaats,
     actiePrefix,
     opgeslagen,
+    ritKiezer: ritStart && !vandaagOpdrachten.some((o) => o.status === 'bezig') ? ritKiezerHtml({ ...ritStart, standaardBeginplaats, actiePrefix }) : '',
+    ritModus: !!ritStart,
   })}
 </div>
-<div class="card-head sectiekop"><h2>Laatste 2 weken</h2><a href="${actiePrefix}/nieuw" class="btn sm">+ Dag toevoegen</a></div>
+<div class="card-head sectiekop"><h2>Laatste 2 weken</h2><a href="${actiePrefix}/nieuw" class="btn sm">+ Dag achteraf invoeren</a></div>
 ${historieHtml}`;
 }
 
 // ---- Urenregistratie: detailpagina van één (historische) dag ----
 export function pagWerkdagDetail({
+  ritten = [],
   werkdag,
   opdrachten = [],
   totalen = { kmTotaal: null, diensttijdMinuten: 0, nettoMinuten: 0, pauzeMinuten: 0 },
@@ -1746,7 +1857,7 @@ export function pagWerkdagDetail({
 }) {
   return `
 ${!bewerkbaar ? `<div class="melding">${escapeHtml(vergrendeldTekst)}</div>` : ''}
-<div class="pagehead"><div><h1>${werkdag ? escapeHtml(langeDatum(werkdag.datum)).replace(/^./, (c) => c.toUpperCase()) : 'Nieuwe dag'}</h1><p>Urenregistratie</p></div>
+<div class="pagehead"><div><h1>${werkdag ? escapeHtml(langeDatum(werkdag.datum)).replace(/^./, (c) => c.toUpperCase()) : 'Nieuwe dag'}</h1><p>Ritregistratie</p></div>
   <a href="${terugUrl}" class="btn sm">← Terug</a>
 </div>
 <div class="dagblok">
@@ -1756,6 +1867,7 @@ ${!bewerkbaar ? `<div class="melding">${escapeHtml(vergrendeldTekst)}</div>` : '
     magTariefZien,
     klanten,
     tariefafspraken,
+    ritten,
     actiePrefix,
     isNieuw,
     opgeslagen,
@@ -1766,7 +1878,7 @@ ${!bewerkbaar ? `<div class="melding">${escapeHtml(vergrendeldTekst)}</div>` : '
 // ---- Dag toevoegen: een complete, al voorbije dag in één keer invoeren -
 // zelfde opzet (begin, stops, einde) als het corrigeren van een bestaande
 // dag, met daarboven alleen nog een datumveld. ----
-export function pagWerkdagNieuw({ klanten = [], tariefafspraken = [], magTariefZien = false, actiePrefix, terugUrl, fout }) {
+export function pagWerkdagNieuw({ klanten = [], tariefafspraken = [], ritten = [], magTariefZien = false, actiePrefix, terugUrl, fout }) {
   return `
 <div class="pagehead"><div><h1>Dag toevoegen</h1><p>Voer een complete dag achteraf in.</p></div>
   <a href="${terugUrl}" class="btn sm">← Terug</a>
@@ -1778,6 +1890,7 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
     opdrachten: [],
     klanten,
     tariefafspraken,
+    ritten,
     magTariefZien,
     actiePrefix,
     isNieuw: true,

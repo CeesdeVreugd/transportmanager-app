@@ -24,7 +24,8 @@ import { escapeHtml as e, icoon } from './render.js';
 import { kan, laadRechten, LEZEN, BEWERKEN, BEHEER } from './rechten.js';
 import { logActie } from './inloggen.js';
 import { stuurPushNaarGebruiker } from './push.js';
-import { verstuurMailMetBijlagen, mailIngesteld } from './mail.js';
+import { verstuurMailMetBijlagen, mailIngesteld, zakelijkeMailHtml } from './mail.js';
+import { TALEN, taalCode, tekst, datumT } from './talen.js';
 import { maakFactuurPdf, maakFactuurUbl, berekenTotalen, BTW, euro, rond } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
 import branding from './branding.js';
@@ -48,7 +49,7 @@ export function inst(sleutel) {
 }
 function bedrijf() {
   const b = {};
-  for (const k of ['naam', 'adres', 'postcode', 'plaats', 'telefoon', 'email', 'website', 'kvk', 'btw', 'iban', 'bic']) b[k] = inst(`bedrijf_${k}`);
+  for (const k of ['naam', 'adres', 'postcode', 'plaats', 'telefoon', 'email', 'website', 'kvk', 'btw', 'iban', 'bic', 'slogan', 'voorwaarden']) b[k] = inst(`bedrijf_${k}`);
   b.land = 'NL';
   return b;
 }
@@ -174,7 +175,44 @@ function plaatsUitAdres(adres) {
   if (delen.length < 2) return String(adres || '');
   return delen[delen.length - 1].replace(/^\d{4}\s?[A-Z]{2}\s+/i, '') || String(adres || '');
 }
-function ritRegels(rit, klant) {
+// Ritregistratie (V14): vast bedrag = één regel; regie = per gereden dag
+// uren × uurtarief (en eventueel km × km-tarief).
+function geregistreerdeRitRegels(rit, klant, h) {
+  const gbVervoer = grootboekOpNummer('8000');
+  const gbUren = grootboekOpNummer('8020');
+  const taal = taalCode(klant && klant.taal);
+  const t = tekst(taal);
+  const titel = `${t.rit} ${rit.ritnummer}${rit.naam ? ` – ${rit.naam}` : ''}`;
+  // Laad- en losadres in de regel zelf (op een eigen regel in de omschrijving).
+  const adressen = [rit.ophaal_adres ? `${t.laden}: ${rit.ophaal_adres}` : '', rit.aflever_adres ? `${t.lossen}: ${rit.aflever_adres}` : '']
+    .filter(Boolean)
+    .join('\n');
+  const metAdressen = (oms) => (adressen ? `${oms}\n${adressen}` : oms);
+  const regel = (datum, omschrijving, aantal, eenheid, prijs, gb) => ({
+    datum,
+    omschrijving,
+    aantal: r2(aantal),
+    eenheid,
+    prijs: r2(prijs),
+    btw_code: btwCodeVoorKlant(klant, gb ? gb.btw_code : 'hoog'),
+    grootboek_id: gb ? gb.id : null,
+    bron_type: 'rit',
+    bron_id: rit.id,
+  });
+  if (rit.prijs_type !== 'regie') return [regel(rit.datum, metAdressen(titel), 1, 'rit', rit.klantprijs || 0, gbVervoer)];
+  const delen = h && h.ritSegmenten ? h.ritSegmenten(rit.id) : [];
+  if (!delen.length) return [regel(rit.datum, metAdressen(titel), 0, 'uur', rit.uurtarief || 0, gbUren)];
+  const regels = [];
+  for (const d of delen) {
+    const route = [d.start_plaats, d.eind_plaats].filter(Boolean).join(' – ');
+    const oms = `${titel} – ${datumT(d.datum, taal)}${route ? ` (${route})` : ''}`;
+    regels.push(regel(d.datum, regels.length ? oms : metAdressen(oms), d.uren, 'uur', rit.uurtarief || 0, gbUren));
+    if (Number(rit.km_tarief) > 0 && d.km) regels.push(regel(d.datum, `${titel} – ${t.kilometers} ${datumT(d.datum, taal)}`, d.km, 'km', rit.km_tarief, gbVervoer));
+  }
+  return regels;
+}
+function ritRegels(rit, klant, h) {
+  if (rit.soort === 'registratie') return geregistreerdeRitRegels(rit, klant, h);
   const gb = grootboekOpNummer('8000');
   const traject = `${plaatsUitAdres(rit.ophaal_adres)} → ${plaatsUitAdres(rit.aflever_adres)}${rit.afstand_km ? `, ${Math.round(rit.afstand_km)} km` : ''}`;
   return [
@@ -246,23 +284,27 @@ function klaarPerKlant(h) {
   const opdrachten = db
     .prepare(
       `SELECT o.id, o.klant_id, k.naam AS klant_naam FROM opdrachten o LEFT JOIN klanten k ON k.id = o.klant_id
-       WHERE o.factuur_status = 'vrijgegeven' AND o.status = 'afgerond'`
+       WHERE o.factuur_status = 'vrijgegeven' AND o.status = 'afgerond' AND o.rit_id IS NULL`
     )
     .all();
   const groep = (id, naam) => {
-    if (!perKlant.has(id || '')) perKlant.set(id || '', { klant_id: id, klant_naam: naam || 'Zonder klant', ritten: 0, opdrachten: 0, bedrag: 0, zonderPrijs: 0 });
+    if (!perKlant.has(id || '')) perKlant.set(id || '', { klant_id: id, klant_naam: naam || 'Zonder klant', ritten: 0, opdrachten: 0, bedrag: 0, zonderPrijs: 0, perRit: 0, verzamel: 0 });
     return perKlant.get(id || '');
   };
   const klanten = new Map(db.prepare('SELECT * FROM klanten').all().map((k) => [k.id, k]));
   for (const r of ritten) {
     const g = groep(r.klant_id, r.klant_naam);
     g.ritten++;
-    g.bedrag += r2(r.klantprijs || 0);
-    if (!r.klantprijs) g.zonderPrijs++;
+    if (r.soort === 'registratie') g.perRit++;
+    else g.verzamel = 1;
+    const regels = ritRegels(r, klanten.get(r.klant_id), h);
+    g.bedrag += regelBedrag(regels);
+    if (regels.some((x) => !x.prijs || !x.aantal)) g.zonderPrijs++;
   }
   for (const o of opdrachten) {
     const g = groep(o.klant_id, o.klant_naam);
     g.opdrachten++;
+    g.verzamel = 1;
     const regels = opdrachtRegels(h.opdrachtFactuurInfo(o.id), klanten.get(o.klant_id));
     g.bedrag += regelBedrag(regels);
     if (regels.some((r) => !r.prijs)) g.zonderPrijs++;
@@ -330,32 +372,56 @@ function maakConcept({ klantId, gebruiker, soort = 'factuur', creditVanId = null
   const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantId);
   const id = nieuweId();
   db.prepare(
-    `INSERT INTO facturen (id, soort, credit_van_id, credit_bronnen_vrijgeven, klant_id, status, betaaltermijn, aangemaakt_door)
-     VALUES (?, ?, ?, ?, ?, 'concept', ?, ?)`
-  ).run(id, soort, creditVanId, bronnenVrijgeven ? 1 : 0, klantId, Number(klant?.betaaltermijn) || Number(inst('betaaltermijn')) || 30, gebruiker.id);
+    `INSERT INTO facturen (id, soort, credit_van_id, credit_bronnen_vrijgeven, klant_id, status, betaaltermijn, aangemaakt_door, taal)
+     VALUES (?, ?, ?, ?, ?, 'concept', ?, ?, ?)`
+  ).run(id, soort, creditVanId, bronnenVrijgeven ? 1 : 0, klantId, Number(klant?.betaaltermijn) || Number(inst('betaaltermijn')) || 30, gebruiker.id, taalCode(klant?.taal));
   return id;
 }
 
-function factuurVanVrijgegeven(klantId, gebruiker, h) {
+// Vanaf V16: elke geregistreerde rit krijgt een eigen factuur (met de
+// referentie van de klant bovenaan). Oude geplande ritten en losse uren gaan
+// zoals voorheen samen op één verzamelfactuur. Geeft de nieuwe ids terug.
+function factuurVoorRit(rit, klant, gebruiker, h) {
+  const id = maakConcept({ klantId: klant.id, gebruiker });
+  const t = tekst(klant.taal);
+  db.prepare('UPDATE facturen SET uw_referentie = ?, onze_referentie = ? WHERE id = ?').run(rit.referentie || null, `${t.rit} ${rit.ritnummer}`, id);
+  ritRegels(rit, klant, h).forEach((r, i) => voegRegelToe(id, r, i));
+  zetBronStatus('rit', rit.id, 'gefactureerd', id);
+  herberekenTotalen(id);
+  log(id, gebruiker, 'Concept gemaakt', `Rit ${rit.ritnummer}`);
+  return id;
+}
+function factuurVanVrijgegeven(klantId, gebruiker, h, { alleenRitId = null } = {}) {
   const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantId);
   if (!klant) throw new Error('Klant niet gevonden.');
-  const ritten = db.prepare("SELECT * FROM ritten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond' ORDER BY datum, ritnummer").all(klantId);
-  const opdrachten = db.prepare("SELECT id FROM opdrachten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond'").all(klantId);
-  if (!ritten.length && !opdrachten.length) throw new Error('Er staat voor deze klant niets klaar om te factureren.');
+  let ritten = db.prepare("SELECT * FROM ritten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond' ORDER BY datum, ritnummer").all(klantId);
+  let opdrachten = db.prepare("SELECT id FROM opdrachten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond' AND rit_id IS NULL").all(klantId);
+  if (alleenRitId) {
+    ritten = ritten.filter((r) => r.id === alleenRitId && r.soort === 'registratie');
+    opdrachten = [];
+  }
+  if (!ritten.length && !opdrachten.length) throw new Error(alleenRitId ? 'Deze rit staat niet (meer) klaar voor facturatie.' : 'Er staat voor deze klant niets klaar om te factureren.');
+  const perRit = ritten.filter((r) => r.soort === 'registratie');
+  const verzamelRitten = ritten.filter((r) => r.soort !== 'registratie');
+  const ids = [];
   db.exec('BEGIN IMMEDIATE');
   try {
-    const id = maakConcept({ klantId, gebruiker });
-    const regels = [];
-    for (const r of ritten) regels.push(...ritRegels(r, klant));
-    for (const o of opdrachten) regels.push(...opdrachtRegels(h.opdrachtFactuurInfo(o.id), klant));
-    regels.sort((a, b) => String(a.datum || '').localeCompare(String(b.datum || '')));
-    regels.forEach((r, i) => voegRegelToe(id, r, i));
-    for (const r of ritten) zetBronStatus('rit', r.id, 'gefactureerd', id);
-    for (const o of opdrachten) zetBronStatus('opdracht', o.id, 'gefactureerd', id);
-    herberekenTotalen(id);
-    log(id, gebruiker, 'Concept gemaakt', `${ritten.length} rit(ten), ${opdrachten.length} dag(en) uren`);
+    for (const r of perRit) ids.push(factuurVoorRit(r, klant, gebruiker, h));
+    if (verzamelRitten.length || opdrachten.length) {
+      const id = maakConcept({ klantId, gebruiker });
+      const regels = [];
+      for (const r of verzamelRitten) regels.push(...ritRegels(r, klant, h));
+      for (const o of opdrachten) regels.push(...opdrachtRegels(h.opdrachtFactuurInfo(o.id), klant));
+      regels.sort((a, b) => String(a.datum || '').localeCompare(String(b.datum || '')));
+      regels.forEach((r, i) => voegRegelToe(id, r, i));
+      for (const r of verzamelRitten) zetBronStatus('rit', r.id, 'gefactureerd', id);
+      for (const o of opdrachten) zetBronStatus('opdracht', o.id, 'gefactureerd', id);
+      herberekenTotalen(id);
+      log(id, gebruiker, 'Concept gemaakt', `${verzamelRitten.length} rit(ten), ${opdrachten.length} dag(en) uren`);
+      ids.push(id);
+    }
     db.exec('COMMIT');
-    return id;
+    return ids;
   } catch (fout) {
     db.exec('ROLLBACK');
     throw fout;
@@ -492,6 +558,15 @@ function maakDefinitief(f, gebruiker) {
   }
 }
 
+// Onderwerp en tekst van de factuurmail in de taal van de factuur. Nederlands
+// komt uit Facturatie → Instellingen, de andere talen uit src/talen.js.
+function mailSjabloon(f) {
+  const credit = f.soort === 'credit';
+  const taal = taalCode(f.taal);
+  if (taal === 'nl') return { onderwerp: inst(credit ? 'credit_onderwerp' : 'mail_onderwerp'), tekst: inst(credit ? 'credit_tekst' : 'mail_tekst') };
+  const t = tekst(taal);
+  return { onderwerp: credit ? t.creditOnderwerp : t.mailOnderwerp, tekst: credit ? t.creditTekst : t.mailTekst };
+}
 function vulIn(sjabloon, f, klant) {
   return String(sjabloon || '')
     .replaceAll('{nummer}', f.nummer || '')
@@ -529,8 +604,9 @@ async function verstuurBinnenClaim(f, gebruiker) {
     van: inst('afzender'),
     naar,
     cc: splitsAdressen(inst('vaste_cc')),
-    onderwerp: vulIn(inst(credit ? 'credit_onderwerp' : 'mail_onderwerp'), def, klant),
-    tekst: vulIn(inst(credit ? 'credit_tekst' : 'mail_tekst'), def, klant),
+    onderwerp: vulIn(mailSjabloon(def).onderwerp, def, klant),
+    tekst: vulIn(mailSjabloon(def).tekst, def, klant),
+    html: zakelijkeMailHtml(vulIn(mailSjabloon(def).tekst, def, klant), { afzenderNaam: inst('bedrijf_naam') || undefined, afdeling: tekst(def.taal).afdeling }),
     bijlagen,
   });
   if (!res.ok) {
@@ -616,7 +692,9 @@ function pagOverzicht(gebruiker, url, h) {
     <td class="num">${g.ritten}</td><td class="num">${g.opdrachten}</td><td class="num">${euro(g.bedrag)}</td>
     <td class="knoppenrij">${
       magMaken && g.klant_id
-        ? `<form method="post" action="/facturatie/maken" class="inline-form"><input type="hidden" name="klant_id" value="${e(g.klant_id)}"><button class="btn primary sm">${icoon('plus')}Factuur maken</button></form>`
+        ? `<form method="post" action="/facturatie/maken" class="inline-form"><input type="hidden" name="klant_id" value="${e(g.klant_id)}"><button class="btn primary sm">${icoon('plus')}${
+            g.perRit + g.verzamel > 1 ? `${g.perRit + g.verzamel} facturen maken` : 'Factuur maken'
+          }</button></form>`
         : g.klant_id
           ? ''
           : '<span class="muted small">Eerst een klant koppelen aan de rit/opdracht</span>'
@@ -791,6 +869,7 @@ function pagFactuur(f, gebruiker, url) {
       <label class="f">Uw referentie (inkoopnummer klant)<input type="text" name="uw_referentie" maxlength="100" value="${e(f.uw_referentie || '')}"${F}></label>
       <label class="f">Onze referentie<input type="text" name="onze_referentie" maxlength="100" value="${e(f.onze_referentie || '')}"${F}></label>
       <label class="f">Betaaltermijn (dagen)<input type="number" min="0" max="365" name="betaaltermijn" value="${e(f.betaaltermijn)}"${F}></label>
+      <label class="f">Taal van de factuur<select name="taal"${F}>${TALEN.map(([k, l]) => `<option value="${k}"${taalCode(f.taal) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f full">Opmerking op de factuur<textarea name="opmerking" rows="2" maxlength="1000"${F}>${e(f.opmerking || '')}</textarea></label>
     </div>
   </section>`
@@ -799,6 +878,7 @@ function pagFactuur(f, gebruiker, url) {
       ${f.soort === 'factuur' ? `<dt>Vervaldatum</dt><dd>${datumNl(f.vervaldatum) || '—'}</dd>` : ''}
       <dt>Uw referentie</dt><dd>${e(f.uw_referentie || '—')}</dd>
       <dt>Onze referentie</dt><dd>${e(f.onze_referentie || '—')}</dd>
+      <dt>Taal</dt><dd>${e((TALEN.find(([k]) => k === taalCode(f.taal)) || [])[1] || 'Nederlands')}</dd>
       ${f.opmerking ? `<dt>Opmerking</dt><dd>${e(f.opmerking)}</dd>` : ''}
     </dl></section>`;
 
@@ -869,12 +949,13 @@ function pagVrijgeven(gebruiker, url, h) {
         `SELECT r.*, k.naam AS klant_naam FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
          WHERE r.factuur_status = ? AND r.status = 'afgerond' AND r.datum BETWEEN ? AND ?${kf.replace('klant_id', 'r.klant_id')} ORDER BY r.datum, r.ritnummer`
       )
-      .all(status, van, tot, ...kp);
+      .all(status, van, tot, ...kp)
+      .map((r) => ({ ...r, bedrag: regelBedrag(ritRegels(r, klantMap.get(r.klant_id), h)) }));
   const opdrachten = (status) =>
     db
       .prepare(
         `SELECT o.id, o.klant_id, w.datum FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id
-         WHERE o.factuur_status = ? AND o.status = 'afgerond' AND w.datum BETWEEN ? AND ?${kf.replace('klant_id', 'o.klant_id')} ORDER BY w.datum`
+         WHERE o.factuur_status = ? AND o.status = 'afgerond' AND o.rit_id IS NULL AND w.datum BETWEEN ? AND ?${kf.replace('klant_id', 'o.klant_id')} ORDER BY w.datum`
       )
       .all(status, van, tot, ...kp)
       .map((o) => {
@@ -888,9 +969,9 @@ function pagVrijgeven(gebruiker, url, h) {
       ? `<div class="tablewrap"><table class="table"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th>Datum</th><th>Rit</th><th>Klant</th><th class="num">Bedrag</th></tr></thead><tbody>${lijst
           .map(
             (r) => `<tr>${magSchrijven ? `<td class="chk"><input type="checkbox" name="${naam}" value="${e(r.id)}"></td>` : ''}<td>${datumNl(r.datum)}</td>
-          <td><a href="/planner/ritten/${e(r.id)}/bewerken">${e(r.ritnummer || '')} ${e(r.naam || `${r.ophaal_adres} → ${r.aflever_adres}`)}</a></td>
+          <td><a href="${r.soort === 'registratie' ? `/rit/${e(r.id)}` : `/planner/ritten/${e(r.id)}/bewerken`}">${e(r.ritnummer || '')} ${e(r.naam || [r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → '))}</a>${r.soort === 'registratie' ? ` <span class="muted small">${r.prijs_type === 'regie' ? 'regie' : 'vast'}</span>` : ''}</td>
           <td>${e(r.klant_naam || '—')}${!r.klant_id ? ' <span class="badge b-bad">geen klant</span>' : ''}</td>
-          <td class="num">${r.klantprijs ? euro(r.klantprijs) : '<span class="badge b-warn">geen prijs</span>'}</td></tr>`
+          <td class="num">${r.bedrag ? euro(r.bedrag) : '<span class="badge b-warn">geen prijs</span>'}</td></tr>`
           )
           .join('')}</tbody></table></div>`
       : '<div class="empty small">Geen ritten.</div>';
@@ -996,13 +1077,15 @@ ${flash(url)}
     ${veld('bedrijf_iban', 'IBAN')}
     ${veld('bedrijf_bic', 'BIC')}
     <label class="f">Standaard betaaltermijn (dagen)<input type="number" min="0" max="365" name="betaaltermijn" value="${e(inst('betaaltermijn'))}"></label>
+    ${veld('bedrijf_slogan', 'Slogan rechts in de voettekst (optioneel)', 'text', 'maxlength="60"')}
+    <label class="f full">Voorwaarden onderaan de factuur (optioneel)<textarea name="bedrijf_voorwaarden" rows="2" maxlength="600" placeholder="Bijv. op al onze diensten zijn de ... voorwaarden van toepassing.">${e(appInstelling('fact_bedrijf_voorwaarden') || '')}</textarea></label>
   </div></section>
   <section class="card form"><h2>Versturen</h2><div class="fgrid">
     <label class="f">Afzender (postvak in Microsoft 365)<input type="email" name="afzender" value="${e(inst('afzender'))}" required></label>
     ${veld('vaste_cc', 'Altijd in CC (meerdere: met komma)')}
     <label class="f full">Verkoopfactuur-inbox van Reeleezee<input type="text" name="reeleezee_inbox" value="${e(appInstelling('fact_reeleezee_inbox') || '')}" placeholder="het e-mailadres van de verkoopinbox in Reeleezee"><span class="hint">Elke verstuurde factuur gaat hier apart naartoe (PDF + UBL), zodat de boekhouder hem in Reeleezee kan boeken. Leeg = niet doorsturen.</span></label>
     <label class="f full">Onderwerp factuurmail<input type="text" name="mail_onderwerp" value="${e(inst('mail_onderwerp'))}" maxlength="200"></label>
-    <label class="f full">Tekst factuurmail<textarea name="mail_tekst" rows="7" maxlength="3000">${e(inst('mail_tekst'))}</textarea><span class="hint">Je kunt gebruiken: {nummer} {bedrijf} {klant} {bedrag} {vervaldatum}. Onder de tekst komt automatisch "Administratie | ${e(inst('bedrijf_naam'))}" met het logo.</span></label>
+    <label class="f full">Tekst factuurmail<textarea name="mail_tekst" rows="7" maxlength="3000">${e(inst('mail_tekst'))}</textarea><span class="hint">Je kunt gebruiken: {nummer} {bedrijf} {klant} {bedrag} {vervaldatum}. Onder de tekst komt automatisch "Administratie | ${e(inst('bedrijf_naam'))}" met het logo. Dit is de Nederlandse tekst; voor klanten met Duits, Engels of Frans gaat automatisch een vertaalde mail mee.</span></label>
     <label class="f full">Onderwerp creditfactuur<input type="text" name="credit_onderwerp" value="${e(inst('credit_onderwerp'))}" maxlength="200"></label>
     <label class="f full">Tekst creditfactuur<textarea name="credit_tekst" rows="4" maxlength="3000">${e(inst('credit_tekst'))}</textarea></label>
   </div>${mailIngesteld() ? '' : '<div class="flash info">Mail is nog niet ingesteld op de server: facturen komen dan in het containerlog in plaats van bij de klant.</div>'}</section>
@@ -1047,7 +1130,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       let n = 0;
       if (v.actie === 'vrijgeven') {
         const r = db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND status = 'afgerond'");
-        const o = db.prepare("UPDATE opdrachten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND status = 'afgerond'");
+        const o = db.prepare("UPDATE opdrachten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND status = 'afgerond' AND rit_id IS NULL");
         for (const id of ritIds) n += r.run(id).changes;
         for (const id of opdIds) n += o.run(id).changes;
         logActie(gebruiker, 'Vrijgegeven voor facturatie', 'facturatie', null, `${n} item(s)`);
@@ -1071,10 +1154,23 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   if (pathname === '/facturatie/maken' && methode === 'POST') {
     const v = await h.leesFormulier(req);
     try {
-      const id = factuurVanVrijgegeven(String(v.klant_id || ''), gebruiker, h);
-      return h.redirect(res, `/facturatie/${id}`), true;
+      const ids = factuurVanVrijgegeven(String(v.klant_id || ''), gebruiker, h);
+      if (ids.length === 1) return h.redirect(res, `/facturatie/${ids[0]}`), true;
+      return terugNaar('/facturatie?tab=concept', { ok: `${ids.length} conceptfacturen gemaakt (één per rit).` }), true;
     } catch (fout) {
       return terugNaar('/facturatie?tab=klaar', { fout: fout.message }), true;
+    }
+  }
+  // Factuur van één rit (knop op de ritpagina).
+  if (pathname === '/facturatie/maken-rit' && methode === 'POST') {
+    const v = await h.leesFormulier(req);
+    const rit = db.prepare("SELECT id, klant_id FROM ritten WHERE id = ? AND soort = 'registratie'").get(String(v.rit_id || ''));
+    if (!rit || !rit.klant_id) return terugNaar('/facturatie?tab=klaar', { fout: 'Rit niet gevonden of zonder klant.' }), true;
+    try {
+      const ids = factuurVanVrijgegeven(rit.klant_id, gebruiker, h, { alleenRitId: rit.id });
+      return h.redirect(res, `/facturatie/${ids[0]}`), true;
+    } catch (fout) {
+      return h.redirect(res, `/rit/${rit.id}?fout=${encodeURIComponent(fout.message)}`), true;
     }
   }
   if (pathname === '/facturatie/los' && methode === 'POST') {
@@ -1134,11 +1230,12 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     if (methode === 'GET') return toon('Instellingen facturatie', pagInstellingen(gebruiker, url)), true;
     if (methode === 'POST') {
       const v = await h.leesFormulier(req);
-      const tekstVelden = ['bedrijf_naam', 'bedrijf_adres', 'bedrijf_postcode', 'bedrijf_plaats', 'bedrijf_telefoon', 'bedrijf_email', 'bedrijf_website', 'bedrijf_kvk', 'bedrijf_btw', 'bedrijf_iban', 'bedrijf_bic', 'mail_onderwerp', 'mail_tekst', 'credit_onderwerp', 'credit_tekst'];
+      const tekstVelden = ['bedrijf_naam', 'bedrijf_adres', 'bedrijf_postcode', 'bedrijf_plaats', 'bedrijf_telefoon', 'bedrijf_email', 'bedrijf_website', 'bedrijf_kvk', 'bedrijf_btw', 'bedrijf_iban', 'bedrijf_bic', 'bedrijf_slogan', 'mail_onderwerp', 'mail_tekst', 'credit_onderwerp', 'credit_tekst'];
       const btw = normaliseerBtw(v.bedrijf_btw);
       if (v.bedrijf_btw && !btw) return terugNaar('/facturatie/instellingen', { fout: 'Ongeldig btw-nummer. Gebruik het formaat NL123456789B01.' }), true;
       v.bedrijf_btw = btw || '';
       for (const k of tekstVelden) zetAppInstelling(`fact_${k}`, String(v[k] || '').trim().slice(0, k.endsWith('tekst') ? 3000 : 200));
+      zetAppInstelling('fact_bedrijf_voorwaarden', String(v.bedrijf_voorwaarden || '').trim().slice(0, 600));
       zetAppInstelling('fact_betaaltermijn', String(Math.min(365, Math.max(0, parseInt(v.betaaltermijn, 10) || 30))));
       const afzender = splitsAdressen(v.afzender)[0];
       if (afzender) zetAppInstelling('fact_afzender', afzender);
@@ -1210,11 +1307,12 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
         db.exec('ROLLBACK');
         return terugNaar(hier, { fout: 'Alleen een concept kan worden aangepast.' }), true;
       }
-      db.prepare("UPDATE facturen SET betaaltermijn = ?, uw_referentie = ?, onze_referentie = ?, opmerking = ?, bijgewerkt_op = datetime('now') WHERE id = ?").run(
+      db.prepare("UPDATE facturen SET betaaltermijn = ?, uw_referentie = ?, onze_referentie = ?, opmerking = ?, taal = COALESCE(?, taal), bijgewerkt_op = datetime('now') WHERE id = ?").run(
         Math.min(365, Math.max(0, parseInt(v.betaaltermijn, 10) || 30)),
         String(v.uw_referentie || '').trim().slice(0, 100) || null,
         String(v.onze_referentie || '').trim().slice(0, 100) || null,
         String(v.opmerking || '').trim().slice(0, 1000) || null,
+        v.taal ? taalCode(v.taal) : null,
         f.id
       );
       const vrijTeGeven = [];
@@ -1354,11 +1452,17 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     haalRegels(f.id).forEach((r, i) =>
       voegRegelToe(
         id,
-        { datum: r.datum, omschrijving: `Credit: ${r.omschrijving}`, aantal: r.aantal, eenheid: r.eenheid, prijs: -r.prijs, btw_code: r.btw_code, grootboek_id: r.grootboek_id, bron_type: r.bron_type, bron_id: r.bron_id },
+        { datum: r.datum, omschrijving: r.omschrijving, aantal: r.aantal, eenheid: r.eenheid, prijs: -r.prijs, btw_code: r.btw_code, grootboek_id: r.grootboek_id, bron_type: r.bron_type, bron_id: r.bron_id },
         i
       )
     );
-    db.prepare('UPDATE facturen SET uw_referentie = ?, opmerking = ? WHERE id = ?').run(f.uw_referentie, `Creditering van factuur ${f.nummer}.`, id);
+    db.prepare('UPDATE facturen SET uw_referentie = ?, onze_referentie = ?, opmerking = ?, taal = ? WHERE id = ?').run(
+      f.uw_referentie,
+      f.onze_referentie,
+      tekst(f.taal).creditering(f.nummer),
+      taalCode(f.taal),
+      id
+    );
     herberekenTotalen(id);
     log(id, gebruiker, 'Creditconcept gemaakt', `Voor factuur ${f.nummer}`);
     log(f, gebruiker, 'Creditfactuur aangemaakt (concept)');
@@ -1388,6 +1492,7 @@ export function klantFactuurFormHtml(klant, { bewerkbaar = true } = {}) {
       <label class="f">KvK-nummer<input type="text" name="kvk_nummer" value="${v('kvk_nummer')}" maxlength="20"${dis}></label>
       <label class="f">Btw-nummer<input type="text" name="btw_nummer" value="${v('btw_nummer')}" maxlength="30"${dis}></label>
       <label class="f">Betaaltermijn (dagen, leeg = standaard)<input type="number" min="0" max="365" name="betaaltermijn" value="${klant.betaaltermijn ?? ''}"${dis}></label>
+      <label class="f">Taal van facturen<select name="taal"${dis}>${TALEN.map(([k, l]) => `<option value="${k}" ${taalCode(klant.taal) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Btw-regeling<select name="btw_regeling"${dis}>${BTW_REGELINGEN.map(([k, l]) => `<option value="${k}" ${(klant.btw_regeling || 'nl') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
     ${bewerkbaar ? '<div class="actions"><button class="btn primary">Opslaan</button></div>' : ''}

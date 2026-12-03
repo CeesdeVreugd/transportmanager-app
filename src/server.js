@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import db, { hashWachtwoord, nieuweId, zorgVoorEersteBeheerder, volgendRitnummer } from './db.js';
 import { zetBeveiligingsHeaders, herkomstToegestaan, schoonParams, schoonVeld, binnenLimiet } from './beveiliging.js';
 import { huidigeGebruiker, sessieStatus, behandelInloggen, meldAlleApparatenAf, stuurWelkomstmail, logActie } from './inloggen.js';
-import { kan, vereisteVoorPad, synchroniseerRolKolom, laadRechten } from './rechten.js';
+import { kan, vereisteVoorPad, synchroniseerRolKolom, laadRechten, LEZEN, BEWERKEN, BEHEER } from './rechten.js';
 import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
+import { behandelRitten } from './ritten.js';
 import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
@@ -492,6 +493,15 @@ function vandaagIso() {
 }
 
 function haalWerkdagVanVandaag(chauffeurId) {
+  // Een rit die na middernacht doorloopt, hoort nog bij de dag van gisteren:
+  // zolang daar een deel open staat, is dat de lopende dag.
+  const doorlopend = db
+    .prepare(
+      `SELECT w.* FROM werkdagen w WHERE w.chauffeur_id = ? AND w.datum = ? AND w.status = 'bezig'
+       AND EXISTS (SELECT 1 FROM opdrachten o WHERE o.werkdag_id = w.id AND o.status = 'bezig') ORDER BY w.aangemaakt_op DESC LIMIT 1`
+    )
+    .get(chauffeurId, addDagen(vandaagIso(), -1));
+  if (doorlopend) return doorlopend;
   return db
     .prepare('SELECT * FROM werkdagen WHERE chauffeur_id = ? AND datum = ? ORDER BY aangemaakt_op DESC LIMIT 1')
     .get(chauffeurId, vandaagIso());
@@ -530,10 +540,11 @@ function haalWerkdagMetKlant(werkdagId) {
 function haalOpdrachten(werkdagId) {
   return db
     .prepare(
-      `SELECT o.*, k.naam AS klant_naam, t.naam AS tarief_naam
+      `SELECT o.*, k.naam AS klant_naam, t.naam AS tarief_naam, r.ritnummer AS rit_nummer, r.naam AS rit_naam
        FROM opdrachten o
        LEFT JOIN klanten k ON k.id = o.klant_id
        LEFT JOIN tariefafspraken t ON t.id = o.tariefafspraak_id
+       LEFT JOIN ritten r ON r.id = o.rit_id
        WHERE o.werkdag_id = ?
        ORDER BY o.volgorde, o.aangemaakt_op`
     )
@@ -630,8 +641,81 @@ function opdrachtFactuurInfo(opdrachtId) {
   };
 }
 // Staat (een deel van) deze werkdag al op een factuur? Dan niet meer wijzigen.
+// Ook als de rit waar een deel van de dag bij hoort al gefactureerd is.
 function dagOpFactuur(werkdagId) {
-  return !!db.prepare('SELECT 1 FROM opdrachten WHERE werkdag_id = ? AND factuur_id IS NOT NULL LIMIT 1').get(werkdagId);
+  return !!db
+    .prepare(
+      `SELECT 1 FROM opdrachten o LEFT JOIN ritten r ON r.id = o.rit_id
+       WHERE o.werkdag_id = ? AND (o.factuur_id IS NOT NULL OR r.factuur_id IS NOT NULL) LIMIT 1`
+    )
+    .get(werkdagId);
+}
+
+// ---- Ritregistratie (V14): de delen (opdrachten) die op een rit geregistreerd zijn ----
+function ritSegmenten(ritId) {
+  return db
+    .prepare(
+      `SELECT o.*, w.datum, w.chauffeur_id, g.naam AS chauffeur_naam FROM opdrachten o
+       JOIN werkdagen w ON w.id = o.werkdag_id LEFT JOIN gebruikers g ON g.id = w.chauffeur_id
+       WHERE o.rit_id = ? ORDER BY w.datum, o.start_tijd, o.aangemaakt_op`
+    )
+    .all(ritId)
+    .map((o) => {
+      const dagregels = haalDagregelsVoorOpdracht(o.id);
+      const t = berekenOpdrachtTotalen(o, dagregels);
+      return { ...o, dagregels, totalen: t, uren: t.nettoMinuten / 60, km: t.kmTotaal || 0 };
+    });
+}
+// Opbrengst (bij regie: uren × uurtarief + km × km-tarief) en kosten opnieuw
+// in de rit zetten, zodat dashboard en financieel overzicht kloppen.
+function herberekenRit(ritId) {
+  const rit = db.prepare("SELECT * FROM ritten WHERE id = ? AND soort = 'registratie'").get(ritId);
+  if (!rit || rit.factuur_id) return;
+  const kosten = db.prepare('SELECT COALESCE(SUM(bedrag), 0) AS s FROM rit_kosten WHERE rit_id = ?').get(ritId).s;
+  let klantprijs = rit.klantprijs;
+  if (rit.prijs_type === 'regie') {
+    let som = 0;
+    for (const sgm of ritSegmenten(ritId)) {
+      som += Math.round(sgm.uren * 100) / 100 * (Number(rit.uurtarief) || 0);
+      som += Math.round(sgm.km * 100) / 100 * (Number(rit.km_tarief) || 0);
+    }
+    klantprijs = Math.round(som * 100) / 100;
+  }
+  db.prepare("UPDATE ritten SET klantprijs = ?, kostprijs = ?, bijgewerkt_op = datetime('now') WHERE id = ?").run(klantprijs, Math.round(kosten * 100) / 100, ritId);
+}
+// Ritten waaraan een deel van een dag gekoppeld kan worden (correctieformulier).
+function rittenKeuze() {
+  return db
+    .prepare(
+      `SELECT r.id, r.ritnummer, r.naam, r.status, k.naam AS klant_naam FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
+       WHERE r.soort = 'registratie' AND r.status != 'geannuleerd' AND r.factuur_id IS NULL
+         AND (r.status != 'afgerond' OR r.datum >= date('now', '-60 days'))
+       ORDER BY r.ritnummer DESC LIMIT 300`
+    )
+    .all();
+}
+function verwijderWerkdag(werkdagId) {
+  const ritIds = db.prepare('SELECT DISTINCT rit_id FROM opdrachten WHERE werkdag_id = ? AND rit_id IS NOT NULL').all(werkdagId).map((r) => r.rit_id);
+  db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdagId);
+  for (const id of ritIds) herberekenRit(id);
+}
+// Ritten die deze chauffeur kan starten of waarop hij verder kan.
+function startbareRitten(chauffeurId) {
+  return db
+    .prepare(
+      `SELECT r.*, k.naam AS klant_naam,
+              (SELECT COUNT(*) FROM opdrachten o WHERE o.rit_id = r.id) AS delen,
+              (SELECT COUNT(*) FROM rit_documenten d WHERE d.rit_id = r.id) AS documenten,
+              (SELECT MAX(w.datum) FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.rit_id = r.id AND w.chauffeur_id = ?) AS mijn_laatste
+       FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
+       WHERE r.soort = 'registratie' AND r.status IN ('gepland', 'onderweg') AND r.factuur_id IS NULL
+         AND (r.chauffeur_id IS NULL OR r.chauffeur_id = ?)
+       ORDER BY (mijn_laatste IS NULL), mijn_laatste DESC, r.ritnummer DESC`
+    )
+    .all(chauffeurId, chauffeurId);
+}
+function herberekenRittenVanDag(werkdagId) {
+  for (const r of db.prepare('SELECT DISTINCT rit_id FROM opdrachten WHERE werkdag_id = ? AND rit_id IS NOT NULL').all(werkdagId)) herberekenRit(r.rit_id);
 }
 
 // Totalen voor een hele werkdag: som van alle opdrachten van die dag, plus
@@ -691,6 +775,7 @@ function chauffeurMagDagWijzigen(werkdag) {
   if (!werkdag) return false;
   if (werkdag.gefactureerd) return false;
   if (db.prepare('SELECT 1 FROM opdrachten WHERE werkdag_id = ? AND gefactureerd = 1').get(werkdag.id)) return false;
+  if (dagOpFactuur(werkdag.id)) return false;
   return String(werkdag.datum) >= correctieGrens();
 }
 function correctieGrens() {
@@ -838,6 +923,7 @@ function verzamelOpdrachtenUitFormulier(v, { magTarief }) {
   const eindTijden = alleWaarden(v, 'opdracht_eind_tijd');
   const eindPlaatsen = alleWaarden(v, 'opdracht_eind_plaats');
   const eindKms = alleWaarden(v, 'opdracht_eind_km');
+  const ritIds = alleWaarden(v, 'opdracht_rit_id');
   const alleStops = verzamelStopsUitFormulier(v);
 
   const opdrachten = [];
@@ -845,6 +931,7 @@ function verzamelOpdrachtenUitFormulier(v, { magTarief }) {
     opdrachten.push({
       id: ids[i] || null,
       klant_id: klantIds[i] || null,
+      rit_id: ritIds.length ? ritIds[i] || null : undefined,
       tariefafspraak_id: magTarief ? tariefIds[i] || null : null,
       start_tijd: startTijden[i] || null,
       start_plaats: (startPlaatsen[i] || '').trim() || null,
@@ -875,18 +962,40 @@ function vervangDagregelsVoorOpdracht(opdrachtId, werkdagId, stops) {
 // bestaande opdracht door een chauffeur (magTarief: false) wordt de kolom
 // tariefafspraak_id helemaal niet aangeraakt, zodat een door de planner
 // gekozen tariefafspraak niet per ongeluk wordt gewist.
+// Een deel van de dag aan een rit koppelen mag alleen aan een geregistreerde
+// rit die nog niet gefactureerd is; de klant komt dan van de rit.
+function geldigeRitVoorKoppeling(ritId, huidigRitId = null) {
+  if (!ritId) return null;
+  const rit = db.prepare("SELECT * FROM ritten WHERE id = ? AND soort = 'registratie' AND status != 'geannuleerd'").get(ritId);
+  if (!rit) return null;
+  if (rit.factuur_id && rit.id !== huidigRitId) return null;
+  return rit;
+}
+
 function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
-  const bestaandeIds = db.prepare('SELECT id FROM opdrachten WHERE werkdag_id = ?').all(werkdagId).map((r) => r.id);
+  const bestaand = db.prepare('SELECT id, rit_id FROM opdrachten WHERE werkdag_id = ?').all(werkdagId);
+  const bestaandeIds = bestaand.map((r) => r.id);
+  const geraakteRitten = new Set(bestaand.map((r) => r.rit_id).filter(Boolean));
   const behoudenIds = new Set();
 
   opdrachten.forEach((o, i) => {
+    // Rit-koppeling: alleen als het formulier er een veld voor had.
+    if (o.rit_id !== undefined) {
+      const huidig = bestaand.find((b) => b.id === o.id);
+      const rit = geldigeRitVoorKoppeling(o.rit_id, huidig ? huidig.rit_id : null);
+      o.rit_id = rit ? rit.id : null;
+      if (rit) {
+        o.klant_id = rit.klant_id;
+        geraakteRitten.add(rit.id);
+      }
+    }
     let opdrachtId = o.id && bestaandeIds.includes(o.id) ? o.id : null;
     if (opdrachtId) {
       behoudenIds.add(opdrachtId);
       db.prepare(
         `UPDATE opdrachten SET volgorde = ?, klant_id = ?, start_tijd = ?, start_plaats = ?, start_km = ?, eind_tijd = ?, eind_plaats = ?, eind_km = ?${
           magTarief ? ', tariefafspraak_id = ?' : ''
-        } WHERE id = ?`
+        }${o.rit_id !== undefined ? ', rit_id = ?' : ''} WHERE id = ?`
       ).run(
         ...[
           i + 1,
@@ -898,6 +1007,7 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
           o.eind_plaats,
           o.eind_km,
           ...(magTarief ? [o.tariefafspraak_id] : []),
+          ...(o.rit_id !== undefined ? [o.rit_id] : []),
           opdrachtId,
         ]
       );
@@ -906,21 +1016,22 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
       behoudenIds.add(opdrachtId);
       const status = o.eind_tijd || o.eind_km != null ? 'afgerond' : 'bezig';
       db.prepare(
-        `INSERT INTO opdrachten (id, werkdag_id, volgorde, klant_id, tariefafspraak_id, start_tijd, start_plaats, start_km, eind_tijd, eind_plaats, eind_km, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO opdrachten (id, werkdag_id, volgorde, klant_id, tariefafspraak_id, start_tijd, start_plaats, start_km, eind_tijd, eind_plaats, eind_km, status, rit_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         opdrachtId,
         werkdagId,
         i + 1,
         o.klant_id,
-        magTarief ? o.tariefafspraak_id : null,
+        magTarief && !o.rit_id ? o.tariefafspraak_id : null,
         o.start_tijd,
         o.start_plaats,
         o.start_km,
         o.eind_tijd,
         o.eind_plaats,
         o.eind_km,
-        status
+        status,
+        o.rit_id || null
       );
     }
     vervangDagregelsVoorOpdracht(opdrachtId, werkdagId, o.stops);
@@ -929,6 +1040,7 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
   for (const id of bestaandeIds) {
     if (!behoudenIds.has(id)) db.prepare('DELETE FROM opdrachten WHERE id = ?').run(id);
   }
+  for (const ritId of geraakteRitten) herberekenRit(ritId);
 }
 
 // Werkt een bestaande dag (alle opdracht-blokken + hun stops) in één keer bij.
@@ -1006,7 +1118,7 @@ function meldChauffeur(chauffeurId, tekst, routeId = null) {
   stuurPushNaarGebruiker(chauffeurId, {
     titel: branding.bedrijfsnaam,
     tekst,
-    url: '/chauffeur/ritopdrachten',
+    url: '/chauffeur/uren',
     meldingId,
   }).catch(() => {});
 }
@@ -1736,7 +1848,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/') {
       if (!gebruiker) return redirect(res, '/login');
       if (kan(gebruiker, 'mijnwerk')) return redirect(res, '/chauffeur');
-      if (kan(gebruiker, 'planning')) return redirect(res, kan(gebruiker, 'overzichten') ? '/planner/dashboard' : '/planner');
+      if (kan(gebruiker, 'planning') || kan(gebruiker, 'ritbeheer')) return redirect(res, kan(gebruiker, 'overzichten') ? '/planner/dashboard' : '/rit');
       return redirect(res, '/account');
     }
 
@@ -1778,7 +1890,23 @@ const server = http.createServer(async (req, res) => {
     if (!gebruiker) return redirect(res, '/login');
 
     // ---- Facturatie (zie src/facturatie.js) ----
-    if (await behandelFacturatie(req, res, url, gebruiker, { leesFormulier, stuurHtml, stuurJson, redirect, layout, opdrachtFactuurInfo })) return;
+    if (await behandelFacturatie(req, res, url, gebruiker, { leesFormulier, stuurHtml, stuurJson, redirect, layout, opdrachtFactuurInfo, ritSegmenten, herberekenRit })) return;
+    // ---- Ritten (zie src/ritten.js) ----
+    if (
+      await behandelRitten(req, res, url, gebruiker, {
+        leesFormulier,
+        stuurHtml,
+        redirect,
+        layout,
+        ritSegmenten,
+        herberekenRit,
+        kostprijzen: () => {
+          const i = haalInstellingen();
+          return { perUur: berekenKostprijsPerUur(i) || 0, perKm: berekenKostprijsPerKm(i) || 0 };
+        },
+      })
+    )
+      return;
 
     // ---- Geüploade bestanden (CMR, pakbon, foto's, handtekening) ----
     // Alleen voor wie er recht op heeft: planning/wagenpark/chauffeurs (lezen),
@@ -1831,7 +1959,12 @@ const server = http.createServer(async (req, res) => {
         );
       }
 
+      // Vanaf V14 worden ritten niet meer vooraf gepland: naar het rittenoverzicht.
       if (methode === 'GET' && pathname === '/planner') {
+        if (kan(gebruiker, 'ritbeheer') || kan(gebruiker, 'facturatie')) return redirect(res, '/rit');
+        return redirect(res, '/facturatie/vrijgeven');
+      }
+      if (methode === 'GET' && pathname === '/planner/oude-ritten') {
         const datumFilter = url.searchParams.get('datum') || '';
         const ritten = haalRitten({ datum: datumFilter || undefined });
         return stuurHtml(
@@ -2352,7 +2485,7 @@ const server = http.createServer(async (req, res) => {
         if (btwNr === null) return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?fout=btw#factuurgegevens`);
         db.prepare(
           `UPDATE klanten SET naam = ?, tav = ?, adres = ?, postcode = ?, plaats = ?, land = ?, telefoon = ?, email = ?, factuur_email = ?,
-             kvk_nummer = ?, btw_nummer = ?, betaaltermijn = ?, btw_regeling = ? WHERE id = ?`
+             kvk_nummer = ?, btw_nummer = ?, betaaltermijn = ?, btw_regeling = ?, taal = ? WHERE id = ?`
         ).run(
           naam,
           t(v.tav, 120),
@@ -2367,6 +2500,7 @@ const server = http.createServer(async (req, res) => {
           btwNr || null,
           Number.isFinite(termijn) && termijn >= 0 && termijn <= 365 ? termijn : null,
           ['nl', 'verlegd', 'buitenland'].includes(v.btw_regeling) ? v.btw_regeling : 'nl',
+          ['nl', 'de', 'en', 'fr'].includes(v.taal) ? v.taal : 'nl',
           klant.id
         );
         logActie(gebruiker, 'Klantgegevens gewijzigd', 'klant', klant.id, naam);
@@ -2525,10 +2659,10 @@ const server = http.createServer(async (req, res) => {
           res,
           200,
           layout({
-            titel: 'Urenregistratie',
+            titel: 'Ritregistratie',
             actief: 'chauffeurs',
             gebruiker,
-            inhoud: pagUrenregistratie({
+            inhoud: pagUrenregistratie({ ritten: rittenKeuze(),
               vandaagWerkdag: werkdag,
               vandaagOpdrachten: opdrachten,
               vandaagTotalen: totalen,
@@ -2554,7 +2688,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Dag toevoegen',
             actief: 'chauffeurs',
             gebruiker,
-            inhoud: pagWerkdagNieuw({ klanten, tariefafspraken, magTariefZien: true, actiePrefix, terugUrl: actiePrefix }),
+            inhoud: pagWerkdagNieuw({ ritten: rittenKeuze(), klanten, tariefafspraken, magTariefZien: true, actiePrefix, terugUrl: actiePrefix }),
           })
         );
       }
@@ -2583,7 +2717,7 @@ const server = http.createServer(async (req, res) => {
       if (plannerUrenVandaagVerwijderenMatch && methode === 'POST') {
         const chauffeurId = plannerUrenVandaagVerwijderenMatch[1];
         const werkdag = haalWerkdagVanVandaag(chauffeurId);
-        if (werkdag && !dagOpFactuur(werkdag.id)) db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+        if (werkdag && !dagOpFactuur(werkdag.id)) verwijderWerkdag(werkdag.id);
         return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren`);
       }
 
@@ -2591,7 +2725,7 @@ const server = http.createServer(async (req, res) => {
       if (plannerWerkdagVerwijderenMatch && methode === 'POST') {
         const [, chauffeurId, werkdagId] = plannerWerkdagVerwijderenMatch;
         const werkdag = haalWerkdagVoorBewerken(werkdagId, chauffeurId);
-        if (werkdag && !dagOpFactuur(werkdag.id)) db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+        if (werkdag && !dagOpFactuur(werkdag.id)) verwijderWerkdag(werkdag.id);
         return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren`);
       }
 
@@ -2619,10 +2753,10 @@ const server = http.createServer(async (req, res) => {
           res,
           200,
           layout({
-            titel: 'Urenregistratie',
+            titel: 'Ritregistratie',
             actief: 'chauffeurs',
             gebruiker,
-            inhoud: pagWerkdagDetail({
+            inhoud: pagWerkdagDetail({ ritten: rittenKeuze(),
               werkdag,
               opdrachten,
               totalen,
@@ -3129,8 +3263,8 @@ const server = http.createServer(async (req, res) => {
         const dagenGewerkt = weekDagen.filter((d) => d.minuten > 0).length;
 
         // Geplande ritten (gepland/onderweg) en openstaande stops uit toegewezen routes.
-        const ritten = haalRittenVoorChauffeur(gebruiker.id);
-        const openTaken = db
+        const ritten = startbareRitten(gebruiker.id);
+        const openTakenOud = db
           .prepare(
             `SELECT t.id, t.type, t.adres, t.tijdvenster_van, t.tijdvenster_tot, t.status, r.datum, k.naam AS klant_naam
              FROM taken t JOIN routes r ON r.id = t.route_id LEFT JOIN klanten k ON k.id = r.klant_id
@@ -3138,11 +3272,16 @@ const server = http.createServer(async (req, res) => {
              ORDER BY r.datum, t.volgorde LIMIT 20`
           )
           .all(gebruiker.id, addDagen(datumVandaag, -7));
+        const openTaken = openTakenOud.slice(0, 0); // routes/taken van vóór V14 worden niet meer getoond
         const openOpdracht = werkdag && werkdag.status !== 'afgerond' ? haalOpenOpdracht(werkdag.id) : null;
         let openOpdrachtKlant = null;
         if (openOpdracht && openOpdracht.klant_id) {
           const k = db.prepare('SELECT naam FROM klanten WHERE id = ?').get(openOpdracht.klant_id);
           openOpdrachtKlant = k ? k.naam : null;
+        }
+        if (openOpdracht && openOpdracht.rit_id) {
+          const r = db.prepare('SELECT ritnummer FROM ritten WHERE id = ?').get(openOpdracht.rit_id);
+          if (r) openOpdracht.rit_nummer = r.ritnummer;
         }
 
         const uur = Number(huidigeTijd().slice(0, 2));
@@ -3201,7 +3340,8 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      if (methode === 'GET' && pathname === '/chauffeur/ritopdrachten') {
+      if (methode === 'GET' && pathname === '/chauffeur/ritopdrachten') return redirect(res, '/chauffeur/uren');
+      if (methode === 'GET' && pathname === '/chauffeur/ritopdrachten-oud') {
         const ritten = haalRittenVoorChauffeur(gebruiker.id).map((r) => {
           if (r.status === 'onderweg') maakStopsEchtIndienNodig(r);
           return { ...r, stops: haalRitStops(r) };
@@ -3345,26 +3485,34 @@ const server = http.createServer(async (req, res) => {
         const totalen = berekenWerkdagTotalen(werkdag, opdrachten);
         const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
         const historie = haalWerkdagenHistorie(gebruiker.id, 14);
+        const FOUTEN = {
+          vergrendeld: 'Deze dag is al gefactureerd en kan niet meer worden gewijzigd. Vraag kantoor om het aan te passen.',
+          rit: 'Deze rit kan niet (meer) gestart worden. Kies een andere rit.',
+          km: 'Vul een geldige kilometerstand in (bij het stoppen niet lager dan bij het starten).',
+          bezig: 'Je bent nog met een rit bezig. Stop die eerst.',
+        };
         return stuurHtml(
           res,
           200,
           layout({
-            titel: 'Urenregistratie',
+            titel: 'Ritregistratie',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: pagUrenregistratie({
+            inhoud: pagUrenregistratie({ ritten: rittenKeuze(),
               vandaagWerkdag: werkdag,
               vandaagOpdrachten: opdrachten,
               vandaagTotalen: totalen,
               historie,
               klanten,
-              standaardBeginplaats: werkdag ? null : haalLaatsteEindplaats(gebruiker.id),
+              standaardBeginplaats: haalLaatsteEindplaats(gebruiker.id),
               actiePrefix: '/chauffeur/uren',
               opgeslagen: url.searchParams.get('succes') === '1',
-              fout:
-                url.searchParams.get('fout') === 'vergrendeld'
-                  ? 'Deze dag is al gefactureerd en kan niet meer worden gewijzigd. Vraag de planning om het aan te passen.'
-                  : '',
+              fout: FOUTEN[url.searchParams.get('fout')] || '',
+              ritStart: {
+                ritten: startbareRitten(gebruiker.id),
+                magAanmaken: kan(gebruiker, 'ritbeheer', BEWERKEN),
+                gekozen: url.searchParams.get('rit') || '',
+              },
             }),
           })
         );
@@ -3379,7 +3527,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Dag toevoegen',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: pagWerkdagNieuw({
+            inhoud: pagWerkdagNieuw({ ritten: rittenKeuze(),
               klanten,
               actiePrefix: '/chauffeur/uren',
               terugUrl: '/chauffeur/uren',
@@ -3424,7 +3572,8 @@ const server = http.createServer(async (req, res) => {
         const openOpdracht = werkdag ? haalOpenOpdracht(werkdag.id) : null;
         if (openOpdracht) {
           const v = await leesFormulier(req);
-          if (v.eind_km) {
+          if (v.eind_km !== undefined && v.eind_km !== '' && Number.isFinite(Number(v.eind_km))) {
+            if (openOpdracht.start_km != null && Number(v.eind_km) < openOpdracht.start_km) return redirect(res, '/chauffeur/uren?fout=km');
             const eindTijd = huidigeTijd();
             const openRegel = haalOpenDagregel(openOpdracht.id);
             if (openRegel) db.prepare('UPDATE dagregels SET tijd_vertrek = ? WHERE id = ?').run(eindTijd, openRegel.id);
@@ -3434,8 +3583,62 @@ const server = http.createServer(async (req, res) => {
               (v.eind_plaats || '').trim() || null,
               openOpdracht.id
             );
+            // Niets meer open op deze dag? Dan is de dag ook klaar.
+            if (!haalOpenOpdracht(werkdag.id)) {
+              const liters = v.liters_verbruikt !== undefined && v.liters_verbruikt !== '' && Number(v.liters_verbruikt) >= 0 ? Number(v.liters_verbruikt) : null;
+              db.prepare(
+                "UPDATE werkdagen SET eind_tijd = ?, status = 'afgerond', liters_verbruikt = CASE WHEN ? IS NULL THEN liters_verbruikt ELSE COALESCE(liters_verbruikt, 0) + ? END WHERE id = ?"
+              ).run(eindTijd, liters, liters, werkdag.id);
+            }
+            if (openOpdracht.rit_id) {
+              if (v.klaar === '1') {
+                db.prepare("UPDATE ritten SET status = 'afgerond', afgerond_op = datetime('now') WHERE id = ? AND status IN ('gepland', 'onderweg')").run(openOpdracht.rit_id);
+                logActie(gebruiker, 'Rit afgerond', 'rit', openOpdracht.rit_id, '');
+              }
+              herberekenRit(openOpdracht.rit_id);
+              if (v.klaar === '1') return redirect(res, `/rit/${openOpdracht.rit_id}?ok=${encodeURIComponent('Rit afgerond.')}`);
+            }
           }
         }
+        return redirect(res, '/chauffeur/uren');
+      }
+
+      // Verder met een rit (of een nieuwe rit beginnen): er komt een deel bij
+      // op de rit, met de beginplaats en de kilometerstand van nu. Bestaat de
+      // dag nog niet, dan wordt hij aangemaakt.
+      if (methode === 'POST' && pathname === '/chauffeur/uren/rit/starten') {
+        const v = await leesFormulier(req);
+        const rit = db
+          .prepare(
+            `SELECT * FROM ritten WHERE id = ? AND soort = 'registratie' AND status IN ('gepland', 'onderweg') AND factuur_id IS NULL
+             AND (chauffeur_id IS NULL OR chauffeur_id = ?)`
+          )
+          .get(String(v.rit_id || ''), gebruiker.id);
+        if (!rit) return redirect(res, '/chauffeur/uren?fout=rit');
+        if (v.start_km === undefined || v.start_km === '' || !Number.isFinite(Number(v.start_km))) return redirect(res, `/chauffeur/uren?fout=km&rit=${rit.id}`);
+        let werkdag = haalWerkdagVanVandaag(gebruiker.id);
+        if (werkdag && haalOpenOpdracht(werkdag.id)) return redirect(res, '/chauffeur/uren?fout=bezig');
+        const nu = huidigeTijd();
+        if (!werkdag) {
+          const werkdagId = nieuweId();
+          db.prepare(`INSERT INTO werkdagen (id, chauffeur_id, datum, start_tijd, status, klant_id) VALUES (?, ?, ?, ?, 'bezig', ?)`).run(
+            werkdagId,
+            gebruiker.id,
+            vandaagIso(),
+            nu,
+            rit.klant_id || null
+          );
+          werkdag = { id: werkdagId };
+        } else {
+          db.prepare("UPDATE werkdagen SET status = 'bezig', eind_tijd = NULL, start_tijd = COALESCE(start_tijd, ?) WHERE id = ?").run(nu, werkdag.id);
+        }
+        const volgorde = db.prepare('SELECT COALESCE(MAX(volgorde), 0) AS m FROM opdrachten WHERE werkdag_id = ?').get(werkdag.id).m + 1;
+        db.prepare(
+          `INSERT INTO opdrachten (id, werkdag_id, volgorde, klant_id, rit_id, start_tijd, start_plaats, start_km, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bezig')`
+        ).run(nieuweId(), werkdag.id, volgorde, rit.klant_id || null, rit.id, nu, (v.start_plaats || '').trim().slice(0, 200) || null, Number(v.start_km));
+        db.prepare("UPDATE ritten SET status = 'onderweg', gestart_op = COALESCE(gestart_op, datetime('now')), bijgewerkt_op = datetime('now') WHERE id = ?").run(rit.id);
+        logActie(gebruiker, 'Rit gestart', 'rit', rit.id, `Rit ${rit.ritnummer}`);
         return redirect(res, '/chauffeur/uren');
       }
 
@@ -3479,7 +3682,7 @@ const server = http.createServer(async (req, res) => {
       if (methode === 'POST' && pathname === '/chauffeur/uren/verwijderen') {
         const werkdag = haalWerkdagVanVandaag(gebruiker.id);
         if (chauffeurMagDagWijzigen(werkdag)) {
-          db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+          verwijderWerkdag(werkdag.id);
           logActie(gebruiker, 'Dag verwijderd', 'werkdag', werkdag.id, werkdag.datum);
         }
         return redirect(res, '/chauffeur/uren');
@@ -3555,7 +3758,7 @@ const server = http.createServer(async (req, res) => {
       if (werkdagVerwijderenMatch && methode === 'POST') {
         const werkdag = haalWerkdagVoorBewerken(werkdagVerwijderenMatch[1], gebruiker.id);
         if (chauffeurMagDagWijzigen(werkdag)) {
-          db.prepare('DELETE FROM werkdagen WHERE id = ?').run(werkdag.id);
+          verwijderWerkdag(werkdag.id);
           logActie(gebruiker, 'Dag verwijderd', 'werkdag', werkdag.id, werkdag.datum);
         }
         return redirect(res, '/chauffeur/uren');
@@ -3587,10 +3790,10 @@ const server = http.createServer(async (req, res) => {
           res,
           200,
           layout({
-            titel: 'Urenregistratie',
+            titel: 'Ritregistratie',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: pagWerkdagDetail({
+            inhoud: pagWerkdagDetail({ ritten: rittenKeuze(),
               werkdag,
               opdrachten,
               totalen,

@@ -14,8 +14,9 @@ export const BEHEER = 3;
 export const NIVEAU_NAMEN = { 0: 'Geen', 1: 'Lezen', 2: 'Bewerken', 3: 'Beheer' };
 
 export const MODULES = [
-  ['mijnwerk', 'Mijn werk (ritopdrachten, uren, meldingen)'],
-  ['planning', 'Planning (dashboard & ritten)'],
+  ['mijnwerk', 'Mijn werk (ritregistratie, meldingen)'],
+  ['ritbeheer', 'Ritten aanmaken, wijzigen & klaarzetten voor facturatie'],
+  ['planning', 'Planning (vrijgeven voor facturatie)'],
   ['overzichten', 'Weekoverzicht, financieel & prijscalculator'],
   ['facturatie', 'Facturatie (verkoopfacturen & grootboek)'],
   ['wagenpark', 'Wagenpark (voertuigen & incidenten)'],
@@ -29,7 +30,7 @@ export const MODULE_LABELS = Object.fromEntries(MODULES);
 // Modules gegroepeerd onder koppen (menu en rechtenpagina)
 export const MODULE_GROEPEN = [
   ['Mijn werk', ['mijnwerk']],
-  ['Planning', ['planning']],
+  ['Planning', ['ritbeheer', 'planning']],
   ['Overzichten & financiën', ['overzichten', 'facturatie']],
   ['Wagenpark', ['wagenpark']],
   ['Relaties', ['relaties', 'chauffeurs']],
@@ -47,6 +48,7 @@ export const ROLLEN = [
 // Beginstand, aan te passen in Beheer → Rechten per functierol.
 export const STANDAARD_MATRIX = {
   mijnwerk: { administratie: 0, directie: 2, planning: 2, chauffeur: 2 },
+  ritbeheer: { administratie: 0, directie: 3, planning: 0, chauffeur: 0 },
   planning: { administratie: 1, directie: 3, planning: 3, chauffeur: 0 },
   overzichten: { administratie: 3, directie: 3, planning: 2, chauffeur: 0 },
   facturatie: { administratie: 3, directie: 3, planning: 0, chauffeur: 0 },
@@ -107,6 +109,8 @@ export function synchroniseerRolKolom(gebruikerId) {
  */
 export function vereisteVoorPad(pathname, methode) {
   let module = null;
+  // Ritten (vanaf V14): chauffeurs, directie en administratie — de route controleert zelf.
+  if (pathname === '/rit' || pathname.startsWith('/rit/')) return { module: null, niveau: LEZEN, eigenControle: true };
   if (pathname.startsWith('/chauffeur')) module = 'mijnwerk';
   else if (pathname.startsWith('/beheer') || pathname.startsWith('/planner/backups')) module = 'beheer';
   else if (/^\/planner\/(voertuigen|incidenten)(\/|$)/.test(pathname)) module = 'wagenpark';

@@ -854,6 +854,48 @@ if (db.prepare('SELECT COUNT(*) AS n FROM grootboekrekeningen').get().n === 0) {
   ].forEach((r) => ins.run(...r));
 }
 
+// ---- Ritregistratie (vanaf V14) ----
+// Een rit wordt door de directie aangemaakt (ritnummer, klant, vast bedrag of
+// regie). Chauffeurs registreren daarop hun tijden, km en stops (opdrachten
+// met rit_id), scannen documenten in en boeken kosten (alleen nacalculatie).
+voegKolomToeIndienNodig('ritten', 'soort', "TEXT NOT NULL DEFAULT 'planning'");
+voegKolomToeIndienNodig('ritten', 'prijs_type', 'TEXT');
+voegKolomToeIndienNodig('ritten', 'uurtarief', 'REAL');
+voegKolomToeIndienNodig('ritten', 'km_tarief', 'REAL');
+voegKolomToeIndienNodig('ritten', 'referentie', 'TEXT');
+voegKolomToeIndienNodig('ritten', 'afgerond_op', 'TEXT');
+voegKolomToeIndienNodig('ritten', 'aangemaakt_door', 'TEXT');
+voegKolomToeIndienNodig('opdrachten', 'rit_id', 'TEXT');
+// Taal van facturen per klant en per factuur (V16): nl, de, en, fr.
+voegKolomToeIndienNodig('klanten', 'taal', "TEXT NOT NULL DEFAULT 'nl'");
+voegKolomToeIndienNodig('facturen', 'taal', "TEXT NOT NULL DEFAULT 'nl'");
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_opdrachten_rit ON opdrachten(rit_id);
+CREATE TABLE IF NOT EXISTS rit_documenten (
+  id TEXT PRIMARY KEY,
+  rit_id TEXT NOT NULL REFERENCES ritten(id) ON DELETE CASCADE,
+  soort TEXT NOT NULL,
+  bestand TEXT NOT NULL,
+  paginas INTEGER NOT NULL DEFAULT 1,
+  omschrijving TEXT,
+  geupload_door TEXT REFERENCES gebruikers(id) ON DELETE SET NULL,
+  aangemaakt_op TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rit_documenten_rit ON rit_documenten(rit_id);
+CREATE TABLE IF NOT EXISTS rit_kosten (
+  id TEXT PRIMARY KEY,
+  rit_id TEXT NOT NULL REFERENCES ritten(id) ON DELETE CASCADE,
+  datum TEXT NOT NULL,
+  soort TEXT NOT NULL,
+  omschrijving TEXT,
+  bedrag REAL NOT NULL DEFAULT 0,
+  bon_bestand TEXT,
+  geboekt_door TEXT REFERENCES gebruikers(id) ON DELETE SET NULL,
+  aangemaakt_op TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rit_kosten_rit ON rit_kosten(rit_id);
+`);
+
 /**
  * Eerste beheerder: bestaat er nog geen account voor ADMIN_EMAIL, dan wordt
  * die aangemaakt met functierol Directie en de vlag Beheerder.

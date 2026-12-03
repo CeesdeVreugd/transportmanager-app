@@ -1023,3 +1023,150 @@ document.querySelectorAll('.factuurregels-tabel textarea').forEach((t) => {
   pas();
   t.addEventListener('input', pas);
 });
+
+// ---- Ritformulier: vast bedrag of regie (velden tonen/verbergen) ----
+(function () {
+  const blok = document.querySelector('[data-prijskeuze]');
+  if (!blok) return;
+  const pas = () => {
+    const gekozen = (blok.querySelector('input[name="prijs_type"]:checked') || {}).value || 'vast';
+    blok.querySelectorAll('[data-alleen]').forEach((el) => {
+      const aan = el.getAttribute('data-alleen') === gekozen;
+      el.hidden = !aan;
+      el.querySelectorAll('input').forEach((i) => (i.disabled = !aan));
+    });
+  };
+  blok.addEventListener('change', pas);
+  pas();
+})();
+
+// ---- Documenten scannen op een rit ----
+// Elke foto wordt in de browser recht gezet, verkleind (max. 2000 px) en iets
+// contrastrijker gemaakt, zodat een CMR goed leesbaar en klein blijft. Alle
+// pagina's gaan in één keer naar de server, die er één PDF van maakt.
+(function () {
+  const form = document.querySelector('[data-scanform]');
+  if (!form || !window.fetch || !window.FormData) return;
+  const lijst = form.querySelector('[data-scan-paginas]');
+  const knop = form.querySelector('[data-scan-opslaan]');
+  const paginas = [];
+
+  function laadBeeld(file) {
+    if (window.createImageBitmap) {
+      return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => laadViaImg(file));
+    }
+    return laadViaImg(file);
+  }
+  function laadViaImg(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { resolve(img); setTimeout(() => URL.revokeObjectURL(url), 1000); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('foto')); };
+      img.src = url;
+    });
+  }
+  async function verwerk(file) {
+    if (!/^image\//.test(file.type) || /heic|heif/i.test(file.type)) return file;
+    try {
+      const beeld = await laadBeeld(file);
+      const bw = beeld.width;
+      const bh = beeld.height;
+      const schaal = Math.min(1, 2000 / Math.max(bw, bh));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bw * schaal);
+      c.height = Math.round(bh * schaal);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      if ('filter' in ctx) ctx.filter = 'contrast(1.15) brightness(1.04)';
+      ctx.drawImage(beeld, 0, 0, c.width, c.height);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82));
+      if (!blob) return file;
+      return new File([blob], 'pagina.jpg', { type: 'image/jpeg' });
+    } catch (e) {
+      return file;
+    }
+  }
+  function teken() {
+    lijst.innerHTML = '';
+    lijst.hidden = !paginas.length;
+    paginas.forEach((p, i) => {
+      const vak = document.createElement('div');
+      vak.className = 'scan-pagina';
+      if (p.type === 'application/pdf') {
+        const s = document.createElement('span');
+        s.className = 'scan-pdf';
+        s.textContent = 'PDF';
+        vak.appendChild(s);
+      } else {
+        const img = document.createElement('img');
+        img.alt = 'Pagina ' + (i + 1);
+        img.src = p.url;
+        vak.appendChild(img);
+      }
+      const nr = document.createElement('b');
+      nr.textContent = String(i + 1);
+      vak.appendChild(nr);
+      const weg = document.createElement('button');
+      weg.type = 'button';
+      weg.className = 'scan-weg';
+      weg.setAttribute('aria-label', 'Pagina ' + (i + 1) + ' weghalen');
+      weg.textContent = '×';
+      weg.addEventListener('click', () => {
+        if (p.url) URL.revokeObjectURL(p.url);
+        paginas.splice(i, 1);
+        teken();
+      });
+      vak.appendChild(weg);
+      lijst.appendChild(vak);
+    });
+    knop.textContent = paginas.length
+      ? 'Document opslaan (' + paginas.length + (paginas.length === 1 ? ' pagina)' : " pagina's)")
+      : 'Document opslaan';
+  }
+  form.querySelectorAll('[data-scan-invoer]').forEach((invoer) => {
+    invoer.addEventListener('change', async () => {
+      const files = Array.from(invoer.files || []);
+      invoer.value = '';
+      knop.disabled = true;
+      knop.textContent = 'Foto verwerken…';
+      for (const f of files) {
+        const klaar = await verwerk(f);
+        paginas.push({ file: klaar, type: klaar.type, url: /^image\//.test(klaar.type) ? URL.createObjectURL(klaar) : null });
+      }
+      knop.disabled = false;
+      teken();
+    });
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!paginas.length) {
+      knop.textContent = 'Maak eerst een foto';
+      setTimeout(teken, 1600);
+      return;
+    }
+    const fd = new FormData();
+    const soort = form.querySelector('input[name="soort"]:checked');
+    fd.append('soort', soort ? soort.value : 'overig');
+    fd.append('omschrijving', (form.querySelector('input[name="omschrijving"]') || {}).value || '');
+    paginas.forEach((p, i) => fd.append('bestand', p.file, p.type === 'application/pdf' ? 'document.pdf' : 'pagina-' + (i + 1) + '.jpg'));
+    knop.disabled = true;
+    knop.textContent = 'Opslaan…';
+    try {
+      const r = await fetch(form.action, { method: 'POST', body: fd, credentials: 'same-origin' });
+      window.location.href = r.url || window.location.href;
+    } catch (err) {
+      knop.disabled = false;
+      knop.textContent = 'Opslaan mislukt — probeer opnieuw';
+    }
+  });
+})();
+
+// Kosten: naam van de gekozen bon tonen.
+document.querySelectorAll('[data-bon-invoer]').forEach((i) => {
+  i.addEventListener('change', () => {
+    const doel = i.closest('form').querySelector('[data-bon-naam]');
+    if (doel) doel.textContent = i.files && i.files[0] ? 'Bon toegevoegd ✓' : '';
+  });
+});

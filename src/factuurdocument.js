@@ -1,3 +1,4 @@
+import { tekst, taalCode, euroT, bedragT, datumT, eenheidT, langeDatumT, landT } from './talen.js';
 // Factuurdocumenten: PDF in de huisstijl en UBL (SI-UBL 2.0 / NLCIUS).
 //
 // De PDF wordt zonder extra pakketten opgebouwd (zelfde filosofie als
@@ -281,197 +282,244 @@ export function berekenTotalen(regels) {
 }
 
 /**
- * Maakt de factuur-PDF.
- * f: { nummer, soort, factuurdatum, vervaldatum, uw_referentie, onze_referentie, opmerking }
- * klant: { naam, tav, adres, postcode, plaats, land, btw_nummer, btw_regeling }
- * bedrijf: { naam, adres, postcode, plaats, telefoon, email, website, kvk, btw, iban, bic }
+ * Maakt de factuur-PDF in de huisstijl van De Vreugd (opbouw gelijk aan de
+ * facturen van De Vreugd Productietechniek): logo links, bedrijfsgegevens
+ * rechts, factuuradres en laad/losadres naast elkaar, de factuurgegevens met
+ * de referentie van de klant groot en vet, de regels, totalen, betaaltekst en
+ * een voettekst. Alle teksten in de taal van de factuur (nl/de/en/fr).
+ *
+ * f: { nummer, soort, taal, factuurdatum, vervaldatum, uw_referentie, onze_referentie, opmerking }
+ * klant: { naam, tav, adres, postcode, plaats, land, btw_nummer, taal }
+ * bedrijf: { naam, adres, postcode, plaats, telefoon, email, website, kvk, btw, iban, bic, slogan, voorwaarden }
+ * rit (optioneel): { van, naar } — laad- en losadres bij een factuur van één rit.
  */
-export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, creditVanNummer = null }) {
+export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, creditVanNummer = null, rit = null }) {
   const pdf = new Pdf();
-  const L = 50;
-  const R = A4_B - 50;
+  const taal = taalCode(f.taal || (klant && klant.taal));
+  const t = tekst(taal);
+  // Bedragen en korte datums in Nederlandse notatie (zoals de huisstijl), teksten vertaald.
+  const euro = (n) => euroT(n, 'nl');
+  const kort = (iso) => datumT(iso, 'nl');
+  const L = 40;
+  const R = A4_B - 40;
+  const ZW = [0.1, 0.1, 0.12];
+  const ACCENT = [21 / 255, 101 / 255, 230 / 255];
+  const ROOD = [0.75, 0.2, 0.15];
   const totalen = berekenTotalen(regels);
   const isCredit = f.soort === 'credit';
+  const titel = isCredit ? t.creditfactuur : t.factuur;
 
-  // Kolommen van de regeltabel.
-  const K = { datum: L, oms: L + 58, aantal: 372, prijs: 428, btw: 438, bedrag: R };
-  const omsMax = 205;
-
-  function kop(paginaNr) {
+  // ---- Kop (elke pagina): logo links, bedrijfsgegevens rechts ----
+  function kop() {
     const lg = logo();
     if (lg) {
-      const w = 170;
-      pdf.afbeelding(L, A4_H - 50 - (w * lg.hoogte) / lg.breedte, w, (w * lg.hoogte) / lg.breedte);
+      const w = 175;
+      const h = (w * lg.hoogte) / lg.breedte;
+      pdf.afbeelding(L, A4_H - 40 - h, w, h);
     } else {
       pdf.tekst(L, A4_H - 70, bedrijf.naam || '', { grootte: 18, vet: true, kleur: BLAUW });
     }
-    let y = A4_H - 52;
-    const rechtsRegels = [
-      [bedrijf.naam, true],
-      [bedrijf.adres],
-      [[bedrijf.postcode, bedrijf.plaats].filter(Boolean).join(' ')],
-      [bedrijf.telefoon ? `T ${bedrijf.telefoon}` : ''],
-      [bedrijf.email],
-      [bedrijf.website],
-    ].filter(([t]) => t);
-    for (const [t, vet] of rechtsRegels) {
-      pdf.tekst(R, y, t, { grootte: 8.5, vet: !!vet, kleur: vet ? BLAUW : GRIJS, rechts: true });
-      y -= 11.5;
-    }
-    if (paginaNr > 1) {
-      pdf.tekst(L, A4_H - 120, `${isCredit ? 'Creditfactuur' : 'Factuur'} ${f.nummer || 'concept'} (vervolg)`, { grootte: 11, vet: true, kleur: BLAUW });
-    }
-  }
-
-  function voet(paginaNr, totaal) {
-    pdf.lijn(L, 62, R, 62);
-    const delen = [
-      bedrijf.kvk ? `KvK ${bedrijf.kvk}` : '',
-      bedrijf.btw ? `Btw ${bedrijf.btw}` : '',
+    const X = 400;
+    let y = A4_H - 44;
+    pdf.tekst(X, y, bedrijf.naam || '', { grootte: 10, vet: true, kleur: ZW });
+    y -= 13;
+    const regelsRechts = [
+      bedrijf.adres,
+      [bedrijf.postcode, bedrijf.plaats].filter(Boolean).join(' '),
+      bedrijf.email ? `E: ${bedrijf.email}` : '',
+      bedrijf.telefoon ? `T: ${bedrijf.telefoon}` : '',
+      bedrijf.website ? `W: ${bedrijf.website}` : '',
+      bedrijf.kvk ? `${t.kopKvk} ${bedrijf.kvk}` : '',
       bedrijf.iban ? `IBAN ${bedrijf.iban}` : '',
       bedrijf.bic ? `BIC ${bedrijf.bic}` : '',
-    ].filter(Boolean);
-    pdf.tekst(L, 48, delen.join('   ·   '), { grootte: 7.5, kleur: GRIJS });
-    pdf.tekst(R, 48, `Pagina ${paginaNr} van ${totaal}`, { grootte: 7.5, kleur: GRIJS, rechts: true });
-    if (concept) pdf.tekst(L, 34, 'CONCEPT – dit is nog geen geldige factuur', { grootte: 7.5, vet: true, kleur: [0.75, 0.2, 0.15] });
+      bedrijf.btw ? `${t.kopBtw} ${bedrijf.btw}` : '',
+    ]
+      .flatMap((r) => String(r || '').split(/\r?\n/))
+      .filter((r) => r.trim());
+    for (const r of regelsRechts) {
+      pdf.tekst(X, y, r, { grootte: 8.5, kleur: ZW });
+      y -= 11.5;
+    }
+    return y;
   }
 
-  // ---- Pagina 1: adressen en factuurgegevens ----
-  kop(1);
-  let y = A4_H - 150;
-  pdf.tekst(L, y, isCredit ? 'CREDITFACTUUR' : 'FACTUUR', { grootte: 22, vet: true, kleur: BLAUW });
-  if (concept) pdf.tekst(L + tekstBreedte(isCredit ? 'CREDITFACTUUR' : 'FACTUUR', 22, true) + 12, y, 'CONCEPT', { grootte: 12, vet: true, kleur: [0.75, 0.2, 0.15] });
+  // ---- Voet (elke pagina) ----
+  function voet(paginaNr, totaal) {
+    pdf.tekst(L, 66, String(bedrijf.naam || '').toUpperCase(), { grootte: 12.5, vet: true, kleur: ACCENT });
+    if (bedrijf.slogan) pdf.tekst(R, 66, String(bedrijf.slogan).toUpperCase(), { grootte: 12.5, vet: true, kleur: ACCENT, rechts: true });
+    let y = 50;
+    if (bedrijf.voorwaarden) {
+      for (const r of afbreken(String(bedrijf.voorwaarden), 6.5, R - L).slice(0, 3)) {
+        pdf.tekst(L, y, r, { grootte: 6.5, kleur: [0.45, 0.45, 0.5] });
+        y -= 8.5;
+      }
+    }
+    if (totaal > 1) pdf.tekst(R, 30, t.pagina(paginaNr, totaal), { grootte: 7.5, kleur: [0.45, 0.45, 0.5], rechts: true });
+    if (concept) pdf.tekst(L, 30, t.conceptVoet, { grootte: 7.5, vet: true, kleur: ROOD });
+  }
 
-  y -= 34;
-  const klantRegels = [
-    [klant.naam, true],
-    [klant.tav ? `T.a.v. ${klant.tav}` : ''],
-    ...String(klant.adres || '')
-      .split(/\r?\n/)
-      .map((r) => [r.trim()]),
-    [[klant.postcode, klant.plaats].filter(Boolean).join('  ')],
-    [klant.land && klant.land !== 'NL' ? klant.land : ''],
-    [klant.btw_nummer ? `Btw-nr. ${klant.btw_nummer}` : ''],
-  ].filter(([t]) => t);
-  let yk = y;
-  for (const [t, vet] of klantRegels) {
-    for (const deel of afbreken(t, 10, 270, !!vet)) {
-      pdf.tekst(L, yk, deel, { grootte: 10, vet: !!vet });
-      yk -= 13.5;
+  // ---- Pagina 1 ----
+  const onderKop = kop();
+  let y = Math.min(onderKop - 22, A4_H - 190);
+
+  // Adressen: factuuradres links, laad- en losadres rechts.
+  const landRegel = (land) => (land && (land !== 'NL' || taal !== 'nl') ? landT(land, taal) : '');
+  const factuurAdres = [
+    klant.naam,
+    klant.tav ? `${t.tav} ${klant.tav}` : '',
+    ...String(klant.adres || '').split(/\r?\n/),
+    [klant.postcode, klant.plaats].filter(Boolean).join('  '),
+    landRegel(klant.land),
+  ].filter((r) => String(r || '').trim());
+  const RX = 300;
+  pdf.tekst(L, y, t.factuuradres, { grootte: 10, vet: true, kleur: ZW });
+  if (rit && (rit.van || rit.naar)) pdf.tekst(RX, y, t.ritadres, { grootte: 10, vet: true, kleur: ZW });
+  let yl = y - 18;
+  for (const r of factuurAdres) {
+    for (const deel of afbreken(r, 10, RX - L - 16)) {
+      pdf.tekst(L, yl, deel, { grootte: 10, kleur: ZW });
+      yl -= 15;
     }
   }
-
-  const meta = [
-    [isCredit ? 'Creditnummer' : 'Factuurnummer', f.nummer || 'concept'],
-    ['Factuurdatum', datumNl(f.factuurdatum) || '—'],
-    ...(isCredit ? [] : [['Vervaldatum', datumNl(f.vervaldatum) || '—']]),
-    ...(creditVanNummer ? [['Betreft factuur', creditVanNummer]] : []),
-    ...(f.uw_referentie ? [['Uw referentie', f.uw_referentie]] : []),
-    ...(f.onze_referentie ? [['Onze referentie', f.onze_referentie]] : []),
-  ];
-  let ym = y;
-  for (const [k, v] of meta) {
-    pdf.tekst(340, ym, k, { grootte: 9, kleur: GRIJS });
-    pdf.tekst(R, ym, String(v), { grootte: 9.5, vet: true, rechts: true });
-    ym -= 14;
+  let yr = y - 18;
+  if (rit && (rit.van || rit.naar)) {
+    for (const [label, waarde] of [
+      [t.laden, rit.van],
+      [t.lossen, rit.naar],
+    ]) {
+      if (!waarde) continue;
+      pdf.tekst(RX, yr, `${label}:`, { grootte: 10, kleur: GRIJS });
+      const lx = RX + tekstBreedte(`${label}: `, 10) + 4;
+      for (const deel of afbreken(String(waarde), 10, R - lx)) {
+        pdf.tekst(lx, yr, deel, { grootte: 10, kleur: ZW });
+        yr -= 15;
+      }
+    }
   }
-  y = Math.min(yk, ym) - 20;
+  y = Math.min(yl, yr) - 16;
+
+  // Titel en factuurgegevens.
+  pdf.tekst(L, y, titel, { grootte: 15, vet: true, kleur: ZW });
+  if (concept) pdf.tekst(L + tekstBreedte(titel, 15, true) + 10, y, t.concept, { grootte: 10, vet: true, kleur: ROOD });
+  y -= 22;
+  const meta = [
+    [isCredit ? t.creditnummer : t.factuurnummer, f.nummer || t.concept.toLowerCase()],
+    [t.factuurdatum, langeDatumT(f.factuurdatum, taal) || '—'],
+    ...(creditVanNummer ? [[t.betreftFactuur, creditVanNummer]] : []),
+    ...(f.onze_referentie ? [[t.onzeReferentie, f.onze_referentie]] : []),
+    ...(klant.btw_nummer ? [[t.uwBtwNummer, klant.btw_nummer]] : []),
+  ];
+  const labelB = Math.max(...meta.map(([k]) => tekstBreedte(k, 10))) + 8;
+  // Referentie van de klant rechts naast de factuurgegevens, vetgedrukt.
+  if (f.uw_referentie) {
+    const RXR = 330;
+    const label = `${t.uwReferentie}: `;
+    pdf.tekst(RXR, y, label, { grootte: 10, vet: true, kleur: ZW });
+    const vx = RXR + tekstBreedte(label, 10, true);
+    afbreken(String(f.uw_referentie), 10, R - vx, true).forEach((d, i) => pdf.tekst(vx, y - i * 14, d, { grootte: 10, vet: true, kleur: ZW }));
+  }
+  for (const [k, v, stijl] of meta) {
+    const groot = stijl === 'groot';
+    pdf.tekst(L, y, k, { grootte: 10, kleur: ZW, vet: groot });
+    pdf.tekst(L + labelB, y, ':', { grootte: 10, kleur: ZW, vet: groot });
+    const delen = afbreken(String(v), groot ? 13 : 10, R - (L + labelB + 10), groot);
+    delen.forEach((d, i) => pdf.tekst(L + labelB + 10, y - i * (groot ? 16 : 14), d, { grootte: groot ? 13 : 10, vet: groot, kleur: groot ? BLAUW : ZW }));
+    y -= (groot ? 19 : 16) + (delen.length - 1) * (groot ? 16 : 14);
+  }
+  y -= 8;
+  pdf.tekst(L, y, t.hierbij, { grootte: 10, kleur: ZW });
+  y -= 22;
 
   // ---- Regels ----
+  const K = { pos: L + 3, aantal: L + 30, eenheid: L + 66, oms: L + 112, prijs: 478, sub: R - 3 };
+  const omsMax = K.prijs - 62 - K.oms;
   function tabelKop(yy) {
-    pdf.rect(L, yy - 6, R - L, 20, BLAUW);
-    const wit = [1, 1, 1];
-    pdf.tekst(K.datum + 6, yy, 'Datum', { grootte: 8.5, vet: true, kleur: wit });
-    pdf.tekst(K.oms, yy, 'Omschrijving', { grootte: 8.5, vet: true, kleur: wit });
-    pdf.tekst(K.aantal, yy, 'Aantal', { grootte: 8.5, vet: true, kleur: wit, rechts: true });
-    pdf.tekst(K.prijs, yy, 'Prijs', { grootte: 8.5, vet: true, kleur: wit, rechts: true });
-    pdf.tekst(K.btw + 4, yy, 'Btw', { grootte: 8.5, vet: true, kleur: wit });
-    pdf.tekst(K.bedrag - 6, yy, 'Bedrag', { grootte: 8.5, vet: true, kleur: wit, rechts: true });
-    return yy - 22;
+    pdf.rect(L, yy - 5, R - L, 17, [0.9, 0.9, 0.9]);
+    const o = { grootte: 9.5, kleur: ZW };
+    pdf.tekst(K.pos, yy, t.pos, o);
+    pdf.tekst(K.aantal, yy, t.aantal, o);
+    pdf.tekst(K.eenheid, yy, t.eenheid, o);
+    pdf.tekst(K.oms, yy, t.omschrijving, o);
+    pdf.tekst(K.prijs, yy, t.prijsEenheid, { ...o, rechts: true });
+    pdf.tekst(K.sub, yy, t.subtotaalKolom, { ...o, rechts: true });
+    return yy - 20;
   }
-
-  // Eerst alle regels opmaken, dan over pagina's verdelen.
-  const opgemaakt = regels.map((r) => {
-    const omsRegels = afbreken(r.omschrijving, 9, omsMax);
+  const opgemaakt = regels.map((r, i) => {
+    const omsRegels = afbreken(r.omschrijving || '', 9.5, omsMax);
     const bedrag = rond((Number(r.aantal) || 0) * (Number(r.prijs) || 0));
-    return { r, omsRegels, bedrag, hoogte: Math.max(1, omsRegels.length) * 11.5 + 7 };
+    return { r, nr: i + 1, omsRegels, bedrag, hoogte: Math.max(1, omsRegels.length) * 12.5 + 6 };
   });
-
-  const ONDERGRENS = 90;
-  const totaalBlokHoogte = 60 + totalen.btwRegels.length * 15;
+  const ONDERGRENS = 105;
   let paginaNr = 1;
   y = tabelKop(y);
-  opgemaakt.forEach((o, i) => {
+  for (const o of opgemaakt) {
     if (y - o.hoogte < ONDERGRENS) {
       pdf.nieuwePagina();
       paginaNr++;
-      kop(paginaNr);
-      y = tabelKop(A4_H - 150);
+      y = tabelKop(kop() - 30);
     }
     const r = o.r;
-    pdf.tekst(K.datum + 6, y, datumNl(r.datum) ? datumNl(r.datum).slice(0, 5) + '-' + datumNl(r.datum).slice(8, 10) : '', { grootte: 8.5, kleur: GRIJS });
-    o.omsRegels.forEach((t, j) => pdf.tekst(K.oms, y - j * 11.5, t, { grootte: 9 }));
-    pdf.tekst(K.aantal, y, `${getal(r.aantal)}${r.eenheid ? ' ' + r.eenheid : ''}`, { grootte: 9, rechts: true });
-    pdf.tekst(K.prijs, y, euro(r.prijs).replace('€ ', ''), { grootte: 9, rechts: true });
-    pdf.tekst(K.btw + 4, y, (BTW[r.btw_code] || BTW.hoog).label, { grootte: 8.5, kleur: GRIJS });
-    pdf.tekst(K.bedrag - 6, y, euro(o.bedrag), { grootte: 9, rechts: true });
+    pdf.tekst(K.pos, y, String(o.nr), { grootte: 9.5, kleur: ZW });
+    pdf.tekst(K.aantal, y, bedragT(r.aantal, 'nl'), { grootte: 9.5, kleur: ZW });
+    const eh = afbreken(eenheidT(r.eenheid, taal), 9.5, K.oms - K.eenheid - 4)[0] || '';
+    pdf.tekst(K.eenheid, y, eh, { grootte: 9.5, kleur: ZW });
+    o.omsRegels.forEach((d, j) => pdf.tekst(K.oms, y - j * 12.5, d, { grootte: 9.5, kleur: ZW }));
+    pdf.tekst(K.prijs, y, euro(r.prijs), { grootte: 9.5, kleur: ZW, rechts: true });
+    pdf.tekst(K.sub, y, euro(o.bedrag), { grootte: 9.5, kleur: ZW, rechts: true });
     y -= o.hoogte;
-    pdf.lijn(L, y + 9, R, y + 9);
-  });
+  }
 
   // ---- Totalen ----
-  if (y - totaalBlokHoogte < ONDERGRENS) {
+  const totaalHoogte = 70 + totalen.btwRegels.length * 18;
+  if (y - totaalHoogte < ONDERGRENS) {
     pdf.nieuwePagina();
     paginaNr++;
-    kop(paginaNr);
-    y = A4_H - 160;
+    y = kop() - 40;
   }
-  y -= 8;
-  const TX = 340;
-  pdf.tekst(TX, y, 'Subtotaal excl. btw', { grootte: 9.5, kleur: GRIJS });
-  pdf.tekst(R - 6, y, euro(totalen.excl), { grootte: 9.5, rechts: true });
-  y -= 15;
+  const AX = R - 72; // begin van de bedragkolom
+  y -= 4;
+  pdf.lijn(AX, y + 10, R, y + 10, ZW, 0.7);
+  y -= 6;
+  pdf.tekst(R - 3, y, euro(totalen.excl), { grootte: 9.5, kleur: ZW, rechts: true });
+  y -= 18;
+  const eu = klant.land && klant.land !== 'NL';
   for (const b of totalen.btwRegels) {
-    const label = b.code === 'verlegd' ? 'Btw verlegd' : b.code === 'nul' ? 'Btw 0%' : b.code === 'vrij' ? 'Vrijgesteld van btw' : `Btw ${b.label} over ${euro(b.grondslag)}`;
-    pdf.tekst(TX, y, label, { grootte: 9.5, kleur: GRIJS });
-    pdf.tekst(R - 6, y, euro(b.btw), { grootte: 9.5, rechts: true });
-    y -= 15;
+    const label =
+      b.code === 'verlegd'
+        ? (eu ? t.verlegdRegelEU : t.verlegdRegel)(klant.btw_nummer || '')
+        : b.code === 'nul'
+          ? t.btwNul
+          : b.code === 'vrij'
+            ? t.btwVrij
+            : t.btwOver(b.label, euro(b.grondslag));
+    const delen = afbreken(label, 9.5, AX - 12 - (L + 40));
+    delen.forEach((d, i) => pdf.tekst(AX - 12, y - i * 12, d, { grootte: 9.5, kleur: ZW, rechts: true }));
+    pdf.tekst(R - 3, y, euro(b.btw), { grootte: 9.5, kleur: ZW, rechts: true });
+    y -= 18 + (delen.length - 1) * 12;
   }
-  pdf.rect(TX - 8, y - 9, R - TX + 8, 24, [238 / 255, 240 / 255, 246 / 255]);
-  pdf.tekst(TX, y, 'Totaal', { grootte: 11, vet: true, kleur: BLAUW });
-  pdf.tekst(R - 6, y, euro(totalen.incl), { grootte: 11, vet: true, kleur: BLAUW, rechts: true });
-  y -= 40;
+  pdf.lijn(AX, y + 10, R, y + 10, ZW, 0.7);
+  y -= 6;
+  pdf.tekst(AX - 12, y, t.totaal, { grootte: 10.5, vet: true, kleur: ZW, rechts: true });
+  pdf.tekst(R - 3, y, euro(totalen.incl), { grootte: 10.5, vet: true, kleur: ZW, rechts: true });
+  y -= 34;
 
-  // ---- Btw-teksten en betaalinstructie ----
+  // ---- Betaaltekst en opmerkingen ----
   const noten = [];
-  if (totalen.btwRegels.some((b) => b.code === 'verlegd')) {
-    noten.push(
-      klant.land && klant.land !== 'NL'
-        ? 'Btw verlegd naar de afnemer (intracommunautaire dienst, art. 44 en 196 Btw-richtlijn).'
-        : 'Btw verlegd naar de afnemer.'
-    );
-  }
-  if (totalen.btwRegels.some((b) => b.code === 'nul')) noten.push('Btw 0%: dienst buiten Nederland / niet in Nederland belast.');
-  if (f.opmerking) noten.push(f.opmerking);
-  if (!isCredit && bedrijf.iban) {
-    noten.push(
-      `Wij verzoeken u het bedrag van ${euro(totalen.incl)} vóór ${datumNl(f.vervaldatum) || 'de vervaldatum'} over te maken op ${bedrijf.iban}` +
-        ` t.n.v. ${bedrijf.naam}, onder vermelding van factuurnummer ${f.nummer || '…'}.`
-    );
-  }
-  if (isCredit) noten.push('Het bedrag van deze creditfactuur wordt verrekend of aan u terugbetaald.');
+  if (!isCredit && bedrijf.iban) noten.push(t.betaling(kort(f.vervaldatum) || t.deVervaldatum, bedrijf.iban));
+  if (isCredit) noten.push(t.creditNota);
+  if (totalen.btwRegels.some((b) => b.code === 'nul')) noten.push(t.notaNul);
+  if (f.opmerking) noten.push(...String(f.opmerking).split(/\r?\n/).filter((r) => r.trim()));
   for (const n of noten) {
-    for (const regel of afbreken(n, 9, R - L)) {
+    for (const regel of afbreken(n, 10, R - L)) {
       if (y < ONDERGRENS - 10) {
         pdf.nieuwePagina();
         paginaNr++;
-        kop(paginaNr);
-        y = A4_H - 160;
+        y = kop() - 40;
       }
-      pdf.tekst(L, y, regel, { grootte: 9, kleur: GRIJS });
-      y -= 12;
+      pdf.tekst(L, y, regel, { grootte: 10, kleur: ZW });
+      y -= 13.5;
     }
-    y -= 4;
+    y -= 6;
   }
 
   // Voeten pas op het eind (nu het aantal pagina's bekend is).
@@ -480,7 +528,7 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
     pdf.p = p;
     voet(i + 1, totaalPaginas);
   });
-  return pdf.build({ titel: `${isCredit ? 'Creditfactuur' : 'Factuur'} ${f.nummer || 'concept'}` });
+  return pdf.build({ titel: `${isCredit ? t.creditKlein : t.factuurKlein} ${f.nummer || t.concept.toLowerCase()}` });
 }
 
 // ---- UBL (SI-UBL 2.0 / NLCIUS) ----
