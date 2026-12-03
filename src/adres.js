@@ -463,6 +463,18 @@ export async function nummersVanWebsite(website, land) {
       pagina = await haalPagina(adres);
     } catch (fout) {
       doorzocht.push({ pad: adres, status: verbindingsFout(fout) });
+      // Homepage onbereikbaar of certificaat alleen geldig voor de naam met/zonder "www."? Dan de andere variant proberen.
+      if (bezocht.size <= 2 && !wachtrij.length) {
+        try {
+          const u = new URL(adres);
+          if (!u.pathname || u.pathname === '/') {
+            u.hostname = u.hostname.startsWith('www.') ? u.hostname.slice(4) : `www.${u.hostname}`;
+            if (!bezocht.has(u.toString())) wachtrij.push(u.toString());
+          }
+        } catch {
+          /* laat */
+        }
+      }
       continue;
     }
     doorzocht.push({ pad: pagina.url.pathname || '/', status: pagina.status || '' });

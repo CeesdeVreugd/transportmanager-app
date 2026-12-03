@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V30: duidelijke reden als een website niet bereikbaar is"
+set "OMSCHRIJVING=Transport Manager V31: website met of zonder www automatisch proberen"
 
 echo.
 echo ============================================
