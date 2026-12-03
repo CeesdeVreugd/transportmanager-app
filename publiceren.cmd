@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V20: klaarzetten voor facturatie bij de rit, los menu Vrijgeven verwijderd"
+set "OMSCHRIJVING=Transport Manager V21: rit starten met keuze nieuw of bestaand, uren op kwartieren, chauffeur en voertuig uit rit-formulier"
 
 echo.
 echo ============================================

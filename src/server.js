@@ -664,7 +664,8 @@ function ritSegmenten(ritId) {
     .map((o) => {
       const dagregels = haalDagregelsVoorOpdracht(o.id);
       const t = berekenOpdrachtTotalen(o, dagregels);
-      return { ...o, dagregels, totalen: t, uren: t.nettoMinuten / 60, km: t.kmTotaal || 0 };
+      // Uren per gereden dag afgerond op een kwartier (dichtstbijzijnde 15 minuten).
+      return { ...o, dagregels, totalen: t, uren: (Math.round((t.nettoMinuten || 0) / 15) * 15) / 60, km: t.kmTotaal || 0 };
     });
 }
 // Opbrengst (bij regie: uren × uurtarief + km × km-tarief) en kosten opnieuw
@@ -694,19 +695,30 @@ function verwijderWerkdag(werkdagId) {
   for (const id of ritIds) herberekenRit(id);
 }
 // Ritten die deze chauffeur kan starten of waarop hij verder kan.
-function startbareRitten(chauffeurId) {
+// Ritbeheerders (directie) zien alle open ritten, ook die op naam van een
+// andere chauffeur staan. Open ritten uit de oude planning (vóór V14) staan er
+// ook bij; bij het starten worden ze een geregistreerde rit.
+function startbareRitten(chauffeurId, { alles = false } = {}) {
   return db
     .prepare(
-      `SELECT r.*, k.naam AS klant_naam,
+      `SELECT r.*, k.naam AS klant_naam, gc.naam AS chauffeur_naam_kort,
               (SELECT COUNT(*) FROM opdrachten o WHERE o.rit_id = r.id) AS delen,
               (SELECT COUNT(*) FROM rit_documenten d WHERE d.rit_id = r.id) AS documenten,
               (SELECT MAX(w.datum) FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.rit_id = r.id AND w.chauffeur_id = ?) AS mijn_laatste
-       FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
-       WHERE r.soort = 'registratie' AND r.status IN ('gepland', 'onderweg') AND r.factuur_id IS NULL
-         AND (r.chauffeur_id IS NULL OR r.chauffeur_id = ?)
+       FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id LEFT JOIN gebruikers gc ON gc.id = r.chauffeur_id
+       WHERE r.soort IN ('registratie', 'planning') AND r.status IN ('gepland', 'onderweg') AND r.factuur_id IS NULL
+         AND (? = 1 OR r.chauffeur_id IS NULL OR r.chauffeur_id = ?)
        ORDER BY (mijn_laatste IS NULL), mijn_laatste DESC, r.ritnummer DESC`
     )
-    .all(chauffeurId, chauffeurId);
+    .all(chauffeurId, alles ? 1 : 0, chauffeurId);
+}
+function aantalRittenAndereChauffeur(chauffeurId) {
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM ritten WHERE soort IN ('registratie', 'planning') AND status IN ('gepland', 'onderweg') AND factuur_id IS NULL
+       AND chauffeur_id IS NOT NULL AND chauffeur_id != ?`
+    )
+    .get(chauffeurId).n;
 }
 function herberekenRittenVanDag(werkdagId) {
   for (const r of db.prepare('SELECT DISTINCT rit_id FROM opdrachten WHERE werkdag_id = ? AND rit_id IS NOT NULL').all(werkdagId)) herberekenRit(r.rit_id);
@@ -3506,9 +3518,11 @@ const server = http.createServer(async (req, res) => {
               opgeslagen: url.searchParams.get('succes') === '1',
               fout: FOUTEN[url.searchParams.get('fout')] || '',
               ritStart: {
-                ritten: startbareRitten(gebruiker.id),
+                ritten: startbareRitten(gebruiker.id, { alles: kan(gebruiker, 'ritbeheer', BEWERKEN) }),
+                andereChauffeur: kan(gebruiker, 'ritbeheer', BEWERKEN) ? 0 : aantalRittenAndereChauffeur(gebruiker.id),
                 magAanmaken: kan(gebruiker, 'ritbeheer', BEWERKEN),
                 gekozen: url.searchParams.get('rit') || '',
+                nieuwNummer: (url.searchParams.get('nieuw') || '').replace(/\D/g, '').slice(0, 10),
               },
             }),
           })
@@ -3614,11 +3628,15 @@ const server = http.createServer(async (req, res) => {
         const v = await leesFormulier(req);
         const rit = db
           .prepare(
-            `SELECT * FROM ritten WHERE id = ? AND soort = 'registratie' AND status IN ('gepland', 'onderweg') AND factuur_id IS NULL
-             AND (chauffeur_id IS NULL OR chauffeur_id = ?)`
+            `SELECT * FROM ritten WHERE id = ? AND soort IN ('registratie', 'planning') AND status IN ('gepland', 'onderweg') AND factuur_id IS NULL
+             AND (? = 1 OR chauffeur_id IS NULL OR chauffeur_id = ?)`
           )
-          .get(String(v.rit_id || ''), gebruiker.id);
+          .get(String(v.rit_id || ''), kan(gebruiker, 'ritbeheer', BEWERKEN) ? 1 : 0, gebruiker.id);
         if (!rit) return redirect(res, '/chauffeur/uren?fout=rit');
+        // Een open rit uit de oude planning wordt bij het starten een geregistreerde rit.
+        if (rit.soort === 'planning') {
+          db.prepare("UPDATE ritten SET soort = 'registratie', prijs_type = COALESCE(prijs_type, 'vast') WHERE id = ?").run(rit.id);
+        }
         if (v.start_km === undefined || v.start_km === '' || !Number.isFinite(Number(v.start_km))) return redirect(res, `/chauffeur/uren?fout=km&rit=${rit.id}`);
         let werkdag = haalWerkdagVanVandaag(gebruiker.id);
         if (werkdag && haalOpenOpdracht(werkdag.id)) return redirect(res, '/chauffeur/uren?fout=bezig');

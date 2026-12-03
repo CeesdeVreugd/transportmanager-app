@@ -341,21 +341,15 @@ ${flash(url)}
 }
 
 // ---- Formulier nieuwe rit / rit wijzigen ----
-function ritFormulier({ rit = {}, fout = '', nieuw = true }) {
+function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
   const klanten = db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all();
-  const chauffeurs = db
-    .prepare(
-      `SELECT DISTINCT g.id, g.naam FROM gebruikers g JOIN gebruiker_rollen gr ON gr.gebruiker_id = g.id JOIN rol_rechten rr ON rr.rol_id = gr.rol_id
-       WHERE rr.module = 'mijnwerk' AND rr.niveau >= 2 AND g.actief = 1 AND g.verwijderd = 0 ORDER BY g.naam`
-    )
-    .all();
-  const voertuigen = db.prepare('SELECT id, kenteken, omschrijving FROM voertuigen ORDER BY kenteken').all();
   const type = rit.prijs_type === 'regie' ? 'regie' : 'vast';
   const regieSoortForm = REGIE_SOORTEN.some(([k]) => k === rit.regie_soort) ? rit.regie_soort : rit.prijs_type === 'regie' ? regieSoort(rit) : 'uur';
   const opt = (lijst, waarde, label) => lijst.map((x) => `<option value="${e(x.id)}"${x.id === waarde ? ' selected' : ''}>${e(label(x))}</option>`).join('');
   const bedrag = (n) => (n === null || n === undefined || n === '' ? '' : String(n).replace('.', ','));
   return `<form method="post" action="${nieuw ? '/rit/nieuw' : `/rit/${e(rit.id)}/bewerken`}" class="card form vrij ritformulier">
   ${fout ? `<div class="melding melding-fout">${e(fout)}</div>` : ''}
+  ${startNa ? '<input type="hidden" name="start_na" value="1">' : ''}
   <div class="fgrid">
     <label class="f breed">Klant
       <select name="klant_id" required><option value="">— Kies klant —</option>${opt(klanten, rit.klant_id, (k) => k.naam)}</select>
@@ -390,18 +384,12 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true }) {
   </fieldset>
 
   <div class="fgrid">
-    <label class="f">Chauffeur (optioneel)
-      <select name="chauffeur_id"><option value="">Iedere chauffeur</option>${opt(chauffeurs, rit.chauffeur_id, (c) => c.naam)}</select>
-    </label>
-    <label class="f">Voertuig (optioneel)
-      <select name="voertuig_id"><option value="">—</option>${opt(voertuigen, rit.voertuig_id, (v) => `${v.kenteken}${v.omschrijving ? ` · ${v.omschrijving}` : ''}`)}</select>
-    </label>
     <label class="f breed">Instructies voor de chauffeur (optioneel)
       <textarea name="opmerkingen" rows="2" maxlength="2000">${e(rit.opmerkingen || '')}</textarea>
     </label>
   </div>
-  <div class="knoppenrij"><button type="submit" class="btn primary">${nieuw ? 'Rit aanmaken' : 'Opslaan'}</button>
-  <a class="btn ghost" href="${nieuw ? '/rit' : `/rit/${e(rit.id)}`}">Annuleren</a></div>
+  <div class="knoppenrij"><button type="submit" class="btn primary">${nieuw ? (startNa ? 'Rit aanmaken en starten' : 'Rit aanmaken') : 'Opslaan'}</button>
+  <a class="btn ghost" href="${nieuw ? (startNa ? '/chauffeur/uren' : '/rit') : `/rit/${e(rit.id)}`}">Annuleren</a></div>
 </form>`;
 }
 
@@ -469,7 +457,7 @@ function pagRit(gebruiker, rit, url, h) {
   const kostenTotaal = r2(kosten.reduce((s, c) => s + (Number(c.bedrag) || 0), 0));
   const lopend = segmenten.find((x) => x.status === 'bezig');
   const kanStarten =
-    kan(gebruiker, 'mijnwerk', BEWERKEN) && ['gepland', 'onderweg'].includes(rit.status) && !rit.factuur_id && (!rit.chauffeur_id || rit.chauffeur_id === gebruiker.id) && !lopend;
+    kan(gebruiker, 'mijnwerk', BEWERKEN) && ['gepland', 'onderweg'].includes(rit.status) && !rit.factuur_id && (!rit.chauffeur_id || rit.chauffeur_id === gebruiker.id || magBeheren(gebruiker)) && !lopend;
 
   // Kop
   const acties = [
@@ -487,7 +475,7 @@ function pagRit(gebruiker, rit, url, h) {
     <dt>Start</dt><dd>${datumNl(rit.datum)}</dd>
     ${prijs ? `<dt>Prijs</dt><dd>${e(prijsTekst(rit))}</dd>` : `<dt>Soort</dt><dd>${rit.prijs_type === 'regie' ? `Regie (${(REGIE_SOORTEN.find(([k]) => k === regieSoort(rit)) || [])[1].toLowerCase()})` : 'Vaste prijs'}</dd>`}
     ${rit.prijs_type === 'regie' && regieSoort(rit) === 'pallet' ? `<dt>Pallets</dt><dd>${rit.aantal_pallets ? String(r2(rit.aantal_pallets)).replace('.', ',') : '<span class="badge b-warn">nog invullen</span>'}</dd>` : ''}
-    <dt>Chauffeur</dt><dd>${e(rit.chauffeur_naam || 'Iedere chauffeur')}</dd>
+    ${rit.chauffeur_naam ? `<dt>Chauffeur</dt><dd>${e(rit.chauffeur_naam)}</dd>` : ''}
     ${rit.kenteken ? `<dt>Voertuig</dt><dd>${e(rit.kenteken)}</dd>` : ''}
     ${rit.aangemaakt_door_naam ? `<dt>Aangemaakt door</dt><dd>${e(rit.aangemaakt_door_naam)}</dd>` : ''}
   </dl>${rit.opmerkingen ? `<div class="dagopmerking">${e(rit.opmerkingen)}</div>` : ''}</section>`;
@@ -689,10 +677,20 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
   // ---- Nieuwe rit ----
   if (pathname === '/rit/nieuw') {
     if (!magBeheren(gebruiker)) return geenToegang(), true;
-    if (methode === 'GET') return toon('Nieuwe rit', `<div class="pagehead"><div><h1>Nieuwe rit</h1><p>Er komt direct een ritnummer. Daarna kan de chauffeur de rit kiezen in de ritregistratie.</p></div></div>${ritFormulier({})}`), true;
+    const startNa = url.searchParams.get('start') === '1';
+    if (methode === 'GET')
+      return (
+        toon(
+          'Nieuwe rit',
+          `<div class="pagehead"><div><h1>Nieuwe rit</h1><p>${
+            startNa ? 'Er komt direct een ritnummer. Daarna start je de rit meteen.' : 'Er komt direct een ritnummer. Daarna kan de chauffeur de rit kiezen in de ritregistratie.'
+          }</p></div></div>${ritFormulier({ startNa })}`
+        ),
+        true
+      );
     const v = await h.leesFormulier(req);
     const { data, fout } = leesRitFormulier(v);
-    if (fout) return toon('Nieuwe rit', `<div class="pagehead"><div><h1>Nieuwe rit</h1></div></div>${ritFormulier({ rit: v, fout })}`, 400), true;
+    if (fout) return toon('Nieuwe rit', `<div class="pagehead"><div><h1>Nieuwe rit</h1></div></div>${ritFormulier({ rit: v, fout, startNa: v.start_na === '1' })}`, 400), true;
     const id = nieuweId();
     db.exec('BEGIN IMMEDIATE');
     let ritnummer;
@@ -729,6 +727,8 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       throw err;
     }
     logActie(gebruiker, 'Rit aangemaakt', 'rit', id, `Rit ${ritnummer}`);
+    // Vanuit de ritregistratie: meteen naar het startformulier met deze rit gekozen.
+    if (v.start_na === '1' && kan(gebruiker, 'mijnwerk', BEWERKEN)) return h.redirect(res, `/chauffeur/uren?rit=${id}&nieuw=${ritnummer}#starten`), true;
     return terug(`/rit/${id}`, { ok: `Rit ${ritnummer} is aangemaakt.` }), true;
   }
 
@@ -755,7 +755,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     if (fout) return toon(`Rit ${rit.ritnummer}`, `${kopHtml}${ritFormulier({ rit: { ...v, id: rit.id }, fout, nieuw: false })}`, 400), true;
     db.prepare(
       `UPDATE ritten SET datum = ?, klant_id = ?, naam = ?, ophaal_adres = ?, aflever_adres = ?, referentie = ?, prijs_type = ?, klantprijs = ?, uurtarief = ?,
-       km_tarief = ?, chauffeur_id = ?, voertuig_id = ?, opmerkingen = ?, regie_soort = ?, pallet_tarief = ?,
+       km_tarief = ?, opmerkingen = ?, regie_soort = ?, pallet_tarief = ?,
        aantal_pallets = CASE WHEN ? IS NULL THEN aantal_pallets ELSE ? END, bijgewerkt_op = datetime('now') WHERE id = ? AND factuur_id IS NULL`
     ).run(
       data.datum,
@@ -768,8 +768,6 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       data.klantprijs,
       data.uurtarief,
       data.km_tarief,
-      data.chauffeur_id,
-      data.voertuig_id,
       data.opmerkingen,
       data.regie_soort,
       data.pallet_tarief,

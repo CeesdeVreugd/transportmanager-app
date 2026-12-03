@@ -1756,25 +1756,38 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
 // ---- Urenregistratie: hoofdpagina (vandaag + 2 weken historie) ----
 // Kiezen met welke rit je gaat rijden (of verder gaat), met beginplaats en km.
 const RIT_STATUS_LABEL = { gepland: 'Nieuw', onderweg: 'Onderweg', afgerond: 'Afgerond', geannuleerd: 'Geannuleerd' };
-export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', standaardBeginplaats = '', actiePrefix = '/chauffeur/uren' }) {
-  const kop = `<div class="card-head"><div><h2>Rit starten of verder</h2><p class="muted small" style="margin:2px 0 0">Kies de rit waarmee je nu gaat rijden.</p></div>${
-    magAanmaken ? `<a class="btn primary sm" href="/rit/nieuw">${ICO.plus}Nieuwe rit</a>` : ''
-  }</div>`;
+export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', standaardBeginplaats = '', actiePrefix = '/chauffeur/uren', nieuwNummer = '', andereChauffeur = 0 }) {
+  // Twee duidelijke keuzes: een nieuwe rit aanmaken (directie) of een bestaande rit kiezen.
+  const tegels = magAanmaken
+    ? `<div class="ritstart-keuze">
+    <a class="keuzetegel" href="/rit/nieuw?start=1"><span class="keuzetegel-ico">${ICO.plus}</span><span><b>Nieuwe rit aanmaken</b><small>Er komt direct een ritnummer; daarna start je meteen</small></span></a>
+    <a class="keuzetegel${ritten.length ? ' actief' : ''}" href="#bestaande-rit"><span class="keuzetegel-ico">${ICO.lijst}</span><span><b>Bestaande rit kiezen</b><small>${
+      ritten.length ? `${ritten.length} open ${ritten.length === 1 ? 'rit' : 'ritten'}` : 'geen open ritten'
+    }</small></span></a>
+  </div>`
+    : '';
+  const kop = `<div class="card-head"><div><h2>Rit starten</h2><p class="muted small" style="margin:2px 0 0">${
+    magAanmaken ? 'Maak een nieuwe rit aan of kies een bestaande rit.' : 'Kies de rit waarmee je nu gaat rijden.'
+  }</p></div></div>`;
+  const nieuwMelding = nieuwNummer ? `<div class="melding melding-succes">Rit ${escapeHtml(String(nieuwNummer))} is aangemaakt. Vul je beginplaats en kilometerstand in en start de rit.</div>` : '';
   if (!ritten.length) {
-    return `<section class="card ritkiezer">${kop}<div class="empty">Er staan geen open ritten klaar.${
-      magAanmaken ? ' Maak hierboven een nieuwe rit aan.' : ' Vraag kantoor om een rit aan te maken.'
-    }</div></section>`;
+    return `<section class="card ritkiezer" id="starten">${kop}${tegels}<div class="empty" id="bestaande-rit">Er staan geen open ritten.${
+      andereChauffeur ? ` ${andereChauffeur} open ${andereChauffeur === 1 ? 'rit staat' : 'ritten staan'} op naam van een andere chauffeur.` : ''
+    }${magAanmaken ? ' Maak hierboven een nieuwe rit aan.' : ' Vraag kantoor om een rit aan te maken.'}</div></section>`;
   }
   const keuzeId = ritten.some((r) => r.id === gekozen) ? gekozen : ritten[0].id;
-  return `<form method="post" action="${actiePrefix}/rit/starten" class="card form ritkiezer vrij">
-  ${kop}
+  return `<form method="post" action="${actiePrefix}/rit/starten" class="card form ritkiezer vrij" id="starten">
+  ${kop}${nieuwMelding}${tegels}
+  <h3 class="ritkiezer-sub" id="bestaande-rit">${magAanmaken ? 'Bestaande rit' : 'Open ritten'}</h3>
   <div class="ritkeuze-lijst" role="radiogroup" aria-label="Rit">
     ${ritten
       .map(
         (r) => `<label class="ritkeuze">
       <input type="radio" name="rit_id" value="${escapeHtml(r.id)}"${r.id === keuzeId ? ' checked' : ''} required>
       <span class="ritkeuze-body">
-        <span class="ritkeuze-kop"><b>Rit ${escapeHtml(String(r.ritnummer))}</b><span class="badge ${r.status === 'onderweg' ? 'badge-onderweg' : 'b-blue'}">${r.delen ? 'Verder' : RIT_STATUS_LABEL[r.status] || r.status}</span></span>
+        <span class="ritkeuze-kop"><b>Rit ${escapeHtml(String(r.ritnummer))}</b><span class="badge ${r.status === 'onderweg' ? 'badge-onderweg' : 'b-blue'}">${r.delen ? 'Verder' : RIT_STATUS_LABEL[r.status] || r.status}</span>${
+          r.chauffeur_naam_kort ? `<span class="muted small">${escapeHtml(r.chauffeur_naam_kort)}</span>` : ''
+        }</span>
         <span class="ritkeuze-klant">${escapeHtml(r.klant_naam || 'Geen klant')}</span>
         ${r.naam || r.ophaal_adres || r.aflever_adres ? `<span class="ritkeuze-sub">${escapeHtml(r.naam || '')}${(r.ophaal_adres || r.aflever_adres) && r.naam ? ' · ' : ''}${escapeHtml([r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → '))}</span>` : ''}
         ${r.opmerkingen ? `<span class="ritkeuze-sub ritkeuze-instructie">${escapeHtml(r.opmerkingen)}</span>` : ''}
