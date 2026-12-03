@@ -1346,10 +1346,42 @@ window.initAdresZoek = function (root) {
           zet(form, 'land', d.land);
           zet(form, 'telefoon', d.telefoon, true);
           invoer.placeholder = 'Ingevuld: ' + [d.naam, d.adres, d.plaats].filter(Boolean).join(', ');
+          if (d.website) zoekNummersOpWebsite(form, d.website, d.land);
         }
       } catch (e) {
         invoer.value = vorig;
         toon('<div class="adreszoek-leeg">Adres ophalen lukt nu niet.</div>');
+      }
+    }
+    // KvK- en btw-nummer van de website van het bedrijf (alleen als die velden nog leeg zijn).
+    function melding(tekst, soort) {
+      let m = wrap.parentNode.querySelector('.adreszoek-melding');
+      if (!m) {
+        m = document.createElement('div');
+        m.className = 'adreszoek-melding';
+        wrap.insertAdjacentElement('afterend', m);
+      }
+      m.className = 'adreszoek-melding' + (soort ? ' ' + soort : '');
+      m.textContent = tekst;
+    }
+    async function zoekNummersOpWebsite(form, website, land) {
+      if (!form || (!form.elements.kvk_nummer && !form.elements.btw_nummer)) return;
+      let host = website;
+      try { host = new URL(website).hostname.replace(/^www\./, ''); } catch (e) { /* laat staan */ }
+      melding('KvK- en btw-nummer zoeken op ' + host + '…');
+      try {
+        const r = await fetch('/adres/website?url=' + encodeURIComponent(website) + '&land=' + encodeURIComponent(land || ''), { credentials: 'same-origin' });
+        const j = await r.json();
+        const gevonden = [];
+        if (j.kvk) { zet(form, 'kvk_nummer', j.kvk, true); gevonden.push('KvK ' + j.kvk); }
+        if (j.btw) {
+          zet(form, 'btw_nummer', j.btw, true);
+          gevonden.push('btw ' + j.btw + (j.vies ? (j.vies.geldig ? ' (geldig volgens EU)' : ' (LET OP: niet geldig volgens EU)') : ''));
+        }
+        if (gevonden.length) melding('Gevonden op ' + host + ': ' + gevonden.join(', ') + '. Controleer even of het klopt.', j.vies && !j.vies.geldig ? 'let' : 'ok');
+        else melding('Geen KvK- of btw-nummer gevonden op ' + host + '. Vul ze zelf in.', '');
+      } catch (e) {
+        melding('Website kon niet worden doorzocht.', '');
       }
     }
     invoer.addEventListener('input', () => {

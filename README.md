@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 25 (25.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 26 (26.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V25.zip
-└── transportmanager-app-V25\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V26.zip
+└── transportmanager-app-V26\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,17 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## KvK- en btw-nummer van de website (V26)
+
+Kies je bij een relatie een bedrijf uit Google Maps, dan zoekt de app op de
+website van dat bedrijf (homepage + contact/over ons/voorwaarden/impressum,
+max. 6 pagina's) naar het KvK- en btw-nummer en vult die in als de velden nog
+leeg zijn. Een gevonden btw-nummer wordt gratis gecontroleerd bij de EU
+(VIES). Alleen de nummers gaan naar de browser. Beveiligd tegen misbruik: alleen
+openbare websites (geen interne adressen), http/https op poort 80/443,
+redirects opnieuw gecontroleerd, max. 600 kB en 6 s per pagina
+(`/adres/website`, `src/adres.js`).
 
 ## Adres zoeken (V25)
 

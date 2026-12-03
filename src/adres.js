@@ -7,6 +7,8 @@
 //  - Anders OpenRouteService (ORS_API_KEY, al in gebruik voor routes):
 //    vooral adressen, minder bedrijfsnamen.
 // De sleutels blijven op de server; de browser praat alleen met de app.
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { kan, LEZEN } from './rechten.js';
 import { binnenLimiet } from './beveiliging.js';
 
@@ -69,7 +71,7 @@ async function googleDetails(placeId, sessie) {
     const r = await fetch(url, {
       headers: {
         'X-Goog-Api-Key': GOOGLE,
-        'X-Goog-FieldMask': 'id,displayName,formattedAddress,addressComponents,nationalPhoneNumber,internationalPhoneNumber,types',
+        'X-Goog-FieldMask': 'id,displayName,formattedAddress,addressComponents,nationalPhoneNumber,internationalPhoneNumber,types,websiteUri',
       },
       signal: t.signal,
     });
@@ -91,7 +93,8 @@ async function googleDetails(placeId, sessie) {
       land: /^[A-Z]{2}$/.test(land) ? land : '',
       telefoon: schoon(land === 'NL' ? p.nationalPhoneNumber || p.internationalPhoneNumber : p.internationalPhoneNumber || p.nationalPhoneNumber, 40),
     };
-    return { ...d, regel: regelVan(d) };
+    const website = /^https?:\/\//i.test(p.websiteUri || '') ? String(p.websiteUri).slice(0, 300) : '';
+    return { ...d, regel: regelVan(d), website };
   } finally {
     t.klaar();
   }
@@ -133,9 +136,19 @@ async function orsZoek(q) {
 
 /** Routes /adres/zoek?q=…&s=… en /adres/details?id=…&s=… (JSON). */
 export async function behandelAdres(req, res, url, gebruiker, h) {
-  if (url.pathname !== '/adres/zoek' && url.pathname !== '/adres/details') return false;
+  if (url.pathname !== '/adres/zoek' && url.pathname !== '/adres/details' && url.pathname !== '/adres/website') return false;
   if (req.method !== 'GET') return h.stuurJson(res, 405, { fout: 'Niet toegestaan.' }), true;
   if (!(kan(gebruiker, 'relaties', LEZEN) || kan(gebruiker, 'ritbeheer', LEZEN) || kan(gebruiker, 'mijnwerk', LEZEN))) return h.stuurJson(res, 403, { fout: 'Geen toegang.' }), true;
+  if (url.pathname === '/adres/website') {
+    if (!kan(gebruiker, 'relaties', LEZEN) && !kan(gebruiker, 'ritbeheer', LEZEN)) return h.stuurJson(res, 403, { fout: 'Geen toegang.' }), true;
+    if (!binnenLimiet(`website:${gebruiker.id}`, 20, 60e3)) return h.stuurJson(res, 429, { fout: 'Even rustig aan.' }), true;
+    try {
+      return h.stuurJson(res, 200, await nummersVanWebsite(String(url.searchParams.get('url') || ''), String(url.searchParams.get('land') || ''))), true;
+    } catch (fout) {
+      console.error('[website]', fout.message);
+      return h.stuurJson(res, 200, { kvk: '', btw: '', fout: 'Website kon niet worden doorzocht.' }), true;
+    }
+  }
   if (!adresZoekenActief()) return h.stuurJson(res, 200, { actief: false, resultaten: [] }), true;
   if (!binnenLimiet(`adres:${gebruiker.id}`, 120, 60e3)) return h.stuurJson(res, 429, { fout: 'Even rustig aan.' }), true;
   const sessie = /^[\w-]{8,64}$/.test(url.searchParams.get('s') || '') ? url.searchParams.get('s') : '';
@@ -159,3 +172,195 @@ export async function behandelAdres(req, res, url, gebruiker, h) {
     return h.stuurJson(res, 502, { fout: 'Adres zoeken lukt nu niet.' }), true;
   }
 }
+
+// ---------------------------------------------------------------------------
+// KvK- en btw-nummer van de website van een bedrijf (V26)
+//
+// De server haalt de homepage en een paar voor de hand liggende pagina's
+// (contact, over ons, voorwaarden, colofon, impressum, privacy) op en zoekt
+// daarin naar een KvK-nummer en een btw-nummer. Een gevonden btw-nummer wordt
+// gratis gecontroleerd bij de EU (VIES). Alleen de nummers gaan terug naar de
+// browser, nooit de inhoud van de pagina.
+//
+// Veiligheid (SSRF): alleen http(s) op poort 80/443, de hostnaam moet naar
+// openbare IP-adressen wijzen (geen intern netwerk, localhost, link-local),
+// redirects worden één voor één opnieuw gecontroleerd, max. 600 kB per
+// pagina, 6 seconden per pagina en max. 6 pagina's.
+// ---------------------------------------------------------------------------
+function isOpenbaarIp(ip) {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 10 || a === 127 || a === 0 || a >= 224) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    return true;
+  }
+  if (net.isIPv6(ip)) {
+    const l = ip.toLowerCase();
+    if (l === '::1' || l === '::' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe80')) return false;
+    if (l.startsWith('::ffff:')) return isOpenbaarIp(l.slice(7));
+    return true;
+  }
+  return false;
+}
+async function controleerUrl(ruw) {
+  let u;
+  try {
+    u = new URL(ruw);
+  } catch {
+    throw new Error('Ongeldige website.');
+  }
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('Ongeldige website.');
+  if (u.port && !['80', '443'].includes(u.port)) throw new Error('Ongeldige poort.');
+  if (net.isIP(u.hostname)) throw new Error('Alleen websites met een naam.');
+  const adressen = await dns.lookup(u.hostname, { all: true });
+  if (!adressen.length || !adressen.every((a) => isOpenbaarIp(a.address))) throw new Error('Website wijst naar een intern adres.');
+  return u;
+}
+async function haalPagina(ruw) {
+  let u = await controleerUrl(ruw);
+  for (let stap = 0; stap < 4; stap++) {
+    const t = metTimeout(6000);
+    let r;
+    try {
+      r = await fetch(u, { redirect: 'manual', signal: t.signal, headers: { 'User-Agent': 'Mozilla/5.0 (TransportManager De Vreugd; bedrijfsgegevens)', Accept: 'text/html' } });
+      if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
+        u = await controleerUrl(new URL(r.headers.get('location'), u).toString());
+        continue;
+      }
+      if (!r.ok || !/text\/html|application\/xhtml/i.test(r.headers.get('content-type') || '')) return { url: u, html: '' };
+      // Max. 600 kB inlezen.
+      const lezer = r.body.getReader();
+      const delen = [];
+      let grootte = 0;
+      for (;;) {
+        const { done, value } = await lezer.read();
+        if (done) break;
+        grootte += value.length;
+        delen.push(value);
+        if (grootte > 600 * 1024) {
+          lezer.cancel().catch(() => {});
+          break;
+        }
+      }
+      return { url: u, html: Buffer.concat(delen.map((d) => Buffer.from(d))).toString('utf8') };
+    } finally {
+      t.klaar();
+    }
+  }
+  return { url: u, html: '' };
+}
+function tekstVanHtml(html) {
+  return String(html)
+    .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n) < 65536 ? Number(n) : 32))
+    .replace(/\s+/g, ' ');
+}
+const BTW_PATRONEN = [
+  ['NL', /\bNL\s?(\d(?:[\s.]?\d){8})\s?B\s?(\d{2})\b/i, (m) => `NL${m[1].replace(/\D/g, '')}B${m[2]}`],
+  ['BE', /\bBE\s?([01]?(?:[\s.]?\d){9})\b/i, (m) => `BE${m[1].replace(/\D/g, '').padStart(10, '0')}`],
+  ['DE', /\bDE\s?(\d(?:[\s.]?\d){8})\b/, (m) => `DE${m[1].replace(/\D/g, '')}`],
+  ['FR', /\bFR\s?([0-9A-HJ-NP-Z]{2})\s?(\d{3}[\s.]?\d{3}[\s.]?\d{3})\b/, (m) => `FR${m[1]}${m[2].replace(/\D/g, '')}`],
+  ['LU', /\bLU\s?(\d{8})\b/, (m) => `LU${m[1]}`],
+  ['AT', /\bATU\s?(\d{8})\b/, (m) => `ATU${m[1]}`],
+  ['IT', /\bIT\s?(\d{11})\b/, (m) => `IT${m[1]}`],
+  ['ES', /\bES\s?([A-Z0-9]\d{7}[A-Z0-9])\b/, (m) => `ES${m[1]}`],
+  ['PL', /\bPL\s?(\d{10})\b/, (m) => `PL${m[1]}`],
+  ['DK', /\bDK\s?(\d{8})\b/, (m) => `DK${m[1]}`],
+];
+const BTW_WOORD = /(btw|b\.t\.w|vat|ust|mwst|tva|iva|nip|moms|omzetbelasting|umsatzsteuer)/i;
+function zoekBtw(tekst, land) {
+  const kandidaten = [];
+  for (const [cc, re, maak] of BTW_PATRONEN) {
+    const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    for (const m of tekst.matchAll(g)) {
+      const omgeving = tekst.slice(Math.max(0, m.index - 60), m.index);
+      // NL- en BE-nummers zijn herkenbaar genoeg; bij andere landen moet er "btw/vat/ust…" vlak voor staan.
+      if (cc !== 'NL' && cc !== 'BE' && !BTW_WOORD.test(omgeving)) continue;
+      kandidaten.push({ cc, nummer: maak(m).toUpperCase(), score: (BTW_WOORD.test(omgeving) ? 2 : 0) + (cc === land ? 1 : 0) });
+    }
+  }
+  kandidaten.sort((a, b) => b.score - a.score);
+  return kandidaten[0] ? kandidaten[0].nummer : '';
+}
+function zoekKvk(tekst) {
+  const re = /(?:kvk|k\.v\.k\.?|kamer van koophandel|handelsregister|coc|chamber of commerce)[^0-9]{0,40}?(\d{2}[\s.]?\d{2}[\s.]?\d{2}[\s.]?\d{2})(?!\d)/gi;
+  for (const m of tekst.matchAll(re)) {
+    const n = m[1].replace(/\D/g, '');
+    if (n.length === 8 && !/^0{8}$/.test(n)) return n;
+  }
+  return '';
+}
+const PAGINA_WOORDEN = /(contact|over-ons|overons|about|impressum|imprint|colofon|voorwaarden|terms|privacy|disclaimer|juridisch|legal|mentions)/i;
+async function viesControle(btw) {
+  const m = String(btw).match(/^([A-Z]{2})(.+)$/);
+  if (!m) return null;
+  const cc = m[1] === 'GR' ? 'EL' : m[1];
+  const t = metTimeout(6000);
+  try {
+    const r = await fetch(`https://ec.europa.eu/taxation_customs/vies/rest-api/ms/${cc}/vat/${encodeURIComponent(m[2])}`, { signal: t.signal, headers: { Accept: 'application/json' } });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (typeof j.isValid !== 'boolean') return null;
+    const naam = j.name && j.name !== '---' ? schoon(j.name, 120) : '';
+    return { geldig: j.isValid, naam };
+  } catch {
+    return null;
+  } finally {
+    t.klaar();
+  }
+}
+export async function nummersVanWebsite(website, land) {
+  const start = await controleerUrl(website);
+  const bezocht = new Set();
+  const wachtrij = [start.toString()];
+  let kvk = '';
+  let btw = '';
+  let bron = '';
+  const landCode = /^[A-Z]{2}$/.test(land) ? land : '';
+  while (wachtrij.length && bezocht.size < 6 && !(kvk && btw)) {
+    const adres = wachtrij.shift();
+    if (bezocht.has(adres)) continue;
+    bezocht.add(adres);
+    let pagina;
+    try {
+      pagina = await haalPagina(adres);
+    } catch {
+      continue;
+    }
+    if (!pagina.html) continue;
+    const tekst = tekstVanHtml(pagina.html);
+    if (!kvk) {
+      kvk = zoekKvk(tekst);
+      if (kvk && !bron) bron = pagina.url.hostname;
+    }
+    if (!btw) {
+      btw = zoekBtw(tekst, landCode);
+      if (btw && !bron) bron = pagina.url.hostname;
+    }
+    // Vanaf de homepage: links naar contact/over ons/voorwaarden e.d. op dezelfde site.
+    if (bezocht.size === 1) {
+      const links = [...pagina.html.matchAll(/href\s*=\s*["']([^"'#]+)["']/gi)]
+        .map((m) => {
+          try {
+            return new URL(m[1], pagina.url);
+          } catch {
+            return null;
+          }
+        })
+        .filter((u) => u && u.hostname === pagina.url.hostname && PAGINA_WOORDEN.test(u.pathname))
+        .map((u) => u.origin + u.pathname);
+      const uniek = [...new Set(links)].sort((a, b) => Number(/contact/i.test(b)) - Number(/contact/i.test(a)));
+      wachtrij.push(...uniek.slice(0, 5));
+      if (!uniek.length) wachtrij.push(new URL('/contact', pagina.url).toString(), new URL('/impressum', pagina.url).toString());
+    }
+  }
+  const vies = btw ? await viesControle(btw) : null;
+  return { kvk, btw, bron, vies };
+}
+export const _test = { zoekKvk, zoekBtw, tekstVanHtml, isOpenbaarIp, controleerUrl };

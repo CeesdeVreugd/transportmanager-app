@@ -1313,3 +1313,6 @@ dialog.klantpopup .melding[hidden] { display: none !important; }
 .adreszoek-leeg { padding: 10px 12px; color: var(--muted); font-size: 13.5px; }
 .adreszoek-bron { padding: 4px 11px 6px; text-align: right; font-size: 11px; color: #9AA0BC; }
 .adreszoek-label input[type="search"] { background: #F6F8FF; }
+.adreszoek-melding { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.adreszoek-melding.ok { color: #16733F; }
+.adreszoek-melding.let { color: var(--bad); font-weight: 500; }
