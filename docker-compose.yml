@@ -41,6 +41,9 @@ services:
       ORS_API_KEY: ${ORS_API_KEY:-}
       # Adres zoeken op bedrijfsnaam via Google Maps (Places API New); zonder sleutel: OpenRouteService
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      # KvK/btw/e-mail opzoeken via Google (Gemini met Google Search); zonder sleutel alleen de website
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
       # Alternatief voor mail als GRAPH_* leeg is (Resend)
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_AFZENDER: ${RESEND_AFZENDER:-}

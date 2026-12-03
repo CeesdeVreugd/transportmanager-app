@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 27 (27.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 28 (28.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V27.zip
-└── transportmanager-app-V27\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V28.zip
+└── transportmanager-app-V28\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,21 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## KvK, btw en e-mail via Google (V28)
+
+De knop heet nu **KvK, btw en e-mail ophalen**. Eerst wordt de website
+doorzocht (gratis, ook naar het algemene e-mailadres: info@/contact@ van het
+eigen domein krijgt voorrang). Wat daar ontbreekt, wordt aan Google gevraagd
+via **Gemini met Google Search** ("wat is het KvK- en btw-nummer van …").
+Het antwoord wordt gecontroleerd (KvK = 8 cijfers, btw-patroon + EU/VIES) en
+de bronnen worden getoond. De statutaire naam wordt gemeld, niet overgenomen.
+
+Instellen: Google AI Studio (aistudio.google.com) → API-sleutel maken in
+hetzelfde Google Cloud-project (met betaalaccount; zoeken via Google werkt
+niet in de gratis laag). In Portainer `GEMINI_API_KEY` zetten (optioneel
+`GEMINI_MODEL`, standaard `gemini-flash-latest`). Beheer → Instellingen toont
+of het actief is.
 
 ## Knop "KvK- en btw-nummer ophalen" (V27)
 

@@ -14,6 +14,10 @@ import { binnenLimiet } from './beveiliging.js';
 
 const GOOGLE = process.env.GOOGLE_MAPS_API_KEY || '';
 const ORS = process.env.ORS_API_KEY || '';
+// Gemini met Google Search: eigen sleutel, of anders de Maps-sleutel (als daar de Generative Language API aan staat).
+const GEMINI = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODEL = /^[\w.-]{3,60}$/.test(process.env.GEMINI_MODEL || '') ? process.env.GEMINI_MODEL : 'gemini-flash-latest';
+export const googleNummersActief = () => Boolean(GEMINI);
 
 export const adresZoekenActief = () => Boolean(GOOGLE || ORS);
 export const adresBron = () => (GOOGLE ? 'Google Maps' : ORS ? 'OpenRouteService' : '');
@@ -142,26 +146,63 @@ export async function behandelAdres(req, res, url, gebruiker, h) {
   if (url.pathname === '/adres/website') {
     if (!kan(gebruiker, 'relaties', LEZEN) && !kan(gebruiker, 'ritbeheer', LEZEN)) return h.stuurJson(res, 403, { fout: 'Geen toegang.' }), true;
     if (!binnenLimiet(`website:${gebruiker.id}`, 20, 60e3)) return h.stuurJson(res, 429, { fout: 'Even rustig aan.' }), true;
+    const naam = schoon(url.searchParams.get('naam'), 120);
+    const plaats = schoon(url.searchParams.get('plaats'), 80);
+    const land = String(url.searchParams.get('land') || '');
+    let website = String(url.searchParams.get('url') || '').trim();
+    if (!naam && !website) return h.stuurJson(res, 200, { kvk: '', btw: '', fout: 'Vul eerst de bedrijfsnaam of de website in.' }), true;
+    let uitkomst = { kvk: '', btw: '', bron: '', vies: null };
+    // 1. Website van het bedrijf (gratis). Geen website bekend? Eerst via Google Maps op naam + plaats.
     try {
-      let website = String(url.searchParams.get('url') || '').trim();
-      const land = String(url.searchParams.get('land') || '');
-      // Knop "KvK- en btw-nummer ophalen": geen website bekend? Eerst via Google op naam (+ plaats).
-      if (!website) {
-        const naam = schoon(url.searchParams.get('naam'), 120);
-        if (!naam) return h.stuurJson(res, 200, { kvk: '', btw: '', fout: 'Vul eerst de bedrijfsnaam of de website in.' }), true;
-        if (!GOOGLE) return h.stuurJson(res, 200, { kvk: '', btw: '', fout: 'Vul de website in (zoeken op naam kan alleen met Google Maps).' }), true;
-        const q = [naam, schoon(url.searchParams.get('plaats'), 80)].filter(Boolean).join(' ');
-        const eerste = (await googleZoek(q, ''))[0];
+      if (!website && naam && GOOGLE) {
+        const eerste = (await googleZoek([naam, plaats].filter(Boolean).join(' '), ''))[0];
         const det = eerste ? await googleDetails(eerste.id.slice(2), '') : null;
-        if (!det || !det.website) return h.stuurJson(res, 200, { kvk: '', btw: '', fout: `Geen website gevonden voor "${q}". Vul de website in en probeer het opnieuw.` }), true;
-        website = det.website;
+        if (det && det.website) website = det.website;
       }
-      if (!/^https?:\/\//i.test(website)) website = `https://${website}`;
-      return h.stuurJson(res, 200, { ...(await nummersVanWebsite(website, land)), website }), true;
+      if (website) {
+        if (!/^https?:\/\//i.test(website)) website = `https://${website}`;
+        uitkomst = await nummersVanWebsite(website, land);
+      }
     } catch (fout) {
       console.error('[website]', fout.message);
-      return h.stuurJson(res, 200, { kvk: '', btw: '', fout: 'Website kon niet worden doorzocht.' }), true;
     }
+    const via = { kvk: uitkomst.kvk ? 'website' : '', btw: uitkomst.btw ? 'website' : '', email: uitkomst.email ? 'website' : '' };
+    // 2. Wat nog ontbreekt: vragen aan Google (Gemini met Google Search).
+    let bronnen = [];
+    if ((!uitkomst.kvk || !uitkomst.btw || !uitkomst.email) && naam && GEMINI) {
+      try {
+        const g = await nummersViaGoogleZoeken(naam, plaats, land);
+        bronnen = g.bronnen;
+        if (!uitkomst.kvk && g.kvk) {
+          uitkomst.kvk = g.kvk;
+          via.kvk = 'google';
+        }
+        if (!uitkomst.btw && g.btw) {
+          uitkomst.btw = g.btw;
+          via.btw = 'google';
+          uitkomst.vies = await viesControle(g.btw);
+        }
+        if (!uitkomst.email && g.email) {
+          uitkomst.email = g.email;
+          via.email = 'google';
+        }
+        if (g.naam) uitkomst.statutaireNaam = g.naam;
+      } catch (fout) {
+        console.error('[gemini]', fout.message);
+      }
+    }
+    if (!uitkomst.kvk && !uitkomst.btw && !uitkomst.email) {
+      return (
+        h.stuurJson(res, 200, {
+          kvk: '',
+          btw: '',
+          website,
+          fout: website ? `Geen KvK-nummer, btw-nummer of e-mailadres gevonden${GEMINI ? ' (website en Google)' : ' op de website'}.` : `Geen website gevonden voor "${naam}". Vul de website in.`,
+        }),
+        true
+      );
+    }
+    return h.stuurJson(res, 200, { ...uitkomst, website, via, bronnen }), true;
   }
   if (!adresZoekenActief()) return h.stuurJson(res, 200, { actief: false, resultaten: [] }), true;
   if (!binnenLimiet(`adres:${gebruiker.id}`, 120, 60e3)) return h.stuurJson(res, 429, { fout: 'Even rustig aan.' }), true;
@@ -310,6 +351,29 @@ function zoekKvk(tekst) {
   }
   return '';
 }
+// ---- E-mailadres van de website ----
+const EMAIL_RE = /[A-Z0-9._%+-]{1,64}@[A-Z0-9-]{1,63}(?:\.[A-Z0-9-]{1,63})*\.[A-Z]{2,24}/gi;
+function zoekEmails(html, tekst) {
+  const uitMailto = [...String(html).matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => {
+    try {
+      return decodeURIComponent(m[1]);
+    } catch {
+      return m[1];
+    }
+  });
+  return [...uitMailto, ...(String(tekst).match(EMAIL_RE) || [])]
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => /^[^\s@]+@[^\s@]+\.[a-z]{2,24}$/.test(e) && !/\.(png|jpe?g|gif|svg|webp)$/.test(e) && !/(example\.|sentry|wixpress|domain\.|email\.com$|@2x)/.test(e));
+}
+function kiesEmail(lijst, host) {
+  const uniek = [...new Set(lijst)];
+  if (!uniek.length) return '';
+  const domein = String(host || '').replace(/^www\./, '').toLowerCase();
+  const zelfde = (e) => domein && (e.endsWith(`@${domein}`) || e.endsWith(`.${domein}`));
+  const algemeen = /^(info|contact|office|mail|algemeen|hallo|hello|post|kantoor|administratie|sales|verkoop|planning|transport)@/;
+  return uniek.find((e) => zelfde(e) && algemeen.test(e)) || uniek.find((e) => zelfde(e)) || uniek.find((e) => algemeen.test(e)) || uniek[0];
+}
+
 const PAGINA_WOORDEN = /(contact|over-ons|overons|about|impressum|imprint|colofon|voorwaarden|terms|privacy|disclaimer|juridisch|legal|mentions)/i;
 async function viesControle(btw) {
   const m = String(btw).match(/^([A-Z]{2})(.+)$/);
@@ -336,8 +400,9 @@ export async function nummersVanWebsite(website, land) {
   let kvk = '';
   let btw = '';
   let bron = '';
+  const emails = [];
   const landCode = /^[A-Z]{2}$/.test(land) ? land : '';
-  while (wachtrij.length && bezocht.size < 6 && !(kvk && btw)) {
+  while (wachtrij.length && bezocht.size < 6 && !(kvk && btw && emails.length)) {
     const adres = wachtrij.shift();
     if (bezocht.has(adres)) continue;
     bezocht.add(adres);
@@ -349,6 +414,7 @@ export async function nummersVanWebsite(website, land) {
     }
     if (!pagina.html) continue;
     const tekst = tekstVanHtml(pagina.html);
+    emails.push(...zoekEmails(pagina.html, tekst));
     if (!kvk) {
       kvk = zoekKvk(tekst);
       if (kvk && !bron) bron = pagina.url.hostname;
@@ -375,6 +441,47 @@ export async function nummersVanWebsite(website, land) {
     }
   }
   const vies = btw ? await viesControle(btw) : null;
-  return { kvk, btw, bron, vies };
+  return { kvk, btw, bron, vies, email: kiesEmail(emails, start.hostname) };
 }
+// ---------------------------------------------------------------------------
+// KvK- en btw-nummer via Google (Gemini met "Grounding with Google Search").
+// Het antwoord moet in een vast formaat; alles wordt daarna gecontroleerd
+// (KvK = 8 cijfers, btw volgens de bekende patronen + EU-controle).
+// ---------------------------------------------------------------------------
+async function nummersViaGoogleZoeken(naam, plaats, land) {
+  const vraag =
+    `Zoek met Google Search het KvK-nummer (Kamer van Koophandel, 8 cijfers) en het btw-nummer ` +
+    `(btw-identificatienummer of VAT-nummer met landcode) van dit bedrijf: "${naam}"${plaats ? ` in ${plaats}` : ''}${land && land !== 'NL' ? ` (land ${land})` : ''}.\n` +
+    'Zoek ook het algemene e-mailadres van het bedrijf (bijv. info@...).\n' +
+    'Antwoord met precies deze vier regels en verder niets:\nKVK: <8 cijfers of ONBEKEND>\nBTW: <btw-nummer met landcode of ONBEKEND>\nNAAM: <statutaire naam of ONBEKEND>\nEMAIL: <algemeen e-mailadres of ONBEKEND>\n' +
+    'Verzin niets. Weet je het niet zeker, schrijf dan ONBEKEND. Geef niet het KvK-nummer van een ander bedrijf.';
+  const t = metTimeout(20000);
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: vraag }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0 } }),
+      signal: t.signal,
+    });
+    if (!r.ok) throw new Error(`Gemini ${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`);
+    const j = await r.json();
+    const kand = (j.candidates || [])[0] || {};
+    const tekst = ((kand.content || {}).parts || []).map((p) => p.text || '').join('\n');
+    const regel = (k) => ((tekst.match(new RegExp(`^\\s*\\**${k}\\**\\s*:\\s*(.+)$`, 'im')) || [])[1] || '').replace(/[*`]/g, '').trim();
+    const kvkRuw = regel('KVK').replace(/[\s.]/g, '');
+    const kvk = /^\d{8}$/.test(kvkRuw) ? kvkRuw : '';
+    const btw = zoekBtw(`btw ${regel('BTW')}`, /^[A-Z]{2}$/.test(land) ? land : '');
+    const naamGoed = regel('NAAM');
+    const bronnen = (((kand.groundingMetadata || {}).groundingChunks) || [])
+      .map((c) => c.web)
+      .filter(Boolean)
+      .slice(0, 4)
+      .map((w) => schoon(w.title || w.uri, 80));
+    const email = (regel('EMAIL').match(EMAIL_RE) || [])[0] || '';
+    return { kvk, btw, email: email.toLowerCase(), naam: /onbekend/i.test(naamGoed) ? '' : schoon(naamGoed, 120), bronnen: [...new Set(bronnen)] };
+  } finally {
+    t.klaar();
+  }
+}
+
 export const _test = { zoekKvk, zoekBtw, tekstVanHtml, isOpenbaarIp, controleerUrl };

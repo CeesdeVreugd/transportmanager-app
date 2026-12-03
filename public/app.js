@@ -578,7 +578,7 @@ window.openKlantPopup = function (naamVooraf) {
       '<label class="f">Website<input type="text" name="website" maxlength="300" placeholder="www.bedrijf.nl"></label>' +
       '<label class="f">Btw-nummer<input type="text" name="btw_nummer" maxlength="30" placeholder="NL123456789B01"></label>' +
       '<label class="f">KvK-nummer<input type="text" name="kvk_nummer" maxlength="20"></label>' +
-      '<div class="f nummers-ophalen"><button type="button" class="btn" data-nummers-ophalen>KvK- en btw-nummer ophalen</button><span class="adreszoek-melding" data-nummers-melding></span></div>' +
+      '<div class="f nummers-ophalen"><button type="button" class="btn" data-nummers-ophalen>KvK, btw en e-mail ophalen</button><span class="adreszoek-melding" data-nummers-melding></span></div>' +
       '</div>' +
       '<p class="muted small" style="margin:0">Overige gegevens (factuurgegevens, contactpersonen, tarieven) vul je later aan op de relatiepagina.</p>' +
       '<div class="knoppenrij"><button type="submit" class="btn primary">Relatie aanmaken</button><button type="button" class="btn ghost klantpopup-annuleer">Annuleren</button></div>' +
@@ -1369,20 +1369,23 @@ window.initAdresZoek = function (root) {
     }
     async function zoekNummersOpWebsite(form, website, land) {
       if (!form || (!form.elements.kvk_nummer && !form.elements.btw_nummer)) return;
+      const naamVeld = form.elements.naam;
+      const plaatsVeld = form.elements.plaats;
       let host = website;
       try { host = new URL(website).hostname.replace(/^www\./, ''); } catch (e) { /* laat staan */ }
-      melding('KvK- en btw-nummer zoeken op ' + host + '…');
+      melding('KvK, btw en e-mail zoeken op ' + host + '…');
       try {
-        const r = await fetch('/adres/website?url=' + encodeURIComponent(website) + '&land=' + encodeURIComponent(land || ''), { credentials: 'same-origin' });
+        const r = await fetch('/adres/website?url=' + encodeURIComponent(website) + '&land=' + encodeURIComponent(land || '') + '&naam=' + encodeURIComponent(naamVeld ? naamVeld.value : '') + '&plaats=' + encodeURIComponent(plaatsVeld ? plaatsVeld.value : ''), { credentials: 'same-origin' });
         const j = await r.json();
         const gevonden = [];
         if (j.kvk) { zet(form, 'kvk_nummer', j.kvk, true); gevonden.push('KvK ' + j.kvk); }
+        if (j.email) { zet(form, 'email', j.email, true); gevonden.push('e-mail ' + j.email); }
         if (j.btw) {
           zet(form, 'btw_nummer', j.btw, true);
           gevonden.push('btw ' + j.btw + (j.vies ? (j.vies.geldig ? ' (geldig volgens EU)' : ' (LET OP: niet geldig volgens EU)') : ''));
         }
         if (gevonden.length) melding('Gevonden op ' + host + ': ' + gevonden.join(', ') + '. Controleer even of het klopt.', j.vies && !j.vies.geldig ? 'let' : 'ok');
-        else melding('Geen KvK- of btw-nummer gevonden op ' + host + '. Vul ze zelf in.', '');
+        else melding('Geen KvK, btw of e-mail gevonden voor ' + host + '. Vul ze zelf in.', '');
       } catch (e) {
         melding('Website kon niet worden doorzocht.', '');
       }
@@ -1428,7 +1431,7 @@ document.addEventListener('click', async (e) => {
   const zeg = (t, soort) => {
     if (!melding) return;
     melding.className = 'adreszoek-melding' + (soort ? ' ' + soort : '');
-    melding.textContent = t;
+    melding.textContent = String(t).replace(/\.\.(\s|$)/g, '.$1');
   };
   if (!waarde('naam') && !waarde('website')) return zeg('Vul eerst de bedrijfsnaam of de website in.', 'let');
   knop.disabled = true;
@@ -1443,21 +1446,27 @@ document.addEventListener('click', async (e) => {
     if (j.website && veld('website') && !waarde('website')) veld('website').value = j.website;
     const delen = [];
     const anders = [];
-    const vul = (naam, nieuw, label) => {
+    const via = j.via || {};
+    const vul = (naam, nieuw, label, sleutel) => {
       if (!nieuw || !veld(naam)) return;
-      const oud = waarde(naam).replace(/[\s.]/g, '').toUpperCase();
-      if (!oud) { veld(naam).value = nieuw; delen.push(label + ' ' + nieuw); }
-      else if (oud !== nieuw.toUpperCase()) anders.push(label + ' ' + nieuw);
+      const norm = (x) => (naam === 'email' ? x.trim().toLowerCase() : x.replace(/[\s.]/g, '').toUpperCase());
+      const oud = norm(waarde(naam));
+      const herkomst = via[sleutel] === 'google' ? ' (via Google)' : '';
+      if (!oud) { veld(naam).value = nieuw; delen.push(label + ' ' + nieuw + herkomst); }
+      else if (oud !== norm(nieuw)) anders.push(label + ' ' + nieuw + herkomst);
       else delen.push(label + ' ' + nieuw + ' (klopt)');
     };
-    vul('kvk_nummer', j.kvk, 'KvK');
-    vul('btw_nummer', j.btw, 'btw');
+    vul('kvk_nummer', j.kvk, 'KvK', 'kvk');
+    vul('btw_nummer', j.btw, 'btw', 'btw');
+    vul('email', j.email, 'e-mail', 'email');
     let host = j.bron || '';
     if (!host && j.website) { try { host = new URL(j.website).hostname.replace(/^www\./, ''); } catch (x) { host = j.website; } }
-    if (!j.kvk && !j.btw) return zeg('Geen KvK- of btw-nummer gevonden op ' + (host || 'de website') + '.', '');
+    if (!j.kvk && !j.btw && !j.email) return zeg('Niets gevonden op ' + (host || 'de website') + '.', '');
+    if (j.statutaireNaam) delen.push('statutaire naam ' + j.statutaireNaam);
+    if (j.bronnen && j.bronnen.length && Object.values(via).includes('google')) host = (host ? host + ' en ' : '') + 'Google (' + j.bronnen.join(', ') + ')';
     const vies = j.btw && j.vies ? (j.vies.geldig ? ' Btw-nummer is geldig volgens de EU.' : ' LET OP: btw-nummer is niet geldig volgens de EU.') : '';
     zeg(
-      'Gevonden op ' + host + ': ' + delen.join(', ') + (anders.length ? (delen.length ? '. ' : '') + 'Op de website staat ook ' + anders.join(', ') + ' (niet overgenomen, controleer welke klopt)' : '') + '.' + vies,
+      'Gevonden via ' + host + ': ' + delen.join(', ') + (anders.length ? (delen.length ? '. ' : '') + 'Op de website staat ook ' + anders.join(', ') + ' (niet overgenomen, controleer welke klopt)' : '') + '.' + vies,
       j.vies && !j.vies.geldig ? 'let' : anders.length ? 'let' : 'ok'
     );
   } catch (err) {

@@ -632,7 +632,7 @@ ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
       <label class="f">Btw-nummer<input type="text" name="btw_nummer" value="${v('btw_nummer')}" maxlength="30" placeholder="NL123456789B01"${dis}></label>
       ${
         bewerkbaar
-          ? `<div class="f nummers-ophalen"><button type="button" class="btn" data-nummers-ophalen>${'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>'}KvK- en btw-nummer ophalen</button><span class="adreszoek-melding" data-nummers-melding></span></div>`
+          ? `<div class="f nummers-ophalen"><button type="button" class="btn" data-nummers-ophalen>${'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>'}KvK, btw en e-mail ophalen</button><span class="adreszoek-melding" data-nummers-melding></span></div>`
           : ''
       }
     </div>
