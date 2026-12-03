@@ -1956,7 +1956,7 @@ const server = http.createServer(async (req, res) => {
       // Vanaf V14 worden ritten niet meer vooraf gepland: naar het rittenoverzicht.
       if (methode === 'GET' && pathname === '/planner') {
         if (kan(gebruiker, 'ritbeheer') || kan(gebruiker, 'facturatie')) return redirect(res, '/rit');
-        return redirect(res, '/facturatie/vrijgeven');
+        return redirect(res, '/chauffeur');
       }
       if (methode === 'GET' && pathname === '/planner/oude-ritten') {
         const datumFilter = url.searchParams.get('datum') || '';

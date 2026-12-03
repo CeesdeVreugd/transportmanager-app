@@ -133,7 +133,6 @@ function flash(url) {
 function tabs(actief, gebruiker) {
   const t = [
     ['/facturatie', 'Facturen', 'facturen', LEZEN],
-    ['/facturatie/vrijgeven', 'Vrijgeven', 'vrijgeven', LEZEN],
     ['/facturatie/grootboek', 'Grootboek', 'grootboek', LEZEN],
     ['/facturatie/instellingen', 'Instellingen', 'instellingen', BEHEER],
   ].filter(([, , , n]) => kan(gebruiker, 'facturatie', n));
@@ -710,7 +709,7 @@ function pagOverzicht(gebruiker, url, h) {
     }</td></tr>`
     )
     .join('')}</tbody></table></div>`
-      : `<div class="card"><div class="empty">Er staat niets klaar. Geef eerst afgeronde ritten of uren vrij via <a href="/facturatie/vrijgeven">Vrijgeven</a>.</div></div>`;
+      : `<div class="card"><div class="empty">Er staat niets klaar. Zet een afgeronde rit klaar met de knop <b>Klaarzetten voor facturatie</b> op de rit (of in <a href="/rit?tab=afgerond">Ritten → Afgerond</a>).</div></div>`;
   } else {
     const filter =
       actief === 'concept'

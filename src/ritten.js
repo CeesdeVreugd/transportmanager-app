@@ -309,6 +309,7 @@ function pagOverzicht(gebruiker, url) {
       .flatMap((r) => Object.entries(r))
   );
   const prijs = magPrijsZien(gebruiker);
+  const knopKolom = magKlaarzetten(gebruiker) && (tab === 'afgerond' || tab === 'alle');
   return `<div class="pagehead"><div><h1>Ritten</h1><p>Alle geregistreerde ritten. Open ritten staan voor de chauffeurs klaar in de ritregistratie.</p></div>
   <div class="actions">${magBeheren(gebruiker) ? `<a class="btn primary" href="/rit/nieuw">${icoon('plus')}Nieuwe rit</a>` : ''}</div></div>
 ${flash(url)}
@@ -318,13 +319,21 @@ ${flash(url)}
   <div style="display:flex;align-items:flex-end"><button class="btn">Zoek</button></div></div></form>
 <div class="card flush">${
     lijst.length
-      ? `<div class="tablewrap"><table class="table"><thead><tr><th>Rit</th><th>Start</th><th>Klant</th><th>Omschrijving</th><th>Soort</th>${prijs ? '<th class="num">Bedrag</th>' : ''}<th>Documenten</th><th>Status</th></tr></thead><tbody>${lijst
+      ? `<div class="tablewrap"><table class="table"><thead><tr><th>Rit</th><th>Start</th><th>Klant</th><th>Omschrijving</th><th>Soort</th>${prijs ? '<th class="num">Bedrag</th>' : ''}<th>Documenten</th><th>Status</th>${knopKolom ? '<th></th>' : ''}</tr></thead><tbody>${lijst
           .map(
             (r) => `<tr><td><a href="/rit/${e(r.id)}"><b>Rit ${e(String(r.ritnummer))}</b></a></td><td>${datumNl(r.datum)}</td><td>${e(r.klant_naam || '—')}</td>
           <td>${e(r.naam || [r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → ') || '')}${r.referentie ? ` <span class="muted small">ref. ${e(r.referentie)}</span>` : ''}</td>
           <td>${r.prijs_type === 'regie' ? 'Regie' : 'Vast'}</td>${prijs ? `<td class="num">${r.klantprijs ? euro(r.klantprijs) : '—'}</td>` : ''}
           <td>${r.docs ? `${r.docs}` : '<span class="muted">—</span>'}</td>
-          <td>${r.bezig ? '<span class="badge badge-onderweg">Rijdt nu</span> ' : ''}${statusBadges(r)}</td></tr>`
+          <td>${r.bezig ? '<span class="badge badge-onderweg">Rijdt nu</span> ' : ''}${statusBadges(r)}</td>${
+            knopKolom
+              ? `<td>${
+                  r.status === 'afgerond' && r.factuur_status === 'open' && !r.factuur_id
+                    ? `<form method="post" action="/rit/${e(r.id)}/klaarzetten" class="inline-form"><input type="hidden" name="terug" value="lijst"><button class="btn primary sm">${icoon('check')}Klaarzetten voor facturatie</button></form>`
+                    : ''
+                }</td>`
+              : ''
+          }</tr>`
           )
           .join('')}</tbody></table></div>`
       : `<div class="empty">Geen ritten${q ? ' gevonden' : ' in deze lijst'}.</div>`
@@ -909,12 +918,15 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
   if (methode === 'POST' && (sub === 'klaarzetten' || sub === 'terugzetten')) {
     if (!magKlaarzetten(gebruiker)) return geenToegang(), true;
     if (sub === 'klaarzetten') {
+      const v = await h.leesFormulier(req);
+      const naLijst = v.terug === 'lijst';
       h.herberekenRit(rit.id);
       const r = haalRit(rit.id);
       const ontbreekt = prijsOntbreekt(r);
       if (ontbreekt) return terug(ritPad, { fout: ontbreekt }), true;
       db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND status = 'afgerond' AND factuur_status = 'open' AND factuur_id IS NULL").run(rit.id);
       logActie(gebruiker, 'Rit klaargezet voor facturatie', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+      if (naLijst) return h.redirect(res, `/rit?tab=afgerond&ok=${encodeURIComponent(`Rit ${rit.ritnummer} staat klaar voor facturatie.`)}`), true;
       return terug(ritPad, { ok: 'Klaargezet voor facturatie.' }), true;
     }
     db.prepare("UPDATE ritten SET factuur_status = 'open', vrijgegeven_op = NULL WHERE id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL").run(rit.id);
