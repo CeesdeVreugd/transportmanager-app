@@ -1385,7 +1385,7 @@ window.initAdresZoek = function (root) {
           gevonden.push('btw ' + j.btw + (j.vies ? (j.vies.geldig ? ' (geldig volgens EU)' : ' (LET OP: niet geldig volgens EU)') : ''));
         }
         if (gevonden.length) melding('Gevonden op ' + host + ': ' + gevonden.join(', ') + '. Controleer even of het klopt.', j.vies && !j.vies.geldig ? 'let' : 'ok');
-        else melding('Geen KvK, btw of e-mail gevonden voor ' + host + '. Vul ze zelf in.', '');
+        else melding(j.fout || 'Geen KvK, btw of e-mail gevonden voor ' + host + '. Vul ze zelf in.', '');
       } catch (e) {
         melding('Website kon niet worden doorzocht.', '');
       }

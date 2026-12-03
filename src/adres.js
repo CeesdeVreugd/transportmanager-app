@@ -165,6 +165,7 @@ export async function behandelAdres(req, res, url, gebruiker, h) {
       }
     } catch (fout) {
       console.error('[website]', fout.message);
+      if (website) uitkomst.doorzocht = [{ pad: website, status: fout.message }];
     }
     const via = { kvk: uitkomst.kvk ? 'website' : '', btw: uitkomst.btw ? 'website' : '', email: uitkomst.email ? 'website' : '' };
     // 2. Wat nog ontbreekt: vragen aan Google (Gemini met Google Search).
@@ -197,7 +198,13 @@ export async function behandelAdres(req, res, url, gebruiker, h) {
           kvk: '',
           btw: '',
           website,
-          fout: website ? `Geen KvK-nummer, btw-nummer of e-mailadres gevonden${GEMINI ? ' (website en Google)' : ' op de website'}.` : `Geen website gevonden voor "${naam}". Vul de website in.`,
+          fout: website
+            ? `Geen KvK-nummer, btw-nummer of e-mailadres gevonden${GEMINI ? ' (website en Google)' : ' op de website'}.${
+                uitkomst.doorzocht && uitkomst.doorzocht.length
+                  ? ` Doorzocht: ${uitkomst.doorzocht.map((d) => `${d.pad}${d.status && d.status !== 200 ? ` (${d.status})` : ''}`).join(', ')}.`
+                  : ' De website kon niet worden geopend.'
+              }`
+            : `Geen website gevonden voor "${naam}". Vul de website in.`,
         }),
         true
       );
@@ -280,12 +287,22 @@ async function haalPagina(ruw) {
     const t = metTimeout(6000);
     let r;
     try {
-      r = await fetch(u, { redirect: 'manual', signal: t.signal, headers: { 'User-Agent': 'Mozilla/5.0 (TransportManager De Vreugd; bedrijfsgegevens)', Accept: 'text/html' } });
+      // Als een gewone browser, anders weigeren sommige websites (beveiligingsplugins, Cloudflare).
+      r = await fetch(u, {
+        redirect: 'manual',
+        signal: t.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'nl-NL,nl;q=0.9,en;q=0.7',
+        },
+      });
       if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
         u = await controleerUrl(new URL(r.headers.get('location'), u).toString());
         continue;
       }
-      if (!r.ok || !/text\/html|application\/xhtml/i.test(r.headers.get('content-type') || '')) return { url: u, html: '' };
+      if (!r.ok) return { url: u, html: '', status: r.status };
+      if (!/text\/html|application\/xhtml|text\/plain/i.test(r.headers.get('content-type') || 'text/html')) return { url: u, html: '', status: 'geen html' };
       // Max. 600 kB inlezen.
       const lezer = r.body.getReader();
       const delen = [];
@@ -295,17 +312,18 @@ async function haalPagina(ruw) {
         if (done) break;
         grootte += value.length;
         delen.push(value);
-        if (grootte > 600 * 1024) {
+        // Max. 3 MB: moderne websites zijn groot en de footer (KvK/btw) staat onderaan.
+        if (grootte > 3 * 1024 * 1024) {
           lezer.cancel().catch(() => {});
           break;
         }
       }
-      return { url: u, html: Buffer.concat(delen.map((d) => Buffer.from(d))).toString('utf8') };
+      return { url: u, html: Buffer.concat(delen.map((d) => Buffer.from(d))).toString('utf8'), status: r.status };
     } finally {
       t.klaar();
     }
   }
-  return { url: u, html: '' };
+  return { url: u, html: '', status: 'te veel doorverwijzingen' };
 }
 function tekstVanHtml(html) {
   return String(html)
@@ -344,7 +362,7 @@ function zoekBtw(tekst, land) {
   return kandidaten[0] ? kandidaten[0].nummer : '';
 }
 function zoekKvk(tekst) {
-  const re = /(?:kvk|k\.v\.k\.?|kamer van koophandel|handelsregister|coc|chamber of commerce)[^0-9]{0,40}?(\d{2}[\s.]?\d{2}[\s.]?\d{2}[\s.]?\d{2})(?!\d)/gi;
+  const re = /(?:kvk|k\.v\.k\.?|kamer van koophandel|handelsregister|coc|chamber of commerce)[^0-9]{0,60}?(\d{2}[\s.]?\d{2}[\s.]?\d{2}[\s.]?\d{2})(?!\d)/gi;
   for (const m of tekst.matchAll(re)) {
     const n = m[1].replace(/\D/g, '');
     if (n.length === 8 && !/^0{8}$/.test(n)) return n;
@@ -353,6 +371,18 @@ function zoekKvk(tekst) {
 }
 // ---- E-mailadres van de website ----
 const EMAIL_RE = /[A-Z0-9._%+-]{1,64}@[A-Z0-9-]{1,63}(?:\.[A-Z0-9-]{1,63})*\.[A-Z]{2,24}/gi;
+// Cloudflare verbergt e-mailadressen ("email protection"): data-cfemail of /cdn-cgi/l/email-protection#…
+function cloudflareEmails(html) {
+  const uit = [];
+  for (const m of String(html).matchAll(/(?:data-cfemail=["']|email-protection#)([0-9a-f]{6,200})/gi)) {
+    const hex = m[1];
+    const sleutel = parseInt(hex.slice(0, 2), 16);
+    let t = '';
+    for (let i = 2; i < hex.length; i += 2) t += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16) ^ sleutel);
+    if (t.includes('@')) uit.push(t);
+  }
+  return uit;
+}
 function zoekEmails(html, tekst) {
   const uitMailto = [...String(html).matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => {
     try {
@@ -361,7 +391,9 @@ function zoekEmails(html, tekst) {
       return m[1];
     }
   });
-  return [...uitMailto, ...(String(tekst).match(EMAIL_RE) || [])]
+  // Ook "info [at] bedrijf [dot] nl" en "info(at)bedrijf.nl".
+  const ontward = String(tekst).replace(/\s*[\[(]\s*(at|apenstaartje)\s*[\])]\s*/gi, '@').replace(/\s*[\[(]\s*(dot|punt)\s*[\])]\s*/gi, '.');
+  return [...uitMailto, ...cloudflareEmails(html), ...(ontward.match(EMAIL_RE) || [])]
     .map((e) => e.trim().toLowerCase())
     .filter((e) => /^[^\s@]+@[^\s@]+\.[a-z]{2,24}$/.test(e) && !/\.(png|jpe?g|gif|svg|webp)$/.test(e) && !/(example\.|sentry|wixpress|domain\.|email\.com$|@2x)/.test(e));
 }
@@ -401,17 +433,20 @@ export async function nummersVanWebsite(website, land) {
   let btw = '';
   let bron = '';
   const emails = [];
+  const doorzocht = [];
   const landCode = /^[A-Z]{2}$/.test(land) ? land : '';
-  while (wachtrij.length && bezocht.size < 6 && !(kvk && btw && emails.length)) {
+  while (wachtrij.length && bezocht.size < 8 && !(kvk && btw && emails.length)) {
     const adres = wachtrij.shift();
     if (bezocht.has(adres)) continue;
     bezocht.add(adres);
     let pagina;
     try {
       pagina = await haalPagina(adres);
-    } catch {
+    } catch (fout) {
+      doorzocht.push({ pad: adres, status: fout.message });
       continue;
     }
+    doorzocht.push({ pad: pagina.url.pathname || '/', status: pagina.status || '' });
     if (!pagina.html) continue;
     const tekst = tekstVanHtml(pagina.html);
     emails.push(...zoekEmails(pagina.html, tekst));
@@ -441,7 +476,8 @@ export async function nummersVanWebsite(website, land) {
     }
   }
   const vies = btw ? await viesControle(btw) : null;
-  return { kvk, btw, bron, vies, email: kiesEmail(emails, start.hostname) };
+  if (!kvk && !btw) console.log('[website] niets gevonden op', start.hostname, JSON.stringify(doorzocht));
+  return { kvk, btw, bron, vies, email: kiesEmail(emails, start.hostname), doorzocht, host: start.hostname };
 }
 // ---------------------------------------------------------------------------
 // KvK- en btw-nummer via Google (Gemini met "Grounding with Google Search").
@@ -484,4 +520,4 @@ async function nummersViaGoogleZoeken(naam, plaats, land) {
   }
 }
 
-export const _test = { zoekKvk, zoekBtw, tekstVanHtml, isOpenbaarIp, controleerUrl };
+export const _test = { zoekKvk, zoekBtw, tekstVanHtml, isOpenbaarIp, controleerUrl, zoekEmails, kiesEmail };

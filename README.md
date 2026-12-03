@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 28 (28.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 29 (29.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V28.zip
-└── transportmanager-app-V28\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V29.zip
+└── transportmanager-app-V29\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,15 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Website doorzoeken verbeterd (V29)
+
+Pagina's tot 3 MB (de footer met KvK/btw staat onderaan grote pagina's),
+browser-achtige aanvraag (sommige sites weigeren anders), max. 8 pagina's,
+verborgen e-mailadressen (Cloudflare "email protection", "info [at] …")
+worden herkend. Vindt de app niets, dan staat in de melding welke pagina's zijn
+doorzocht en welke foutcode de website gaf; ook in de containerlog
+(`[website] niets gevonden op …`).
 
 ## KvK, btw en e-mail via Google (V28)
 
