@@ -866,6 +866,11 @@ voegKolomToeIndienNodig('ritten', 'referentie', 'TEXT');
 voegKolomToeIndienNodig('ritten', 'afgerond_op', 'TEXT');
 voegKolomToeIndienNodig('ritten', 'aangemaakt_door', 'TEXT');
 voegKolomToeIndienNodig('opdrachten', 'rit_id', 'TEXT');
+// Regie-soorten (V19): per uur, per uur + km, per km of per pallet.
+voegKolomToeIndienNodig('ritten', 'regie_soort', 'TEXT');
+voegKolomToeIndienNodig('ritten', 'pallet_tarief', 'REAL');
+voegKolomToeIndienNodig('ritten', 'aantal_pallets', 'REAL');
+db.exec("UPDATE ritten SET regie_soort = CASE WHEN COALESCE(km_tarief, 0) > 0 THEN 'uur_km' ELSE 'uur' END WHERE prijs_type = 'regie' AND regie_soort IS NULL");
 // Taal van facturen per klant en per factuur (V16): nl, de, en, fr.
 voegKolomToeIndienNodig('klanten', 'taal', "TEXT NOT NULL DEFAULT 'nl'");
 voegKolomToeIndienNodig('facturen', 'taal', "TEXT NOT NULL DEFAULT 'nl'");

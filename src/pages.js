@@ -989,7 +989,6 @@ export function pagChauffeurDashboard({
 <div class="pagehead">
   <div><h1>${begroeting}</h1><p>${escapeHtml(langeDatum(datumVandaag))} · week ${weekNummer(datumVandaag)}</p></div>
   <div class="actions">
-    <a class="btn" href="/chauffeur/meldingen">${ICO.let}Schade melden</a>
     <a class="btn primary" href="/chauffeur/uren">${ICO.klok}Ritregistratie</a>
   </div>
 </div>
@@ -1625,6 +1624,13 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
               <label>Kilometerstand bij einde
                 <input type="number" step="1" min="${openOpdracht.start_km || 0}" name="eind_km" required inputmode="numeric">
               </label>
+              ${
+                openOpdracht.rit_per_pallet
+                  ? `<label>Aantal pallets (voor de factuur)
+                <input type="number" step="1" min="0" name="aantal_pallets" inputmode="numeric" value="${escapeHtml(openOpdracht.rit_pallets ?? '')}">
+              </label>`
+                  : ''
+              }
               <label>Brandstof verbruikt (liters, optioneel)
                 <input type="number" step="0.1" min="0" name="liters_verbruikt" inputmode="decimal">
               </label>
@@ -2486,7 +2492,7 @@ export function pagDashboard({
         .join(', ')}.</li>`
     );
   }
-  if (openIncidenten.length) {
+  if (false && openIncidenten.length) {
     aandachtItems.push(
       `<li><strong>${openIncidenten.length}</strong> open ${openIncidenten.length === 1 ? 'incident' : 'incidenten'} — <a href="/planner/incidenten?status=open">bekijk incidentenoverzicht</a>.</li>`
     );

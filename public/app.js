@@ -1030,8 +1030,10 @@ document.querySelectorAll('.factuurregels-tabel textarea').forEach((t) => {
   if (!blok) return;
   const pas = () => {
     const gekozen = (blok.querySelector('input[name="prijs_type"]:checked') || {}).value || 'vast';
+    const soort = (blok.querySelector('input[name="regie_soort"]:checked') || {}).value || 'uur';
+    const sleutels = gekozen === 'regie' ? ['regie', 'regie-' + soort] : ['vast'];
     blok.querySelectorAll('[data-alleen]').forEach((el) => {
-      const aan = el.getAttribute('data-alleen') === gekozen;
+      const aan = el.getAttribute('data-alleen').split(/\s+/).some((k) => sleutels.indexOf(k) >= 0);
       el.hidden = !aan;
       el.querySelectorAll('input').forEach((i) => (i.disabled = !aan));
     });

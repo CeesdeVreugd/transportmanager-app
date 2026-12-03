@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 18 (18.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 19 (19.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V18.zip
-└── transportmanager-app-V18\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V19.zip
+└── transportmanager-app-V19\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -274,6 +274,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
 
+## Meldingen & schade verwijderd (V19)
+
+"Meldingen & schade" (chauffeur) en "Incidenten" (wagenpark) zijn uit het
+menu en de onderbalk gehaald; oude links sturen door naar het dashboard of het
+wagenpark. Eerder gemelde incidenten blijven in de database bewaard.
+
 ## Factuur per rit, opmaak en talen (vanaf V16)
 
 - Elke geregistreerde rit krijgt een eigen factuur ("Factuur maken" op de
@@ -301,8 +307,11 @@ Ritten worden niet meer vooraf gepland (menu "Ritten" onder Planning en
 
 1. **Nieuwe rit** (alleen met recht *Ritten aanmaken*, standaard Directie):
    klant, omschrijving, van/naar, referentie klant, en **vast bedrag** of
-   **regie** (uurtarief, optioneel km-tarief; leeg uurtarief = tariefafspraak
-   per uur van de klant). Er komt direct een ritnummer.
+   **regie** met een van vier prijssoorten (vanaf V19): **per uur**, **per uur
+   + km**, **per km** of **per pallet**. Een leeg tarief wordt aangevuld uit de
+   tariefafspraak van de klant. Het aantal pallets kan bij het aanmaken, op de
+   ritpagina of door de chauffeur bij "Rit afronden" worden ingevuld. Er komt
+   direct een ritnummer.
 2. **Rijden**: de chauffeur kiest in Ritregistratie een open rit (nieuw of
    "verder"), vult beginplaats en km in en meldt per stop aankomst/vertrek.
    *Stoppen voor vandaag* laat de rit open (volgende dag verder, ook door een
@@ -313,8 +322,9 @@ Ritten worden niet meer vooraf gepland (menu "Ritten" onder Planning en
 4. **Kosten**: tol, veerboot, overnachting, parkeren, diesel enz. met foto
    van de bon. Alleen voor de nacalculatie, komen niet op de factuur.
 5. **Afronden en klaarzetten voor facturatie** op de ritpagina (of via
-   Vrijgeven). Factuurregels: vast = één regel; regie = per gereden dag
-   uren × uurtarief (+ km × km-tarief).
+   Vrijgeven). Factuurregels: vast = één regel; regie per uur / per km / per
+   uur + km = per gereden dag uren en/of km × tarief; regie per pallet = één
+   regel aantal pallets × prijs per pallet.
 
 Technisch: `src/ritten.js` (routes /rit…, PDF van foto's), tabellen
 `rit_documenten` en `rit_kosten`, kolommen `ritten.soort/prijs_type/uurtarief/

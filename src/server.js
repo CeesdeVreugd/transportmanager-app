@@ -8,7 +8,7 @@ import { zetBeveiligingsHeaders, herkomstToegestaan, schoonParams, schoonVeld, b
 import { huidigeGebruiker, sessieStatus, behandelInloggen, meldAlleApparatenAf, stuurWelkomstmail, logActie } from './inloggen.js';
 import { kan, vereisteVoorPad, synchroniseerRolKolom, laadRechten, LEZEN, BEWERKEN, BEHEER } from './rechten.js';
 import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
-import { behandelRitten } from './ritten.js';
+import { behandelRitten, ritOpbrengst } from './ritten.js';
 import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
@@ -540,7 +540,8 @@ function haalWerkdagMetKlant(werkdagId) {
 function haalOpdrachten(werkdagId) {
   return db
     .prepare(
-      `SELECT o.*, k.naam AS klant_naam, t.naam AS tarief_naam, r.ritnummer AS rit_nummer, r.naam AS rit_naam
+      `SELECT o.*, k.naam AS klant_naam, t.naam AS tarief_naam, r.ritnummer AS rit_nummer, r.naam AS rit_naam,
+              CASE WHEN r.prijs_type = 'regie' AND r.regie_soort = 'pallet' THEN 1 ELSE 0 END AS rit_per_pallet, r.aantal_pallets AS rit_pallets
        FROM opdrachten o
        LEFT JOIN klanten k ON k.id = o.klant_id
        LEFT JOIN tariefafspraken t ON t.id = o.tariefafspraak_id
@@ -672,15 +673,8 @@ function herberekenRit(ritId) {
   const rit = db.prepare("SELECT * FROM ritten WHERE id = ? AND soort = 'registratie'").get(ritId);
   if (!rit || rit.factuur_id) return;
   const kosten = db.prepare('SELECT COALESCE(SUM(bedrag), 0) AS s FROM rit_kosten WHERE rit_id = ?').get(ritId).s;
-  let klantprijs = rit.klantprijs;
-  if (rit.prijs_type === 'regie') {
-    let som = 0;
-    for (const sgm of ritSegmenten(ritId)) {
-      som += Math.round(sgm.uren * 100) / 100 * (Number(rit.uurtarief) || 0);
-      som += Math.round(sgm.km * 100) / 100 * (Number(rit.km_tarief) || 0);
-    }
-    klantprijs = Math.round(som * 100) / 100;
-  }
+  // Regie: opbrengst volgens de regiesoort (uur, uur + km, km of pallet).
+  const klantprijs = rit.prijs_type === 'regie' ? ritOpbrengst(rit, ritSegmenten(ritId)).bedrag : rit.klantprijs;
   db.prepare("UPDATE ritten SET klantprijs = ?, kostprijs = ?, bijgewerkt_op = datetime('now') WHERE id = ?").run(klantprijs, Math.round(kosten * 100) / 100, ritId);
 }
 // Ritten waaraan een deel van een dag gekoppeld kan worden (correctieformulier).
@@ -3047,7 +3041,9 @@ const server = http.createServer(async (req, res) => {
       }
 
       // ---- Incidentenoverzicht ----
-      if (pathname === '/planner/incidenten' && methode === 'GET') {
+      // Meldingen & schade zijn uit de app gehaald (V19): oude links gaan naar het wagenpark.
+      if (pathname.startsWith('/planner/incidenten')) return redirect(res, '/planner/voertuigen');
+      if (pathname === '/planner/incidenten-oud' && methode === 'GET') {
         const statusFilter = url.searchParams.get('status') || '';
         const incidenten = haalIncidentenOverzicht(statusFilter || undefined);
         return stuurHtml(
@@ -3408,7 +3404,8 @@ const server = http.createServer(async (req, res) => {
       }
 
       // ---- Meldingen (incident/schade melden) ----
-      if (methode === 'GET' && pathname === '/chauffeur/meldingen') {
+      if (pathname.startsWith('/chauffeur/meldingen')) return redirect(res, '/chauffeur');
+      if (methode === 'GET' && pathname === '/chauffeur/meldingen-oud') {
         const incidenten = db
           .prepare('SELECT * FROM incidenten WHERE chauffeur_id = ? ORDER BY aangemaakt_op DESC LIMIT 30')
           .all(gebruiker.id);
@@ -3591,6 +3588,13 @@ const server = http.createServer(async (req, res) => {
               ).run(eindTijd, liters, liters, werkdag.id);
             }
             if (openOpdracht.rit_id) {
+              const pallets = Number(String(v.aantal_pallets ?? '').replace(',', '.'));
+              if (v.aantal_pallets !== undefined && v.aantal_pallets !== '' && Number.isFinite(pallets) && pallets >= 0 && pallets <= 100000) {
+                db.prepare("UPDATE ritten SET aantal_pallets = ? WHERE id = ? AND prijs_type = 'regie' AND regie_soort = 'pallet' AND factuur_id IS NULL").run(
+                  Math.round(pallets * 100) / 100,
+                  openOpdracht.rit_id
+                );
+              }
               if (v.klaar === '1') {
                 db.prepare("UPDATE ritten SET status = 'afgerond', afgerond_op = datetime('now') WHERE id = ? AND status IN ('gepland', 'onderweg')").run(openOpdracht.rit_id);
                 logActie(gebruiker, 'Rit afgerond', 'rit', openOpdracht.rit_id, '');

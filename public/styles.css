@@ -1242,3 +1242,6 @@ dl.kv dd { margin: 0; }
 .ritkiezer .card-head { margin-bottom: 4px; }
 .ritkiezer .card-head p { margin: 2px 0 0; }
 .factuur-totalen b { white-space: nowrap; }
+.palletform { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.palletform label { flex: 1 1 160px; }
+.palletform .btn { height: 44px; }

@@ -51,7 +51,7 @@ export function icoon(naam) {
   return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONEN[naam] || ''}</svg>`;
 }
 
-export const APP_VERSIE = '18.0.0';
+export const APP_VERSIE = '19.0.0';
 
 function kanModule(gebruiker, module) {
   return !!gebruiker && ((gebruiker.rechten || {})[module] || 0) >= 1;
@@ -66,10 +66,8 @@ function menuGroepen(gebruiker) {
     ['Mijn werk', [
       ['/chauffeur/uren', 'Ritregistratie', 'route', 'urenregistratie', 'mijnwerk'],
       ['/chauffeur/weekoverzicht', 'Mijn weekoverzicht', 'kalender', 'weekoverzicht', 'mijnwerk'],
-      ['/chauffeur/meldingen', 'Meldingen & schade', 'waarschuwing', 'meldingen', 'mijnwerk'],
     ]],
     ['Planning', [
-      ...(mijnwerk ? [['/planner/dashboard', 'Bedrijfsdashboard', 'nacalculatie', 'bedrijfsdashboard', 'overzichten']] : []),
       ['/rit', 'Ritten', 'truck', 'ritten-overzicht', 'ritbeheer'],
       ['/facturatie/vrijgeven', 'Vrijgeven voor facturatie', 'check', 'vrijgeven', 'planning'],
     ]],
@@ -77,11 +75,11 @@ function menuGroepen(gebruiker) {
       ['/facturatie', 'Facturatie', 'euro', 'facturatie', 'facturatie'],
       ['/planner/week-uitdraai', 'Weekoverzicht', 'kalender', 'week-uitdraai', 'overzichten'],
       ['/planner/financieel', 'Financieel', 'euro', 'financieel', 'overzichten'],
+      ...(mijnwerk ? [['/planner/dashboard', 'Bedrijfsdashboard', 'nacalculatie', 'bedrijfsdashboard', 'overzichten']] : []),
       ['/planner/prijscalculator', 'Prijscalculator', 'calculatie', 'prijscalculator', 'overzichten'],
     ]],
     ['Wagenpark', [
       ['/planner/voertuigen', 'Voertuigen', 'truck', 'voertuigen', 'wagenpark'],
-      ['/planner/incidenten', 'Incidenten', 'waarschuwing', 'incidenten', 'wagenpark'],
     ]],
     ['Relaties', [
       ['/planner/klanten', 'Klanten', 'klanten', 'klanten', 'relaties'],
@@ -121,8 +119,7 @@ function onderbalkHtml(gebruiker, actief) {
     ['/chauffeur/uren', 'Rit', 'route', ['urenregistratie'], 'mijnwerk'],
     ['/rit', 'Ritten', 'truck', ['ritten-overzicht'], 'ritbeheer'],
     ['/facturatie', 'Facturatie', 'euro', ['facturatie', 'vrijgeven'], 'facturatie'],
-    ['/chauffeur/meldingen', 'Meldingen', 'waarschuwing', ['meldingen'], 'mijnwerk'],
-    ['/planner/voertuigen', 'Wagenpark', 'truck', ['voertuigen', 'incidenten'], 'wagenpark'],
+    ['/planner/voertuigen', 'Wagenpark', 'truck', ['voertuigen'], 'wagenpark'],
     ['/planner/klanten', 'Klanten', 'klanten', ['klanten', 'tarieven'], 'relaties'],
   ].filter((o) => kanModule(gebruiker, o[4]));
   const mijnwerk = kanModule(gebruiker, 'mijnwerk');

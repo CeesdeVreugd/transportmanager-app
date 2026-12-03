@@ -26,6 +26,7 @@ import { logActie } from './inloggen.js';
 import { stuurPushNaarGebruiker } from './push.js';
 import { verstuurMailMetBijlagen, mailIngesteld, zakelijkeMailHtml } from './mail.js';
 import { TALEN, taalCode, tekst, datumT } from './talen.js';
+import { regieSoort } from './ritten.js';
 import { maakFactuurPdf, maakFactuurUbl, berekenTotalen, BTW, euro, rond } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
 import branding from './branding.js';
@@ -200,14 +201,22 @@ function geregistreerdeRitRegels(rit, klant, h) {
     bron_id: rit.id,
   });
   if (rit.prijs_type !== 'regie') return [regel(rit.datum, metAdressen(titel), 1, 'rit', rit.klantprijs || 0, gbVervoer)];
+  // Regie: per uur, per uur + km, per km of per pallet.
+  const soort = regieSoort(rit);
+  if (soort === 'pallet') return [regel(rit.datum, metAdressen(titel), rit.aantal_pallets || 0, 'pallet', rit.pallet_tarief || 0, gbVervoer)];
+  const metUren = soort === 'uur' || soort === 'uur_km';
+  const metKm = soort === 'km' || soort === 'uur_km';
   const delen = h && h.ritSegmenten ? h.ritSegmenten(rit.id) : [];
-  if (!delen.length) return [regel(rit.datum, metAdressen(titel), 0, 'uur', rit.uurtarief || 0, gbUren)];
+  if (!delen.length) return [metUren ? regel(rit.datum, metAdressen(titel), 0, 'uur', rit.uurtarief || 0, gbUren) : regel(rit.datum, metAdressen(titel), 0, 'km', rit.km_tarief || 0, gbVervoer)];
   const regels = [];
   for (const d of delen) {
     const route = [d.start_plaats, d.eind_plaats].filter(Boolean).join(' – ');
-    const oms = `${titel} – ${datumT(d.datum, taal)}${route ? ` (${route})` : ''}`;
-    regels.push(regel(d.datum, regels.length ? oms : metAdressen(oms), d.uren, 'uur', rit.uurtarief || 0, gbUren));
-    if (Number(rit.km_tarief) > 0 && d.km) regels.push(regel(d.datum, `${titel} – ${t.kilometers} ${datumT(d.datum, taal)}`, d.km, 'km', rit.km_tarief, gbVervoer));
+    const dag = `${titel} – ${datumT(d.datum, taal)}${route ? ` (${route})` : ''}`;
+    if (metUren) regels.push(regel(d.datum, regels.length ? dag : metAdressen(dag), d.uren, 'uur', rit.uurtarief || 0, gbUren));
+    if (metKm && (d.km || !metUren)) {
+      const oms = metUren ? `${titel} – ${t.kilometers} ${datumT(d.datum, taal)}` : dag;
+      regels.push(regel(d.datum, regels.length ? oms : metAdressen(oms), d.km, 'km', rit.km_tarief || 0, gbVervoer));
+    }
   }
   return regels;
 }

@@ -117,18 +117,44 @@ function kostenVan(ritId) {
     .all(ritId);
 }
 
-/** Opbrengst van een rit: vast bedrag, of bij regie de som van uren × uurtarief (+ km × km-tarief). */
+export const REGIE_SOORTEN = [
+  ['uur', 'Per uur'],
+  ['uur_km', 'Per uur + km'],
+  ['km', 'Per km'],
+  ['pallet', 'Per pallet'],
+];
+export const regieSoort = (rit) => (REGIE_SOORTEN.some(([k]) => k === rit.regie_soort) ? rit.regie_soort : Number(rit.km_tarief) > 0 ? 'uur_km' : 'uur');
+const telUren = (soort) => soort === 'uur' || soort === 'uur_km';
+const telKm = (soort) => soort === 'km' || soort === 'uur_km';
+
+/**
+ * Opbrengst van een rit. Vast: het vaste bedrag. Regie: per uur (uren ×
+ * uurtarief), per uur + km, per km (km × km-tarief) of per pallet (aantal
+ * pallets × pallettarief). Uren en km per gereden dag op centen afgerond,
+ * net als op de factuur.
+ */
 export function ritOpbrengst(rit, segmenten) {
-  if (rit.prijs_type !== 'regie') return { bedrag: r2(rit.klantprijs), uren: segmenten.reduce((s, x) => s + x.uren, 0), km: segmenten.reduce((s, x) => s + x.km, 0) };
+  const uren = segmenten.reduce((s, x) => s + r2(x.uren), 0);
+  const km = segmenten.reduce((s, x) => s + r2(x.km), 0);
+  if (rit.prijs_type !== 'regie') return { bedrag: r2(rit.klantprijs), uren, km };
+  const soort = regieSoort(rit);
+  if (soort === 'pallet') return { bedrag: r2(r2(rit.aantal_pallets) * (Number(rit.pallet_tarief) || 0)), uren, km };
   let bedrag = 0;
-  let uren = 0;
-  let km = 0;
   for (const x of segmenten) {
-    uren += r2(x.uren);
-    km += r2(x.km);
-    bedrag += r2(r2(x.uren) * (Number(rit.uurtarief) || 0)) + r2(r2(x.km) * (Number(rit.km_tarief) || 0));
+    if (telUren(soort)) bedrag += r2(r2(x.uren) * (Number(rit.uurtarief) || 0));
+    if (telKm(soort)) bedrag += r2(r2(x.km) * (Number(rit.km_tarief) || 0));
   }
   return { bedrag: r2(bedrag), uren, km };
+}
+/** Wat ontbreekt er nog om deze rit te kunnen factureren? */
+export function prijsOntbreekt(rit) {
+  if (rit.prijs_type !== 'regie') return rit.klantprijs > 0 ? '' : 'Vul eerst het vaste bedrag in (Wijzigen).';
+  const soort = regieSoort(rit);
+  if (telUren(soort) && !(rit.uurtarief > 0)) return 'Vul eerst het uurtarief in (Wijzigen).';
+  if (telKm(soort) && !(rit.km_tarief > 0)) return 'Vul eerst het km-tarief in (Wijzigen).';
+  if (soort === 'pallet' && !(rit.pallet_tarief > 0)) return 'Vul eerst de prijs per pallet in (Wijzigen).';
+  if (soort === 'pallet' && !(rit.aantal_pallets > 0)) return 'Vul eerst het aantal pallets in.';
+  return '';
 }
 
 // ---------------------------------------------------------------- PDF van foto's
@@ -226,8 +252,11 @@ function statusBadges(rit) {
 }
 function prijsTekst(rit) {
   if (rit.prijs_type === 'regie') {
-    const delen = [`${euro(rit.uurtarief || 0)} per uur`];
-    if (Number(rit.km_tarief)) delen.push(`${euro(rit.km_tarief)} per km`);
+    const soort = regieSoort(rit);
+    const delen = [];
+    if (telUren(soort)) delen.push(`${euro(rit.uurtarief || 0)} per uur`);
+    if (telKm(soort)) delen.push(`${euro(rit.km_tarief || 0)} per km`);
+    if (soort === 'pallet') delen.push(`${euro(rit.pallet_tarief || 0)} per pallet`);
     return `Regie · ${delen.join(' + ')}`;
   }
   return `Vast bedrag · ${euro(rit.klantprijs || 0)}`;
@@ -313,6 +342,7 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true }) {
     .all();
   const voertuigen = db.prepare('SELECT id, kenteken, omschrijving FROM voertuigen ORDER BY kenteken').all();
   const type = rit.prijs_type === 'regie' ? 'regie' : 'vast';
+  const regieSoortForm = REGIE_SOORTEN.some(([k]) => k === rit.regie_soort) ? rit.regie_soort : rit.prijs_type === 'regie' ? regieSoort(rit) : 'uur';
   const opt = (lijst, waarde, label) => lijst.map((x) => `<option value="${e(x.id)}"${x.id === waarde ? ' selected' : ''}>${e(label(x))}</option>`).join('');
   const bedrag = (n) => (n === null || n === undefined || n === '' ? '' : String(n).replace('.', ','));
   return `<form method="post" action="${nieuw ? '/rit/nieuw' : `/rit/${e(rit.id)}/bewerken`}" class="card form vrij ritformulier">
@@ -334,12 +364,19 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true }) {
     <legend>Prijs</legend>
     <div class="keuze-2">
       <label class="keuzeknop"><input type="radio" name="prijs_type" value="vast"${type === 'vast' ? ' checked' : ''}><span><b>Vast bedrag</b><small>Eén vaste prijs voor de hele rit</small></span></label>
-      <label class="keuzeknop"><input type="radio" name="prijs_type" value="regie"${type === 'regie' ? ' checked' : ''}><span><b>Regie</b><small>Gewerkte uren × uurtarief (eventueel + km)</small></span></label>
+      <label class="keuzeknop"><input type="radio" name="prijs_type" value="regie"${type === 'regie' ? ' checked' : ''}><span><b>Regie</b><small>Per uur, per uur + km, per km of per pallet</small></span></label>
     </div>
     <div class="fgrid">
       <label class="f" data-alleen="vast">Bedrag excl. btw (€)<input type="text" inputmode="decimal" name="klantprijs" value="${type === 'vast' ? bedrag(rit.klantprijs) : ''}" placeholder="0,00"></label>
-      <label class="f" data-alleen="regie">Uurtarief (€)<input type="text" inputmode="decimal" name="uurtarief" value="${bedrag(rit.uurtarief)}" placeholder="Leeg = tarief van de klant"></label>
-      <label class="f" data-alleen="regie">Km-tarief (€, optioneel)<input type="text" inputmode="decimal" name="km_tarief" value="${bedrag(rit.km_tarief)}" placeholder="0,00"></label>
+    </div>
+    <div class="scan-soorten" role="radiogroup" aria-label="Soort regie" data-alleen="regie">
+      ${REGIE_SOORTEN.map(([k, l]) => `<label class="chipkeuze"><input type="radio" name="regie_soort" value="${k}"${regieSoortForm === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}
+    </div>
+    <div class="fgrid">
+      <label class="f" data-alleen="regie-uur regie-uur_km">Prijs per uur (€)<input type="text" inputmode="decimal" name="uurtarief" value="${bedrag(rit.uurtarief)}" placeholder="Leeg = tarief van de klant"></label>
+      <label class="f" data-alleen="regie-uur_km regie-km">Prijs per km (€)<input type="text" inputmode="decimal" name="km_tarief" value="${bedrag(rit.km_tarief)}" placeholder="Leeg = tarief van de klant"></label>
+      <label class="f" data-alleen="regie-pallet">Prijs per pallet (€)<input type="text" inputmode="decimal" name="pallet_tarief" value="${bedrag(rit.pallet_tarief)}" placeholder="Leeg = tarief van de klant"></label>
+      <label class="f" data-alleen="regie-pallet">Aantal pallets (kan ook later)<input type="text" inputmode="decimal" name="aantal_pallets" value="${bedrag(rit.aantal_pallets)}" placeholder="0"></label>
     </div>
   </fieldset>
 
@@ -363,16 +400,29 @@ function leesRitFormulier(v) {
   const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(String(v.klant_id || ''));
   if (!klant) return { fout: 'Kies een klant.' };
   const prijs_type = v.prijs_type === 'regie' ? 'regie' : 'vast';
+  const regie_soort = prijs_type === 'regie' ? (REGIE_SOORTEN.some(([k]) => k === v.regie_soort) ? v.regie_soort : 'uur') : null;
   const klantprijs = getal(v.klantprijs);
   let uurtarief = getal(v.uurtarief);
-  const km_tarief = getal(v.km_tarief);
+  let km_tarief = getal(v.km_tarief);
+  let pallet_tarief = getal(v.pallet_tarief);
+  const aantal_pallets = getal(v.aantal_pallets);
+  // Leeg tarief? Dan het tarief uit de tariefafspraak van de klant.
+  const uitAfspraak = (kolom) =>
+    (db.prepare(`SELECT ${kolom} AS t FROM tariefafspraken WHERE klant_id = ? AND actief = 1 AND ${kolom} > 0 ORDER BY aangemaakt_op LIMIT 1`).get(klant.id) || {}).t || null;
   if (prijs_type === 'vast' && !(klantprijs > 0)) return { fout: 'Vul het vaste bedrag in.' };
-  if (prijs_type === 'regie' && (uurtarief === null || uurtarief === 0)) {
-    const t = db.prepare("SELECT tarief_per_uur FROM tariefafspraken WHERE klant_id = ? AND actief = 1 AND tarief_per_uur > 0 ORDER BY aangemaakt_op LIMIT 1").get(klant.id);
-    uurtarief = t ? t.tarief_per_uur : null;
-    if (!uurtarief) return { fout: 'Vul het uurtarief in (deze klant heeft geen tariefafspraak per uur).' };
+  if (regie_soort === 'uur' || regie_soort === 'uur_km') {
+    if (!(uurtarief > 0)) uurtarief = uitAfspraak('tarief_per_uur');
+    if (!uurtarief) return { fout: 'Vul de prijs per uur in (deze klant heeft geen tariefafspraak per uur).' };
   }
-  if ([klantprijs, uurtarief, km_tarief].some((n) => n !== null && (n < 0 || n > 1e7))) return { fout: 'Controleer de bedragen.' };
+  if (regie_soort === 'uur_km' || regie_soort === 'km') {
+    if (!(km_tarief > 0)) km_tarief = uitAfspraak('tarief_per_km');
+    if (!km_tarief) return { fout: 'Vul de prijs per km in (deze klant heeft geen tariefafspraak per km).' };
+  }
+  if (regie_soort === 'pallet') {
+    if (!(pallet_tarief > 0)) pallet_tarief = uitAfspraak('tarief_per_pallet');
+    if (!pallet_tarief) return { fout: 'Vul de prijs per pallet in (deze klant heeft geen tariefafspraak per pallet).' };
+  }
+  if ([klantprijs, uurtarief, km_tarief, pallet_tarief, aantal_pallets].some((n) => n !== null && (n < 0 || n > 1e7))) return { fout: 'Controleer de bedragen.' };
   const chauffeur = v.chauffeur_id ? db.prepare('SELECT id FROM gebruikers WHERE id = ?').get(String(v.chauffeur_id)) : null;
   const voertuig = v.voertuig_id ? db.prepare('SELECT id FROM voertuigen WHERE id = ?').get(String(v.voertuig_id)) : null;
   const tekst = (w, max) => String(w || '').trim().slice(0, max) || null;
@@ -386,8 +436,11 @@ function leesRitFormulier(v) {
       datum: v.datum || huidigeDatum(),
       prijs_type,
       klantprijs: prijs_type === 'vast' ? r2(klantprijs) : null,
-      uurtarief: prijs_type === 'regie' ? r2(uurtarief) : null,
-      km_tarief: prijs_type === 'regie' && km_tarief ? r2(km_tarief) : null,
+      regie_soort,
+      uurtarief: regie_soort === 'uur' || regie_soort === 'uur_km' ? r2(uurtarief) : null,
+      km_tarief: regie_soort === 'uur_km' || regie_soort === 'km' ? r2(km_tarief) : null,
+      pallet_tarief: regie_soort === 'pallet' ? r2(pallet_tarief) : null,
+      aantal_pallets: regie_soort === 'pallet' && aantal_pallets !== null ? r2(aantal_pallets) : null,
       chauffeur_id: chauffeur ? chauffeur.id : null,
       voertuig_id: voertuig ? voertuig.id : null,
       opmerkingen: tekst(v.opmerkingen, 2000),
@@ -423,11 +476,22 @@ function pagRit(gebruiker, rit, url, h) {
     ${rit.ophaal_adres || rit.aflever_adres ? `<dt>Traject</dt><dd>${e([rit.ophaal_adres, rit.aflever_adres].filter(Boolean).join(' → '))}</dd>` : ''}
     ${rit.referentie ? `<dt>Referentie klant</dt><dd>${e(rit.referentie)}</dd>` : ''}
     <dt>Start</dt><dd>${datumNl(rit.datum)}</dd>
-    ${prijs ? `<dt>Prijs</dt><dd>${e(prijsTekst(rit))}</dd>` : `<dt>Soort</dt><dd>${rit.prijs_type === 'regie' ? 'Regie (op uren)' : 'Vaste prijs'}</dd>`}
+    ${prijs ? `<dt>Prijs</dt><dd>${e(prijsTekst(rit))}</dd>` : `<dt>Soort</dt><dd>${rit.prijs_type === 'regie' ? `Regie (${(REGIE_SOORTEN.find(([k]) => k === regieSoort(rit)) || [])[1].toLowerCase()})` : 'Vaste prijs'}</dd>`}
+    ${rit.prijs_type === 'regie' && regieSoort(rit) === 'pallet' ? `<dt>Pallets</dt><dd>${rit.aantal_pallets ? String(r2(rit.aantal_pallets)).replace('.', ',') : '<span class="badge b-warn">nog invullen</span>'}</dd>` : ''}
     <dt>Chauffeur</dt><dd>${e(rit.chauffeur_naam || 'Iedere chauffeur')}</dd>
     ${rit.kenteken ? `<dt>Voertuig</dt><dd>${e(rit.kenteken)}</dd>` : ''}
     ${rit.aangemaakt_door_naam ? `<dt>Aangemaakt door</dt><dd>${e(rit.aangemaakt_door_naam)}</dd>` : ''}
   </dl>${rit.opmerkingen ? `<div class="dagopmerking">${e(rit.opmerkingen)}</div>` : ''}</section>`;
+
+  // Pallets (regie per pallet): chauffeur of kantoor vult het aantal in.
+  const palletKaart =
+    rit.prijs_type === 'regie' && regieSoort(rit) === 'pallet'
+      ? `<section class="card" id="pallets"><div class="card-head"><h2>Pallets</h2><span class="muted small">${rit.aantal_pallets ? `${String(r2(rit.aantal_pallets)).replace('.', ',')} pallets` : 'nog niet ingevuld'}</span></div>${
+          aanvullen
+            ? `<form method="post" action="/rit/${e(rit.id)}/pallets" class="form vrij palletform"><label>Aantal pallets<input type="number" name="aantal_pallets" min="0" step="1" inputmode="numeric" value="${rit.aantal_pallets ?? ''}" required></label><button class="btn primary">Opslaan</button></form>`
+            : ''
+        }</section>`
+      : '';
 
   // Registratie
   const dagLink = (x) =>
@@ -521,7 +585,13 @@ function pagRit(gebruiker, rit, url, h) {
     const marge = opbrengst.bedrag ? Math.round((resultaat / opbrengst.bedrag) * 1000) / 10 : null;
     nacalculatie = `<section class="card"><div class="card-head"><h2>${icoon('nacalculatie')}Nacalculatie</h2></div>
     <div class="factuur-totalen">
-      <div><span>Opbrengst${rit.prijs_type === 'regie' ? ` (${urenTekst(opbrengst.uren)}${Number(rit.km_tarief) ? ` + ${kmTekst(opbrengst.km)}` : ''})` : ''}</span><b>${euro(opbrengst.bedrag)}</b></div>
+      <div><span>Opbrengst${
+        rit.prijs_type !== 'regie'
+          ? ''
+          : regieSoort(rit) === 'pallet'
+            ? ` (${String(r2(rit.aantal_pallets || 0)).replace('.', ',')} pallets)`
+            : ` (${[telUren(regieSoort(rit)) ? urenTekst(opbrengst.uren) : '', telKm(regieSoort(rit)) ? kmTekst(opbrengst.km) : ''].filter(Boolean).join(' + ')})`
+      }</span><b>${euro(opbrengst.bedrag)}</b></div>
       <div><span>Kosten op de rit</span><b>− ${euro(kostenTotaal)}</b></div>
       <div><span>Eigen kosten (${urenTekst(opbrengst.uren)} × ${euro(kp.perUur)} + ${kmTekst(opbrengst.km)} × ${euro(kp.perKm)})</span><b>− ${euro(eigen)}</b></div>
       <div class="totaal"><span>Resultaat${marge !== null ? ` (${String(marge).replace('.', ',')}%)` : ''}</span><b class="${resultaat < 0 ? 'neg' : ''}">${euro(resultaat)}</b></div>
@@ -560,7 +630,7 @@ function pagRit(gebruiker, rit, url, h) {
   const instructie = rit.opmerkingen && ['gepland', 'onderweg'].includes(rit.status) ? `<div class="melding rit-instructie"><b>Instructies:</b> ${e(rit.opmerkingen)}</div>` : '';
   return `${kop}${flash(url)}${instructie}
 <div class="rit-grid">
-  <div class="rit-hoofd">${documenten}${registratie}${kostenKaart}</div>
+  <div class="rit-hoofd">${palletKaart}${documenten}${registratie}${kostenKaart}</div>
   <div class="rit-zij">${afronden}${gegevens}${nacalculatie}</div>
 </div>`;
 }
@@ -621,8 +691,8 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       ritnummer = volgendRitnummer();
       db.prepare(
         `INSERT INTO ritten (id, soort, ritnummer, datum, klant_id, naam, ophaal_adres, aflever_adres, referentie, prijs_type, klantprijs, uurtarief, km_tarief,
-                             chauffeur_id, voertuig_id, opmerkingen, status, aangemaakt_door)
-         VALUES (?, 'registratie', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gepland', ?)`
+                             chauffeur_id, voertuig_id, opmerkingen, status, aangemaakt_door, regie_soort, pallet_tarief, aantal_pallets)
+         VALUES (?, 'registratie', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gepland', ?, ?, ?, ?)`
       ).run(
         id,
         ritnummer,
@@ -639,7 +709,10 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
         data.chauffeur_id,
         data.voertuig_id,
         data.opmerkingen,
-        gebruiker.id
+        gebruiker.id,
+        data.regie_soort,
+        data.pallet_tarief,
+        data.aantal_pallets
       );
       db.exec('COMMIT');
     } catch (err) {
@@ -673,7 +746,8 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     if (fout) return toon(`Rit ${rit.ritnummer}`, `${kopHtml}${ritFormulier({ rit: { ...v, id: rit.id }, fout, nieuw: false })}`, 400), true;
     db.prepare(
       `UPDATE ritten SET datum = ?, klant_id = ?, naam = ?, ophaal_adres = ?, aflever_adres = ?, referentie = ?, prijs_type = ?, klantprijs = ?, uurtarief = ?,
-       km_tarief = ?, chauffeur_id = ?, voertuig_id = ?, opmerkingen = ?, bijgewerkt_op = datetime('now') WHERE id = ? AND factuur_id IS NULL`
+       km_tarief = ?, chauffeur_id = ?, voertuig_id = ?, opmerkingen = ?, regie_soort = ?, pallet_tarief = ?,
+       aantal_pallets = CASE WHEN ? IS NULL THEN aantal_pallets ELSE ? END, bijgewerkt_op = datetime('now') WHERE id = ? AND factuur_id IS NULL`
     ).run(
       data.datum,
       data.klant_id,
@@ -688,6 +762,10 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       data.chauffeur_id,
       data.voertuig_id,
       data.opmerkingen,
+      data.regie_soort,
+      data.pallet_tarief,
+      data.aantal_pallets,
+      data.aantal_pallets,
       rit.id
     );
     // De klant van de geregistreerde delen loopt mee.
@@ -801,6 +879,18 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     return terug(ritPad, { ok: `${KOSTEN_LABEL[soort]} ${euro(bedrag)} geboekt.` }), true;
   }
 
+  // ---- Pallets ----
+  if (sub === 'pallets' && methode === 'POST') {
+    if (!magRitAanvullen(gebruiker, rit)) return geenToegang(), true;
+    const v = await h.leesFormulier(req);
+    const n = getal(v.aantal_pallets);
+    if (n === null || n < 0 || n > 100000) return terug(ritPad, { fout: 'Vul een geldig aantal pallets in.' }), true;
+    db.prepare("UPDATE ritten SET aantal_pallets = ?, bijgewerkt_op = datetime('now') WHERE id = ? AND factuur_id IS NULL").run(r2(n), rit.id);
+    h.herberekenRit(rit.id);
+    logActie(gebruiker, 'Aantal pallets ingevuld', 'rit', rit.id, `Rit ${rit.ritnummer}: ${n}`);
+    return terug(ritPad, { ok: `Aantal pallets opgeslagen (${String(r2(n)).replace('.', ',')}).` }), true;
+  }
+
   // ---- Status ----
   if (methode === 'POST' && sub === 'afronden') {
     const mag = magBeheren(gebruiker) || kan(gebruiker, 'mijnwerk', BEWERKEN);
@@ -821,8 +911,8 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     if (sub === 'klaarzetten') {
       h.herberekenRit(rit.id);
       const r = haalRit(rit.id);
-      if (r.prijs_type === 'vast' && !(r.klantprijs > 0)) return terug(ritPad, { fout: 'Vul eerst het vaste bedrag in (Wijzigen).' }), true;
-      if (r.prijs_type === 'regie' && !(r.uurtarief > 0)) return terug(ritPad, { fout: 'Vul eerst het uurtarief in (Wijzigen).' }), true;
+      const ontbreekt = prijsOntbreekt(r);
+      if (ontbreekt) return terug(ritPad, { fout: ontbreekt }), true;
       db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND status = 'afgerond' AND factuur_status = 'open' AND factuur_id IS NULL").run(rit.id);
       logActie(gebruiker, 'Rit klaargezet voor facturatie', 'rit', rit.id, `Rit ${rit.ritnummer}`);
       return terug(ritPad, { ok: 'Klaargezet voor facturatie.' }), true;
