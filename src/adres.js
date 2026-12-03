@@ -165,7 +165,7 @@ export async function behandelAdres(req, res, url, gebruiker, h) {
       }
     } catch (fout) {
       console.error('[website]', fout.message);
-      if (website) uitkomst.doorzocht = [{ pad: website, status: fout.message }];
+      if (website) uitkomst.doorzocht = [{ pad: website, status: verbindingsFout(fout) }];
     }
     const via = { kvk: uitkomst.kvk ? 'website' : '', btw: uitkomst.btw ? 'website' : '', email: uitkomst.email ? 'website' : '' };
     // 2. Wat nog ontbreekt: vragen aan Google (Gemini met Google Search).
@@ -266,6 +266,25 @@ function isOpenbaarIp(ip) {
     return true;
   }
   return false;
+}
+// Leesbare reden bij een mislukte verbinding (in plaats van "fetch failed").
+function verbindingsFout(fout) {
+  const code = (fout && fout.cause && (fout.cause.code || fout.cause.name)) || (fout && fout.code) || (fout && fout.name) || '';
+  const uitleg = {
+    ECONNREFUSED: 'verbinding geweigerd',
+    ECONNRESET: 'verbinding verbroken',
+    ETIMEDOUT: 'geen antwoord',
+    UND_ERR_CONNECT_TIMEOUT: 'geen antwoord (mogelijk draait de website op dezelfde server als de app)',
+    EHOSTUNREACH: 'server onbereikbaar',
+    ENETUNREACH: 'netwerk onbereikbaar',
+    ENOTFOUND: 'website bestaat niet',
+    EAI_AGAIN: 'adres kon niet worden opgezocht',
+    AbortError: 'te traag (meer dan 6 seconden)',
+    CERT_HAS_EXPIRED: 'beveiligingscertificaat verlopen',
+    UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'beveiligingscertificaat ongeldig',
+    ERR_TLS_CERT_ALTNAME_INVALID: 'beveiligingscertificaat hoort bij een andere website',
+  }[code];
+  return uitleg ? `${uitleg}${code && !uitleg.includes(code) ? `, ${code}` : ''}` : fout && fout.message && fout.message !== 'fetch failed' ? fout.message : code || 'website niet bereikbaar';
 }
 async function controleerUrl(ruw) {
   let u;
@@ -443,7 +462,7 @@ export async function nummersVanWebsite(website, land) {
     try {
       pagina = await haalPagina(adres);
     } catch (fout) {
-      doorzocht.push({ pad: adres, status: fout.message });
+      doorzocht.push({ pad: adres, status: verbindingsFout(fout) });
       continue;
     }
     doorzocht.push({ pad: pagina.url.pathname || '/', status: pagina.status || '' });

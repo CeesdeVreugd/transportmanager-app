@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 29 (29.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 30 (30.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V29.zip
-└── transportmanager-app-V29\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V30.zip
+└── transportmanager-app-V30\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,14 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Leesbare foutmelding website (V30)
+
+"fetch failed" is vervangen door de echte reden (geen antwoord, verbinding
+geweigerd, certificaat, …). Let op: websites die op dezelfde server draaien
+als de app (bijv. devreugd-pt.nl achter dezelfde Nginx Proxy Manager) zijn
+vanuit de container vaak niet bereikbaar via het openbare adres (router zonder
+NAT-loopback); voor andere bedrijven werkt het wel.
 
 ## Website doorzoeken verbeterd (V29)
 
