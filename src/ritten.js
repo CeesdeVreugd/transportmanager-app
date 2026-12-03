@@ -387,34 +387,44 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
   return `<form method="post" action="${nieuw ? '/rit/nieuw' : `/rit/${e(rit.id)}/bewerken`}" class="card form vrij ritformulier" data-prijskeuze>
   ${fout ? `<div class="melding melding-fout">${e(fout)}</div>` : ''}
   ${startNa ? '<input type="hidden" name="start_na" value="1">' : ''}
-  <div class="fgrid">
-    <label class="f breed" data-alleen="vast regie">Klant
-      <select name="klant_id" required><option value="">— Kies klant —</option>${opt(klanten, rit.klant_id, (k) => k.naam)}</select>
-    </label>
-    <label class="f breed">Omschrijving (bijv. lading of route)
-      <input type="text" name="naam" value="${e(rit.naam || '')}" maxlength="200" placeholder="Bijv. 33 pallets Rotterdam – Milaan">
-    </label>
-    <label class="f">Van<input type="text" name="ophaal_adres" value="${e(rit.ophaal_adres || '')}" maxlength="200" placeholder="Laadadres of plaats"></label>
-    <label class="f">Naar<input type="text" name="aflever_adres" value="${e(rit.aflever_adres || '')}" maxlength="200" placeholder="Losadres of plaats"></label>
-    <label class="f" data-alleen="vast regie">Referentie klant (opdrachtnummer)<input type="text" name="referentie" value="${e(rit.referentie || '')}" maxlength="100"></label>
-    <label class="f">Startdatum<input type="date" name="datum" value="${e(rit.datum || huidigeDatum())}" required></label>
-  </div>
 
   <fieldset class="prijskeuze">
-    <legend>Prijs</legend>
+    <legend>1. Soort rit</legend>
     <div class="keuze-3">
-      <label class="keuzeknop"><input type="radio" name="prijs_type" value="vast"${type === 'vast' ? ' checked' : ''}><span><b>Vast bedrag</b><small>Eén vaste prijs voor de hele rit</small></span></label>
-      <label class="keuzeknop"><input type="radio" name="prijs_type" value="regie"${type === 'regie' ? ' checked' : ''}><span><b>Regie</b><small>Per uur, per uur + km, per km of per pallet</small></span></label>
+      <label class="keuzeknop"><input type="radio" name="prijs_type" value="vast"${type === 'vast' ? ' checked' : ''}><span><b>Vast bedrag</b><small>Eén klant, één vaste prijs voor de hele rit</small></span></label>
+      <label class="keuzeknop"><input type="radio" name="prijs_type" value="regie"${type === 'regie' ? ' checked' : ''}><span><b>Regie</b><small>Eén klant; per uur, per uur + km, per km of per pallet</small></span></label>
       <label class="keuzeknop"><input type="radio" name="prijs_type" value="groupage"${type === 'groupage' ? ' checked' : ''}><span><b>Groupage</b><small>Meerdere zendingen, elk met eigen klant en vaste prijs</small></span></label>
     </div>
-    <p class="muted small" data-alleen="groupage" style="margin:0">Na het aanmaken voeg je op de ritpagina de zendingen toe: per zending klant, referentie, laad- en losadres en de vaste prijs. Elke zending krijgt een eigen factuur.</p>
+  </fieldset>
+
+  <fieldset class="prijskeuze">
+    <legend>2. Gegevens</legend>
     <div class="fgrid">
-      <label class="f" data-alleen="vast">Bedrag excl. btw (€)<input type="text" inputmode="decimal" name="klantprijs" value="${type === 'vast' ? bedrag(rit.klantprijs) : ''}" placeholder="0,00"></label>
+      <label class="f breed" data-alleen="vast regie">Klant
+        <select name="klant_id" required><option value="">— Kies klant —</option>${opt(klanten, rit.klant_id, (k) => k.naam)}</select>
+      </label>
+      <label class="f breed">Omschrijving (bijv. lading of route)
+        <input type="text" name="naam" value="${e(rit.naam || '')}" maxlength="200" placeholder="Bijv. 33 pallets Rotterdam – Milaan">
+      </label>
+      <label class="f">Van<input type="text" name="ophaal_adres" value="${e(rit.ophaal_adres || '')}" maxlength="200" placeholder="Laadadres of plaats"></label>
+      <label class="f">Naar<input type="text" name="aflever_adres" value="${e(rit.aflever_adres || '')}" maxlength="200" placeholder="Losadres of plaats"></label>
+      <label class="f" data-alleen="vast regie">Referentie klant (opdrachtnummer)<input type="text" name="referentie" value="${e(rit.referentie || '')}" maxlength="100"></label>
+      <label class="f">Startdatum<input type="date" name="datum" value="${e(rit.datum || huidigeDatum())}" required></label>
+      <label class="f breed">Instructies voor de chauffeur (optioneel)
+        <textarea name="opmerkingen" rows="2" maxlength="2000">${e(rit.opmerkingen || '')}</textarea>
+      </label>
+    </div>
+  </fieldset>
+
+  <fieldset class="prijskeuze" data-alleen="vast regie">
+    <legend>3. Prijs</legend>
+    <div class="fgrid" data-alleen="vast">
+      <label class="f">Bedrag excl. btw (€)<input type="text" inputmode="decimal" name="klantprijs" value="${type === 'vast' ? bedrag(rit.klantprijs) : ''}" placeholder="0,00"></label>
     </div>
     <div class="scan-soorten" role="radiogroup" aria-label="Soort regie" data-alleen="regie">
       ${REGIE_SOORTEN.map(([k, l]) => `<label class="chipkeuze"><input type="radio" name="regie_soort" value="${k}"${regieSoortForm === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}
     </div>
-    <div class="fgrid">
+    <div class="fgrid" data-alleen="regie">
       <label class="f" data-alleen="regie-uur regie-uur_km">Prijs per uur (€)<input type="text" inputmode="decimal" name="uurtarief" value="${bedrag(rit.uurtarief)}" placeholder="Leeg = tarief van de klant"></label>
       <label class="f" data-alleen="regie-uur_km regie-km">Prijs per km (€)<input type="text" inputmode="decimal" name="km_tarief" value="${bedrag(rit.km_tarief)}" placeholder="Leeg = tarief van de klant"></label>
       <label class="f" data-alleen="regie-pallet">Prijs per pallet (€)<input type="text" inputmode="decimal" name="pallet_tarief" value="${bedrag(rit.pallet_tarief)}" placeholder="Leeg = tarief van de klant"></label>
@@ -422,11 +432,11 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
     </div>
   </fieldset>
 
-  <div class="fgrid">
-    <label class="f breed">Instructies voor de chauffeur (optioneel)
-      <textarea name="opmerkingen" rows="2" maxlength="2000">${e(rit.opmerkingen || '')}</textarea>
-    </label>
-  </div>
+  <fieldset class="prijskeuze" data-alleen="groupage">
+    <legend>3. Zendingen</legend>
+    <p class="muted small" style="margin:0">Na het aanmaken voeg je op de ritpagina de zendingen toe: per zending klant, referentie, laad- en losadres en de vaste prijs. Elke zending krijgt een eigen factuur.</p>
+  </fieldset>
+
   <div class="knoppenrij"><button type="submit" class="btn primary">${nieuw ? (startNa ? 'Rit aanmaken en starten' : 'Rit aanmaken') : 'Opslaan'}</button>
   <a class="btn ghost" href="${nieuw ? (startNa ? '/chauffeur/uren' : '/rit') : `/rit/${e(rit.id)}`}">Annuleren</a></div>
 </form>`;

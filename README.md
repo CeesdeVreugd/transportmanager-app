@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 22 (22.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 23 (23.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V22.zip
-└── transportmanager-app-V22\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V23.zip
+└── transportmanager-app-V23\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Formulier Nieuwe rit (V23)
+
+Eerst kies je de soort rit (Vast bedrag, Regie, Groupage), daarna verschijnen
+alleen de velden die bij die soort horen: 2. Gegevens, 3. Prijs (of bij
+groupage 3. Zendingen).
 
 ## Groupage (V22)
 
