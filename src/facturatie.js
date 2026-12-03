@@ -286,7 +286,7 @@ function klaarPerKlant(h) {
   const ritten = db
     .prepare(
       `SELECT r.*, k.naam AS klant_naam FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
-       WHERE r.factuur_status = 'vrijgegeven' AND r.status = 'afgerond' ORDER BY r.datum`
+       WHERE r.factuur_status = 'vrijgegeven' AND r.status = 'afgerond' AND COALESCE(r.prijs_type, '') != 'groupage' ORDER BY r.datum`
     )
     .all();
   const opdrachten = db
@@ -308,6 +308,20 @@ function klaarPerKlant(h) {
     const regels = ritRegels(r, klanten.get(r.klant_id), h);
     g.bedrag += regelBedrag(regels);
     if (regels.some((x) => !x.prijs || !x.aantal)) g.zonderPrijs++;
+  }
+  // Groupage: elke vrijgegeven zending telt als een eigen factuur bij de klant van de zending.
+  const zendingen = db
+    .prepare(
+      `SELECT z.klant_id, z.prijs, k.naam AS klant_naam FROM rit_zendingen z JOIN ritten r ON r.id = z.rit_id LEFT JOIN klanten k ON k.id = z.klant_id
+       WHERE z.factuur_status = 'vrijgegeven' AND z.factuur_id IS NULL AND r.status = 'afgerond'`
+    )
+    .all();
+  for (const z of zendingen) {
+    const g = groep(z.klant_id, z.klant_naam);
+    g.ritten++;
+    g.perRit++;
+    g.bedrag += r2(z.prijs || 0);
+    if (!(z.prijs > 0)) g.zonderPrijs++;
   }
   for (const o of opdrachten) {
     const g = groep(o.klant_id, o.klant_naam);
@@ -363,17 +377,27 @@ function voegRegelToe(factuurId, r, volgorde) {
     r.bron_id || null
   );
 }
+const BRON_TABEL = { rit: 'ritten', opdracht: 'opdrachten', zending: 'rit_zendingen' };
+const bronTabel = (type) => BRON_TABEL[type] || 'opdrachten';
+// Groupagerit volgt zijn zendingen: alles gefactureerd → rit gefactureerd.
+function synchroniseerGroupage(zendingId) {
+  const z = db.prepare('SELECT rit_id FROM rit_zendingen WHERE id = ?').get(zendingId);
+  if (!z) return;
+  const t = db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN factuur_id IS NOT NULL THEN 1 ELSE 0 END) AS gef FROM rit_zendingen WHERE rit_id = ?").get(z.rit_id);
+  if (t.n && t.gef === t.n) db.prepare("UPDATE ritten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE id = ?").run(z.rit_id);
+  else db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', gefactureerd = 0 WHERE id = ? AND factuur_status = 'gefactureerd'").run(z.rit_id);
+}
 function zetBronStatus(type, id, status, factuurId = null) {
-  const tabel = type === 'rit' ? 'ritten' : 'opdrachten';
-  db.prepare(`UPDATE ${tabel} SET factuur_status = ?, factuur_id = ?, gefactureerd = ? WHERE id = ?`).run(status, factuurId, status === 'gefactureerd' ? 1 : 0, id);
+  db.prepare(`UPDATE ${bronTabel(type)} SET factuur_status = ?, factuur_id = ?, gefactureerd = ? WHERE id = ?`).run(status, factuurId, status === 'gefactureerd' ? 1 : 0, id);
+  if (type === 'zending') synchroniseerGroupage(id);
 }
 /** Bron terug naar "vrijgegeven" als er geen regel meer naar verwijst. */
 function bronVrijIndienLos(type, id, factuurId) {
   // Alleen als de rit/uren nog bij deze factuur horen en er op deze factuur geen regel meer naar verwijst.
   const nog = db.prepare('SELECT 1 FROM factuurregels WHERE factuur_id = ? AND bron_type = ? AND bron_id = ? LIMIT 1').get(factuurId, type, id);
   if (nog) return;
-  const tabel = type === 'rit' ? 'ritten' : 'opdrachten';
-  db.prepare(`UPDATE ${tabel} SET factuur_status = 'vrijgegeven', factuur_id = NULL, gefactureerd = 0 WHERE id = ? AND factuur_id = ?`).run(id, factuurId);
+  db.prepare(`UPDATE ${bronTabel(type)} SET factuur_status = 'vrijgegeven', factuur_id = NULL, gefactureerd = 0 WHERE id = ? AND factuur_id = ?`).run(id, factuurId);
+  if (type === 'zending') synchroniseerGroupage(id);
 }
 
 function maakConcept({ klantId, gebruiker, soort = 'factuur', creditVanId = null, bronnenVrijgeven = 0 }) {
@@ -399,22 +423,64 @@ function factuurVoorRit(rit, klant, gebruiker, h) {
   log(id, gebruiker, 'Concept gemaakt', `Rit ${rit.ritnummer}`);
   return id;
 }
+// Groupage (V22): elke zending een eigen factuur aan de eigen klant.
+function factuurVoorZending(z, klant, gebruiker) {
+  const rit = db.prepare('SELECT * FROM ritten WHERE id = ?').get(z.rit_id);
+  const t = tekst(klant.taal);
+  const id = maakConcept({ klantId: klant.id, gebruiker });
+  db.prepare('UPDATE facturen SET uw_referentie = ?, onze_referentie = ? WHERE id = ?').run(z.referentie || null, `${t.rit} ${rit.ritnummer}`, id);
+  const gb = grootboekOpNummer('8000');
+  const delen = [
+    `${t.rit} ${rit.ritnummer}${z.omschrijving ? ` – ${z.omschrijving}` : ''}${z.pallets ? ` (${String(z.pallets).replace('.', ',')} ${Number(z.pallets) === 1 ? t.eenheden.pallet : { nl: 'pallets', de: 'Paletten', en: 'pallets', fr: 'palettes' }[taalCode(klant.taal)]})` : ''}`,
+    z.laad_adres ? `${t.laden}: ${z.laad_adres}` : '',
+    z.los_adres ? `${t.lossen}: ${z.los_adres}` : '',
+  ].filter(Boolean);
+  voegRegelToe(
+    id,
+    {
+      datum: rit.datum,
+      omschrijving: delen.join('\n'),
+      aantal: 1,
+      eenheid: 'zending',
+      prijs: r2(z.prijs || 0),
+      btw_code: btwCodeVoorKlant(klant, gb ? gb.btw_code : 'hoog'),
+      grootboek_id: gb ? gb.id : null,
+      bron_type: 'zending',
+      bron_id: z.id,
+    },
+    0
+  );
+  zetBronStatus('zending', z.id, 'gefactureerd', id);
+  herberekenTotalen(id);
+  log(id, gebruiker, 'Concept gemaakt', `Rit ${rit.ritnummer}, zending ${klant.naam}`);
+  return id;
+}
 function factuurVanVrijgegeven(klantId, gebruiker, h, { alleenRitId = null } = {}) {
   const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantId);
   if (!klant) throw new Error('Klant niet gevonden.');
-  let ritten = db.prepare("SELECT * FROM ritten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond' ORDER BY datum, ritnummer").all(klantId);
+  let ritten = db
+    .prepare("SELECT * FROM ritten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond' AND COALESCE(prijs_type, '') != 'groupage' ORDER BY datum, ritnummer")
+    .all(klantId);
+  let zendingen = db
+    .prepare(
+      `SELECT z.* FROM rit_zendingen z JOIN ritten r ON r.id = z.rit_id
+       WHERE z.klant_id = ? AND z.factuur_status = 'vrijgegeven' AND z.factuur_id IS NULL AND r.status = 'afgerond' ORDER BY r.datum, r.ritnummer, z.volgorde`
+    )
+    .all(klantId);
   let opdrachten = db.prepare("SELECT id FROM opdrachten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond' AND rit_id IS NULL").all(klantId);
   if (alleenRitId) {
     ritten = ritten.filter((r) => r.id === alleenRitId && r.soort === 'registratie');
+    zendingen = zendingen.filter((z) => z.rit_id === alleenRitId);
     opdrachten = [];
   }
-  if (!ritten.length && !opdrachten.length) throw new Error(alleenRitId ? 'Deze rit staat niet (meer) klaar voor facturatie.' : 'Er staat voor deze klant niets klaar om te factureren.');
+  if (!ritten.length && !opdrachten.length && !zendingen.length) throw new Error(alleenRitId ? 'Deze rit staat niet (meer) klaar voor facturatie.' : 'Er staat voor deze klant niets klaar om te factureren.');
   const perRit = ritten.filter((r) => r.soort === 'registratie');
   const verzamelRitten = ritten.filter((r) => r.soort !== 'registratie');
   const ids = [];
   db.exec('BEGIN IMMEDIATE');
   try {
     for (const r of perRit) ids.push(factuurVoorRit(r, klant, gebruiker, h));
+    for (const z of zendingen) ids.push(factuurVoorZending(z, klant, gebruiker));
     if (verzamelRitten.length || opdrachten.length) {
       const id = maakConcept({ klantId, gebruiker });
       const regels = [];
@@ -549,10 +615,10 @@ function maakDefinitief(f, gebruiker) {
          WHERE r.bron_id IS NOT NULL AND (r.factuur_id = ? OR (f.credit_van_id = ? AND f.nummer IS NOT NULL))
          GROUP BY r.bron_type, r.bron_id`
       ).all(def.credit_van_id, def.credit_van_id, def.credit_van_id);
-      const tabel = (t) => (t === 'rit' ? 'ritten' : 'opdrachten');
       for (const b of saldo) {
         if (b.orig > 0 && Math.abs(b.saldo) < 0.005) {
-          db.prepare(`UPDATE ${tabel(b.bron_type)} SET factuur_status = 'vrijgegeven', factuur_id = NULL, gefactureerd = 0 WHERE id = ? AND factuur_id = ?`).run(b.bron_id, def.credit_van_id);
+          db.prepare(`UPDATE ${bronTabel(b.bron_type)} SET factuur_status = 'vrijgegeven', factuur_id = NULL, gefactureerd = 0 WHERE id = ? AND factuur_id = ?`).run(b.bron_id, def.credit_van_id);
+          if (b.bron_type === 'zending') synchroniseerGroupage(b.bron_id);
         }
       }
     }
@@ -787,12 +853,12 @@ function btwOpties(gekozen) {
 
 function regelRijHtml(r = {}, bewerkbaar = true) {
   if (!bewerkbaar) {
-    return `<tr><td>${datumNl(r.datum) || ''}</td><td>${e(r.omschrijving)}${r.bron_type ? ` <span class="badge">${r.bron_type === 'rit' ? 'Rit' : 'Uren'}</span>` : ''}</td>
+    return `<tr><td>${datumNl(r.datum) || ''}</td><td>${e(r.omschrijving)}${r.bron_type ? ` <span class="badge">${r.bron_type === 'rit' ? 'Rit' : r.bron_type === 'zending' ? 'Zending' : 'Uren'}</span>` : ''}</td>
       <td class="num">${e(String(r.aantal).replace('.', ','))} ${e(r.eenheid || '')}</td><td class="num">${euro(r.prijs)}</td>
       <td>${e((BTW[r.btw_code] || BTW.hoog).label)}</td><td class="hide-m small muted">${e(r.grootboek_nummer || '')}</td><td class="num"><b>${euro(r.bedrag_excl)}</b></td></tr>`;
   }
   return `<tr class="factuurregel">
-    <td data-label="Datum"><input type="hidden" name="regel_id" value="${e(r.id || '')}"><input type="date" name="regel_datum" value="${e(r.datum || '')}">${r.bron_type ? `<div><span class="badge">${r.bron_type === 'rit' ? 'Rit' : 'Uren'}</span></div>` : ''}</td>
+    <td data-label="Datum"><input type="hidden" name="regel_id" value="${e(r.id || '')}"><input type="date" name="regel_datum" value="${e(r.datum || '')}">${r.bron_type ? `<div><span class="badge">${r.bron_type === 'rit' ? 'Rit' : r.bron_type === 'zending' ? 'Zending' : 'Uren'}</span></div>` : ''}</td>
     <td data-label="Omschrijving"><textarea name="regel_omschrijving" rows="2" required>${e(r.omschrijving || '')}</textarea></td>
     <td data-label="Aantal"><input type="text" inputmode="decimal" name="regel_aantal" value="${e(r.aantal != null ? String(r.aantal).replace('.', ',') : '1')}" class="smal"></td>
     <td data-label="Eenheid"><input type="text" name="regel_eenheid" value="${e(r.eenheid || '')}" class="smal" list="eenheden"></td>
@@ -955,7 +1021,7 @@ function pagVrijgeven(gebruiker, url, h) {
     db
       .prepare(
         `SELECT r.*, k.naam AS klant_naam FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
-         WHERE r.factuur_status = ? AND r.status = 'afgerond' AND r.datum BETWEEN ? AND ?${kf.replace('klant_id', 'r.klant_id')} ORDER BY r.datum, r.ritnummer`
+         WHERE r.factuur_status = ? AND r.status = 'afgerond' AND COALESCE(r.prijs_type, '') != 'groupage' AND r.datum BETWEEN ? AND ?${kf.replace('klant_id', 'r.klant_id')} ORDER BY r.datum, r.ritnummer`
       )
       .all(status, van, tot, ...kp)
       .map((r) => ({ ...r, bedrag: regelBedrag(ritRegels(r, klantMap.get(r.klant_id), h)) }));
@@ -1172,10 +1238,16 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   // Factuur van één rit (knop op de ritpagina).
   if (pathname === '/facturatie/maken-rit' && methode === 'POST') {
     const v = await h.leesFormulier(req);
-    const rit = db.prepare("SELECT id, klant_id FROM ritten WHERE id = ? AND soort = 'registratie'").get(String(v.rit_id || ''));
-    if (!rit || !rit.klant_id) return terugNaar('/facturatie?tab=klaar', { fout: 'Rit niet gevonden of zonder klant.' }), true;
+    const rit = db.prepare("SELECT id, klant_id, prijs_type FROM ritten WHERE id = ? AND soort = 'registratie'").get(String(v.rit_id || ''));
+    if (!rit || (!rit.klant_id && rit.prijs_type !== 'groupage')) return terugNaar('/facturatie?tab=klaar', { fout: 'Rit niet gevonden of zonder klant.' }), true;
     try {
-      const ids = factuurVanVrijgegeven(rit.klant_id, gebruiker, h, { alleenRitId: rit.id });
+      let ids = [];
+      if (rit.prijs_type === 'groupage') {
+        const klanten = db.prepare("SELECT DISTINCT klant_id FROM rit_zendingen WHERE rit_id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL AND klant_id IS NOT NULL").all(rit.id);
+        if (!klanten.length) throw new Error('Er staan geen zendingen van deze rit klaar voor facturatie.');
+        for (const k of klanten) ids.push(...factuurVanVrijgegeven(k.klant_id, gebruiker, h, { alleenRitId: rit.id }));
+      } else ids = factuurVanVrijgegeven(rit.klant_id, gebruiker, h, { alleenRitId: rit.id });
+      if (ids.length > 1) return terugNaar('/facturatie?tab=concept', { ok: `${ids.length} conceptfacturen gemaakt (één per zending).` }), true;
       return h.redirect(res, `/facturatie/${ids[0]}`), true;
     } catch (fout) {
       return h.redirect(res, `/rit/${rit.id}?fout=${encodeURIComponent(fout.message)}`), true;

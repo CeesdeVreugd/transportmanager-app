@@ -675,7 +675,7 @@ function herberekenRit(ritId) {
   if (!rit || rit.factuur_id) return;
   const kosten = db.prepare('SELECT COALESCE(SUM(bedrag), 0) AS s FROM rit_kosten WHERE rit_id = ?').get(ritId).s;
   // Regie: opbrengst volgens de regiesoort (uur, uur + km, km of pallet).
-  const klantprijs = rit.prijs_type === 'regie' ? ritOpbrengst(rit, ritSegmenten(ritId)).bedrag : rit.klantprijs;
+  const klantprijs = rit.prijs_type === 'regie' || rit.prijs_type === 'groupage' ? ritOpbrengst(rit, ritSegmenten(ritId)).bedrag : rit.klantprijs;
   db.prepare("UPDATE ritten SET klantprijs = ?, kostprijs = ?, bijgewerkt_op = datetime('now') WHERE id = ?").run(klantprijs, Math.round(kosten * 100) / 100, ritId);
 }
 // Ritten waaraan een deel van een dag gekoppeld kan worden (correctieformulier).

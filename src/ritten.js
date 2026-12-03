@@ -136,6 +136,7 @@ const telKm = (soort) => soort === 'km' || soort === 'uur_km';
 export function ritOpbrengst(rit, segmenten) {
   const uren = segmenten.reduce((s, x) => s + r2(x.uren), 0);
   const km = segmenten.reduce((s, x) => s + r2(x.km), 0);
+  if (rit.prijs_type === 'groupage') return { bedrag: zendingenTotaal(rit.id), uren, km };
   if (rit.prijs_type !== 'regie') return { bedrag: r2(rit.klantprijs), uren, km };
   const soort = regieSoort(rit);
   if (soort === 'pallet') return { bedrag: r2(r2(rit.aantal_pallets) * (Number(rit.pallet_tarief) || 0)), uren, km };
@@ -146,8 +147,26 @@ export function ritOpbrengst(rit, segmenten) {
   }
   return { bedrag: r2(bedrag), uren, km };
 }
+// ---- Groupage: zendingen ----
+export function zendingenVan(ritId) {
+  return db
+    .prepare(
+      `SELECT z.*, k.naam AS klant_naam, f.nummer AS factuur_nummer FROM rit_zendingen z LEFT JOIN klanten k ON k.id = z.klant_id
+       LEFT JOIN facturen f ON f.id = z.factuur_id WHERE z.rit_id = ? ORDER BY z.volgorde, z.aangemaakt_op`
+    )
+    .all(ritId);
+}
+export function zendingenTotaal(ritId) {
+  return r2(db.prepare('SELECT COALESCE(SUM(prijs), 0) AS s FROM rit_zendingen WHERE rit_id = ?').get(ritId).s);
+}
 /** Wat ontbreekt er nog om deze rit te kunnen factureren? */
 export function prijsOntbreekt(rit) {
+  if (rit.prijs_type === 'groupage') {
+    const z = zendingenVan(rit.id);
+    if (!z.length) return 'Voeg eerst de zendingen toe.';
+    const zonder = z.filter((x) => !x.klant_id || !(x.prijs > 0)).length;
+    return zonder ? `${zonder} ${zonder === 1 ? 'zending heeft' : 'zendingen hebben'} nog geen klant of prijs.` : '';
+  }
   if (rit.prijs_type !== 'regie') return rit.klantprijs > 0 ? '' : 'Vul eerst het vaste bedrag in (Wijzigen).';
   const soort = regieSoort(rit);
   if (telUren(soort) && !(rit.uurtarief > 0)) return 'Vul eerst het uurtarief in (Wijzigen).';
@@ -237,6 +256,20 @@ export function pdfVanJpegs(jpegs) {
   return { pdf: Buffer.concat(delen), paginas: items.length };
 }
 
+// ---- Klaarzetten voor facturatie (rit en bij groupage ook alle zendingen) ----
+function zendingOpFactuur(ritId) {
+  return !!db.prepare('SELECT 1 FROM rit_zendingen WHERE rit_id = ? AND factuur_id IS NOT NULL LIMIT 1').get(ritId);
+}
+export function zetKlaar(ritId, aan) {
+  if (aan) {
+    db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND status = 'afgerond' AND factuur_status = 'open' AND factuur_id IS NULL").run(ritId);
+    db.prepare("UPDATE rit_zendingen SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE rit_id = ? AND factuur_status = 'open' AND factuur_id IS NULL").run(ritId);
+  } else {
+    db.prepare("UPDATE ritten SET factuur_status = 'open', vrijgegeven_op = NULL WHERE id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL").run(ritId);
+    db.prepare("UPDATE rit_zendingen SET factuur_status = 'open', vrijgegeven_op = NULL WHERE rit_id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL").run(ritId);
+  }
+}
+
 // ---------------------------------------------------------------- weergave
 function flash(url) {
   const ok = url.searchParams.get('ok');
@@ -251,6 +284,10 @@ function statusBadges(rit) {
   }`;
 }
 function prijsTekst(rit) {
+  if (rit.prijs_type === 'groupage') {
+    const n = db.prepare('SELECT COUNT(*) AS n FROM rit_zendingen WHERE rit_id = ?').get(rit.id).n;
+    return `Groupage · ${n} ${n === 1 ? 'zending' : 'zendingen'} · ${euro(zendingenTotaal(rit.id))}`;
+  }
   if (rit.prijs_type === 'regie') {
     const soort = regieSoort(rit);
     const delen = [];
@@ -321,9 +358,9 @@ ${flash(url)}
     lijst.length
       ? `<div class="tablewrap"><table class="table"><thead><tr><th>Rit</th><th>Start</th><th>Klant</th><th>Omschrijving</th><th>Soort</th>${prijs ? '<th class="num">Bedrag</th>' : ''}<th>Documenten</th><th>Status</th>${knopKolom ? '<th></th>' : ''}</tr></thead><tbody>${lijst
           .map(
-            (r) => `<tr><td><a href="/rit/${e(r.id)}"><b>Rit ${e(String(r.ritnummer))}</b></a></td><td>${datumNl(r.datum)}</td><td>${e(r.klant_naam || '—')}</td>
+            (r) => `<tr><td><a href="/rit/${e(r.id)}"><b>Rit ${e(String(r.ritnummer))}</b></a></td><td>${datumNl(r.datum)}</td><td>${e(r.klant_naam || (r.prijs_type === 'groupage' ? 'Groupage' : '—'))}</td>
           <td>${e(r.naam || [r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → ') || '')}${r.referentie ? ` <span class="muted small">ref. ${e(r.referentie)}</span>` : ''}</td>
-          <td>${r.prijs_type === 'regie' ? 'Regie' : 'Vast'}</td>${prijs ? `<td class="num">${r.klantprijs ? euro(r.klantprijs) : '—'}</td>` : ''}
+          <td>${r.prijs_type === 'regie' ? 'Regie' : r.prijs_type === 'groupage' ? 'Groupage' : 'Vast'}</td>${prijs ? `<td class="num">${r.klantprijs ? euro(r.klantprijs) : '—'}</td>` : ''}
           <td>${r.docs ? `${r.docs}` : '<span class="muted">—</span>'}</td>
           <td>${r.bezig ? '<span class="badge badge-onderweg">Rijdt nu</span> ' : ''}${statusBadges(r)}</td>${
             knopKolom
@@ -343,15 +380,15 @@ ${flash(url)}
 // ---- Formulier nieuwe rit / rit wijzigen ----
 function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
   const klanten = db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all();
-  const type = rit.prijs_type === 'regie' ? 'regie' : 'vast';
+  const type = ['regie', 'groupage'].includes(rit.prijs_type) ? rit.prijs_type : 'vast';
   const regieSoortForm = REGIE_SOORTEN.some(([k]) => k === rit.regie_soort) ? rit.regie_soort : rit.prijs_type === 'regie' ? regieSoort(rit) : 'uur';
   const opt = (lijst, waarde, label) => lijst.map((x) => `<option value="${e(x.id)}"${x.id === waarde ? ' selected' : ''}>${e(label(x))}</option>`).join('');
   const bedrag = (n) => (n === null || n === undefined || n === '' ? '' : String(n).replace('.', ','));
-  return `<form method="post" action="${nieuw ? '/rit/nieuw' : `/rit/${e(rit.id)}/bewerken`}" class="card form vrij ritformulier">
+  return `<form method="post" action="${nieuw ? '/rit/nieuw' : `/rit/${e(rit.id)}/bewerken`}" class="card form vrij ritformulier" data-prijskeuze>
   ${fout ? `<div class="melding melding-fout">${e(fout)}</div>` : ''}
   ${startNa ? '<input type="hidden" name="start_na" value="1">' : ''}
   <div class="fgrid">
-    <label class="f breed">Klant
+    <label class="f breed" data-alleen="vast regie">Klant
       <select name="klant_id" required><option value="">— Kies klant —</option>${opt(klanten, rit.klant_id, (k) => k.naam)}</select>
     </label>
     <label class="f breed">Omschrijving (bijv. lading of route)
@@ -359,16 +396,18 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
     </label>
     <label class="f">Van<input type="text" name="ophaal_adres" value="${e(rit.ophaal_adres || '')}" maxlength="200" placeholder="Laadadres of plaats"></label>
     <label class="f">Naar<input type="text" name="aflever_adres" value="${e(rit.aflever_adres || '')}" maxlength="200" placeholder="Losadres of plaats"></label>
-    <label class="f">Referentie klant (opdrachtnummer)<input type="text" name="referentie" value="${e(rit.referentie || '')}" maxlength="100"></label>
+    <label class="f" data-alleen="vast regie">Referentie klant (opdrachtnummer)<input type="text" name="referentie" value="${e(rit.referentie || '')}" maxlength="100"></label>
     <label class="f">Startdatum<input type="date" name="datum" value="${e(rit.datum || huidigeDatum())}" required></label>
   </div>
 
-  <fieldset class="prijskeuze" data-prijskeuze>
+  <fieldset class="prijskeuze">
     <legend>Prijs</legend>
-    <div class="keuze-2">
+    <div class="keuze-3">
       <label class="keuzeknop"><input type="radio" name="prijs_type" value="vast"${type === 'vast' ? ' checked' : ''}><span><b>Vast bedrag</b><small>Eén vaste prijs voor de hele rit</small></span></label>
       <label class="keuzeknop"><input type="radio" name="prijs_type" value="regie"${type === 'regie' ? ' checked' : ''}><span><b>Regie</b><small>Per uur, per uur + km, per km of per pallet</small></span></label>
+      <label class="keuzeknop"><input type="radio" name="prijs_type" value="groupage"${type === 'groupage' ? ' checked' : ''}><span><b>Groupage</b><small>Meerdere zendingen, elk met eigen klant en vaste prijs</small></span></label>
     </div>
+    <p class="muted small" data-alleen="groupage" style="margin:0">Na het aanmaken voeg je op de ritpagina de zendingen toe: per zending klant, referentie, laad- en losadres en de vaste prijs. Elke zending krijgt een eigen factuur.</p>
     <div class="fgrid">
       <label class="f" data-alleen="vast">Bedrag excl. btw (€)<input type="text" inputmode="decimal" name="klantprijs" value="${type === 'vast' ? bedrag(rit.klantprijs) : ''}" placeholder="0,00"></label>
     </div>
@@ -394,9 +433,9 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
 }
 
 function leesRitFormulier(v) {
-  const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(String(v.klant_id || ''));
+  const prijs_type = ['regie', 'groupage'].includes(v.prijs_type) ? v.prijs_type : 'vast';
+  const klant = prijs_type === 'groupage' ? { id: null } : db.prepare('SELECT * FROM klanten WHERE id = ?').get(String(v.klant_id || ''));
   if (!klant) return { fout: 'Kies een klant.' };
-  const prijs_type = v.prijs_type === 'regie' ? 'regie' : 'vast';
   const regie_soort = prijs_type === 'regie' ? (REGIE_SOORTEN.some(([k]) => k === v.regie_soort) ? v.regie_soort : 'uur') : null;
   const klantprijs = getal(v.klantprijs);
   let uurtarief = getal(v.uurtarief);
@@ -429,7 +468,7 @@ function leesRitFormulier(v) {
       naam: tekst(v.naam, 200),
       ophaal_adres: tekst(v.ophaal_adres, 200) || '',
       aflever_adres: tekst(v.aflever_adres, 200) || '',
-      referentie: tekst(v.referentie, 100),
+      referentie: prijs_type === 'groupage' ? null : tekst(v.referentie, 100),
       datum: v.datum || huidigeDatum(),
       prijs_type,
       klantprijs: prijs_type === 'vast' ? r2(klantprijs) : null,
@@ -464,12 +503,12 @@ function pagRit(gebruiker, rit, url, h) {
     kanStarten ? `<a class="btn primary" href="/chauffeur/uren?rit=${e(rit.id)}">${icoon('timer')}Rit starten</a>` : '',
     beheer && !rit.factuur_id ? `<a class="btn" href="/rit/${e(rit.id)}/bewerken">${icoon('edit')}Wijzigen</a>` : '',
   ].join('');
-  const kop = `<div class="pagehead"><div><h1>Rit ${e(String(rit.ritnummer))}</h1><p>${e(rit.klant_naam || 'Geen klant')}${rit.naam ? ` · ${e(rit.naam)}` : ''}</p><div class="ritbadges">${statusBadges(rit)}${lopend ? ` <span class="badge badge-onderweg">${e(lopend.chauffeur_naam || 'Chauffeur')} rijdt nu</span>` : ''}</div></div>
+  const kop = `<div class="pagehead"><div><h1>Rit ${e(String(rit.ritnummer))}</h1><p>${e(rit.klant_naam || (rit.prijs_type === 'groupage' ? 'Groupage' : 'Geen klant'))}${rit.naam ? ` · ${e(rit.naam)}` : ''}</p><div class="ritbadges">${statusBadges(rit)}${lopend ? ` <span class="badge badge-onderweg">${e(lopend.chauffeur_naam || 'Chauffeur')} rijdt nu</span>` : ''}</div></div>
   ${acties ? `<div class="actions">${acties}</div>` : ''}</div>`;
 
   // Gegevens
   const gegevens = `<section class="card"><div class="card-head"><h2>Gegevens</h2>${magKantoorZien(gebruiker) ? '<a class="small" href="/rit">Alle ritten</a>' : ''}</div><dl class="kv">
-    <dt>Klant</dt><dd>${e(rit.klant_naam || '—')}</dd>
+    <dt>${rit.prijs_type === 'groupage' ? 'Soort' : 'Klant'}</dt><dd>${e(rit.prijs_type === 'groupage' ? 'Groupage' : rit.klant_naam || '—')}</dd>
     ${rit.ophaal_adres || rit.aflever_adres ? `<dt>Traject</dt><dd>${e([rit.ophaal_adres, rit.aflever_adres].filter(Boolean).join(' → '))}</dd>` : ''}
     ${rit.referentie ? `<dt>Referentie klant</dt><dd>${e(rit.referentie)}</dd>` : ''}
     <dt>Start</dt><dd>${datumNl(rit.datum)}</dd>
@@ -479,6 +518,63 @@ function pagRit(gebruiker, rit, url, h) {
     ${rit.kenteken ? `<dt>Voertuig</dt><dd>${e(rit.kenteken)}</dd>` : ''}
     ${rit.aangemaakt_door_naam ? `<dt>Aangemaakt door</dt><dd>${e(rit.aangemaakt_door_naam)}</dd>` : ''}
   </dl>${rit.opmerkingen ? `<div class="dagopmerking">${e(rit.opmerkingen)}</div>` : ''}</section>`;
+
+  // Groupage: zendingen (elk met eigen klant, referentie, adressen en prijs).
+  const zendingen = rit.prijs_type === 'groupage' ? zendingenVan(rit.id) : [];
+  const zendingNaam = Object.fromEntries(zendingen.map((z, i) => [z.id, `${i + 1}. ${z.klant_naam || 'zending'}`]));
+  const klantenLijst = rit.prijs_type === 'groupage' && beheer ? db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all() : [];
+  const zVelden = (z = {}) => `<div class="fgrid">
+      <label class="f breed">Klant<select name="klant_id" required><option value="">— Kies klant —</option>${klantenLijst
+        .map((k) => `<option value="${e(k.id)}"${k.id === z.klant_id ? ' selected' : ''}>${e(k.naam)}</option>`)
+        .join('')}</select></label>
+      <label class="f">Referentie klant<input type="text" name="referentie" maxlength="100" value="${e(z.referentie || '')}"></label>
+      <label class="f">Vaste prijs excl. btw (€)<input type="text" inputmode="decimal" name="prijs" required value="${z.prijs != null ? String(z.prijs).replace('.', ',') : ''}" placeholder="0,00"></label>
+      <label class="f">Laadadres<input type="text" name="laad_adres" maxlength="200" value="${e(z.laad_adres || '')}"></label>
+      <label class="f">Losadres<input type="text" name="los_adres" maxlength="200" value="${e(z.los_adres || '')}"></label>
+      <label class="f">Omschrijving (lading)<input type="text" name="omschrijving" maxlength="200" value="${e(z.omschrijving || '')}" placeholder="Bijv. 4 pallets machineonderdelen"></label>
+      <label class="f">Pallets (optioneel)<input type="text" inputmode="decimal" name="pallets" value="${z.pallets != null ? String(z.pallets).replace('.', ',') : ''}"></label>
+    </div>`;
+  const zendingKaart =
+    rit.prijs_type === 'groupage'
+      ? `<section class="card" id="zendingen"><div class="card-head"><h2>Zendingen</h2><span class="muted small">${zendingen.length}${prijs ? ` · ${euro(zendingenTotaal(rit.id))}` : ''}</span></div>
+    ${
+      zendingen.length
+        ? `<div class="zendinglijst">${zendingen
+            .map((z, i) => {
+              const docsZ = docs.filter((d) => d.zending_id === z.id).length;
+              const wijzig = beheer && !z.factuur_id;
+              return `<div class="zending">
+          <div class="zending-kop"><span><b>${i + 1}. ${e(z.klant_naam || 'Geen klant')}</b>${z.referentie ? ` <span class="muted small">ref. ${e(z.referentie)}</span>` : ''}</span>
+            <span>${prijs ? `<b>${euro(z.prijs || 0)}</b> ` : ''}${
+              z.factuur_status === 'gefactureerd'
+                ? `<span class="badge b-ok">Factuur ${e(z.factuur_nummer || 'concept')}</span>`
+                : z.factuur_status === 'vrijgegeven'
+                  ? '<span class="badge b-warn">Klaar voor factuur</span>'
+                  : ''
+            }</span></div>
+          <div class="zending-route">${e(z.laad_adres || '—')} → ${e(z.los_adres || '—')}</div>
+          <div class="zending-meta">${[z.omschrijving, z.pallets ? `${String(z.pallets).replace('.', ',')} pallets` : '', docsZ ? `${docsZ} document${docsZ === 1 ? '' : 'en'}` : ''].filter(Boolean).map(e).join(' · ')}</div>
+          ${
+            wijzig
+              ? `<details class="uitklap licht"><summary>Wijzigen</summary>
+            <form method="post" action="/rit/${e(rit.id)}/zending/${e(z.id)}" class="form vrij zendingform">${zVelden(z)}
+              <div class="zending-acties"><button class="btn primary sm">Opslaan</button></div></form>
+            <form method="post" action="/rit/${e(rit.id)}/zending/${e(z.id)}/verwijderen" style="margin-top:8px"><button class="btn sm ghost danger" data-confirm="Deze zending verwijderen?">Zending verwijderen</button></form>
+          </details>`
+              : ''
+          }
+        </div>`;
+            })
+            .join('')}</div>`
+        : '<div class="empty small">Nog geen zendingen. Voeg hieronder de eerste zending toe.</div>'
+    }
+    ${
+      beheer && rit.status !== 'geannuleerd'
+        ? `<details class="uitklap licht"${zendingen.length ? '' : ' open'}><summary>Zending toevoegen</summary>
+      <form method="post" action="/rit/${e(rit.id)}/zendingen" class="form vrij zendingform">${zVelden()}<button class="btn primary block">Zending toevoegen</button></form></details>`
+        : ''
+    }</section>`
+      : '';
 
   // Pallets (regie per pallet): chauffeur of kantoor vult het aantal in.
   const palletKaart =
@@ -519,7 +615,9 @@ function pagRit(gebruiker, rit, url, h) {
           return `<div class="docitem">
         <a class="docitem-link" href="/rit/${e(rit.id)}/document/${e(d.id)}" target="_blank" rel="noopener">
           <span class="docitem-ico">${icoon('document')}</span>
-          <span class="docitem-tekst"><b>${e(DOC_LABEL[d.soort] || d.soort)}${d.omschrijving ? `<span class="muted"> · ${e(d.omschrijving)}</span>` : ''}</b><small>${d.paginas} ${d.paginas === 1 ? 'pagina' : "pagina's"} · ${e(datumNl(d.aangemaakt_op))}${d.door_naam ? ` · ${e(d.door_naam)}` : ''}</small></span>
+          <span class="docitem-tekst"><b>${e(DOC_LABEL[d.soort] || d.soort)}${
+            d.zending_id && zendingNaam[d.zending_id] ? `<span class="muted"> · ${e(zendingNaam[d.zending_id])}</span>` : ''
+          }${d.omschrijving ? `<span class="muted"> · ${e(d.omschrijving)}</span>` : ''}</b><small>${d.paginas} ${d.paginas === 1 ? 'pagina' : "pagina's"} · ${e(datumNl(d.aangemaakt_op))}${d.door_naam ? ` · ${e(d.door_naam)}` : ''}</small></span>
         </a>
         ${magWeg ? `<form method="post" action="/rit/${e(rit.id)}/document/${e(d.id)}/verwijderen"><button class="btn sm ghost danger" data-confirm="Dit document verwijderen?" title="Verwijderen" aria-label="Verwijderen">${icoon('trash')}</button></form>` : ''}
       </div>`;
@@ -536,6 +634,13 @@ function pagRit(gebruiker, rit, url, h) {
         <label class="btn scan-knop">${icoon('upload')}Bestand kiezen<input type="file" name="bestand" accept="image/*,application/pdf" multiple data-scan-invoer hidden></label>
       </div>
       <div class="scan-paginas" data-scan-paginas hidden></div>
+      ${
+        zendingen.length
+          ? `<label>Bij zending<select name="zending_id"><option value="">— Hele rit —</option>${zendingen
+              .map((z, i) => `<option value="${e(z.id)}">${i + 1}. ${e(z.klant_naam || 'Zending')}${z.referentie ? ` (${e(z.referentie)})` : ''}</option>`)
+              .join('')}</select></label>`
+          : ''
+      }
       <label>Omschrijving (optioneel)<input type="text" name="omschrijving" maxlength="120" placeholder="Bijv. CMR laadadres Tilburg"></label>
       <button type="submit" class="btn btn-start block" data-scan-opslaan>Document opslaan</button>
       <p class="muted small" style="margin:0">Fotografeer elke pagina; alle pagina's worden samen één PDF op deze rit.</p>
@@ -615,10 +720,11 @@ function pagRit(gebruiker, rit, url, h) {
     if (rit.factuur_status === 'vrijgegeven')
       stappen.push(`<form method="post" action="/rit/${e(rit.id)}/terugzetten"><button class="btn block">Terug van facturatie</button></form>`);
   }
-  if (rit.status === 'afgerond' && !rit.factuur_id && beheer)
+  const zOpFactuur = zendingOpFactuur(rit.id);
+  if (rit.status === 'afgerond' && !rit.factuur_id && !zOpFactuur && beheer)
     stappen.push(`<form method="post" action="/rit/${e(rit.id)}/heropenen"><button class="btn ghost block" data-confirm="Rit heropenen? Hij gaat dan ook terug van de facturatie.">Rit heropenen</button></form>`);
   if (rit.factuur_id && kan(gebruiker, 'facturatie', LEZEN)) stappen.push(`<a class="btn block" href="/facturatie/${e(rit.factuur_id)}">Factuur ${e(rit.factuur_nummer || '(concept)')} bekijken</a>`);
-  if (!rit.factuur_id && rit.status !== 'geannuleerd' && magBeheren(gebruiker, BEHEER) && !lopend)
+  if (!rit.factuur_id && !zOpFactuur && rit.status !== 'geannuleerd' && magBeheren(gebruiker, BEHEER) && !lopend)
     stappen.push(`<form method="post" action="/rit/${e(rit.id)}/verwijderen"><button class="btn ghost danger block" data-confirm="${
       segmenten.length || docs.length || kosten.length ? 'Rit annuleren? Registratie, documenten en kosten blijven bewaard.' : 'Deze rit verwijderen?'
     }">${segmenten.length || docs.length || kosten.length ? 'Rit annuleren' : 'Rit verwijderen'}</button></form>`);
@@ -627,7 +733,7 @@ function pagRit(gebruiker, rit, url, h) {
   const instructie = rit.opmerkingen && ['gepland', 'onderweg'].includes(rit.status) ? `<div class="melding rit-instructie"><b>Instructies:</b> ${e(rit.opmerkingen)}</div>` : '';
   return `${kop}${flash(url)}${instructie}
 <div class="rit-grid">
-  <div class="rit-hoofd">${palletKaart}${documenten}${registratie}${kostenKaart}</div>
+  <div class="rit-hoofd">${zendingKaart}${palletKaart}${documenten}${registratie}${kostenKaart}</div>
   <div class="rit-zij">${afronden}${gegevens}${nacalculatie}</div>
 </div>`;
 }
@@ -813,20 +919,21 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     const omschrijving = String(velden.omschrijving || '').trim().slice(0, 120) || null;
     const jpegs = bestanden.filter((b) => bestandTypeUitInhoud(b.data) === '.jpg').map((b) => b.data);
     const overig = bestanden.filter((b) => bestandTypeUitInhoud(b.data) !== '.jpg');
-    const ins = db.prepare('INSERT INTO rit_documenten (id, rit_id, soort, bestand, paginas, omschrijving, geupload_door) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const zendingId = velden.zending_id && db.prepare('SELECT id FROM rit_zendingen WHERE id = ? AND rit_id = ?').get(String(velden.zending_id), rit.id) ? String(velden.zending_id) : null;
+    const ins = db.prepare('INSERT INTO rit_documenten (id, rit_id, soort, bestand, paginas, omschrijving, geupload_door, zending_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const basis = `rit${rit.ritnummer}-${soort}`;
     let aantal = 0;
     if (jpegs.length) {
       const pdf = pdfVanJpegs(jpegs);
       if (pdf) {
-        ins.run(nieuweId(), rit.id, soort, slaBestandOp(pdf.pdf, `${basis}-scan.pdf`, 'ritten'), pdf.paginas, omschrijving, gebruiker.id);
+        ins.run(nieuweId(), rit.id, soort, slaBestandOp(pdf.pdf, `${basis}-scan.pdf`, 'ritten'), pdf.paginas, omschrijving, gebruiker.id, zendingId);
         aantal++;
       } else {
         for (const j of jpegs) overig.push({ data: j, bestandsnaam: `${basis}.jpg` });
       }
     }
     for (const b of overig) {
-      ins.run(nieuweId(), rit.id, soort, slaBestandOp(b.data, basis, 'ritten'), 1, omschrijving, gebruiker.id);
+      ins.run(nieuweId(), rit.id, soort, slaBestandOp(b.data, basis, 'ritten'), 1, omschrijving, gebruiker.id, zendingId);
       aantal++;
     }
     logActie(gebruiker, 'Ritdocument toegevoegd', 'rit', rit.id, `${DOC_LABEL[soort]} (${bestanden.length} bestand(en))`);
@@ -886,6 +993,45 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     return terug(ritPad, { ok: `${KOSTEN_LABEL[soort]} ${euro(bedrag)} geboekt.` }), true;
   }
 
+  // ---- Zendingen (groupage) ----
+  if (methode === 'POST' && (sub === 'zendingen' || /^zending\/[^/]+(\/verwijderen)?$/.test(sub))) {
+    if (!magBeheren(gebruiker)) return geenToegang(), true;
+    if (rit.prijs_type !== 'groupage') return terug(ritPad, { fout: 'Dit is geen groupagerit.' }), true;
+    const zm = sub.match(/^zending\/([^/]+)(\/verwijderen)?$/);
+    const z = zm ? db.prepare('SELECT * FROM rit_zendingen WHERE id = ? AND rit_id = ?').get(zm[1], rit.id) : null;
+    if (zm && !z) return nietGevonden(), true;
+    if (z && z.factuur_id) return terug(ritPad, { fout: 'Deze zending staat op een factuur en kan niet meer worden gewijzigd.' }), true;
+    if (zm && zm[2]) {
+      db.prepare('UPDATE rit_documenten SET zending_id = NULL WHERE zending_id = ?').run(z.id);
+      db.prepare('DELETE FROM rit_zendingen WHERE id = ? AND factuur_id IS NULL').run(z.id);
+      h.herberekenRit(rit.id);
+      logActie(gebruiker, 'Zending verwijderd', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+      return terug(`${ritPad}`, { ok: 'Zending verwijderd.' }), true;
+    }
+    const v = await h.leesFormulier(req);
+    const klant = db.prepare('SELECT id, naam FROM klanten WHERE id = ?').get(String(v.klant_id || ''));
+    const zPrijs = getal(v.prijs);
+    const pallets = getal(v.pallets);
+    if (!klant) return terug(ritPad, { fout: 'Kies de klant van de zending.' }), true;
+    if (zPrijs === null || zPrijs <= 0 || zPrijs > 1e7) return terug(ritPad, { fout: 'Vul de vaste prijs van de zending in.' }), true;
+    const tk = (w, max) => String(w || '').trim().slice(0, max) || null;
+    const waarden = [klant.id, tk(v.referentie, 100), tk(v.omschrijving, 200), tk(v.laad_adres, 200), tk(v.los_adres, 200), pallets !== null && pallets >= 0 ? r2(pallets) : null, r2(zPrijs)];
+    if (z) {
+      db.prepare('UPDATE rit_zendingen SET klant_id = ?, referentie = ?, omschrijving = ?, laad_adres = ?, los_adres = ?, pallets = ?, prijs = ? WHERE id = ? AND factuur_id IS NULL').run(...waarden, z.id);
+    } else {
+      const volgorde = db.prepare('SELECT COALESCE(MAX(volgorde), 0) + 1 AS n FROM rit_zendingen WHERE rit_id = ?').get(rit.id).n;
+      // Staat de rit al klaar voor facturatie, dan de nieuwe zending ook.
+      const status = rit.factuur_status === 'vrijgegeven' || rit.factuur_status === 'gefactureerd' ? 'vrijgegeven' : 'open';
+      db.prepare(
+        'INSERT INTO rit_zendingen (id, rit_id, volgorde, klant_id, referentie, omschrijving, laad_adres, los_adres, pallets, prijs, factuur_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(nieuweId(), rit.id, volgorde, ...waarden, status);
+      if (rit.factuur_status === 'gefactureerd') db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven' WHERE id = ?").run(rit.id);
+    }
+    h.herberekenRit(rit.id);
+    logActie(gebruiker, z ? 'Zending gewijzigd' : 'Zending toegevoegd', 'rit', rit.id, `Rit ${rit.ritnummer}: ${klant.naam}`);
+    return terug(ritPad, { ok: z ? 'Zending opgeslagen.' : `Zending voor ${klant.naam} toegevoegd.` }), true;
+  }
+
   // ---- Pallets ----
   if (sub === 'pallets' && methode === 'POST') {
     if (!magRitAanvullen(gebruiker, rit)) return geenToegang(), true;
@@ -907,10 +1053,13 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     const v = await h.leesFormulier(req);
     const n = db.prepare("UPDATE ritten SET status = 'afgerond', afgerond_op = datetime('now'), bijgewerkt_op = datetime('now') WHERE id = ? AND status IN ('gepland', 'onderweg')").run(rit.id).changes;
     h.herberekenRit(rit.id);
+    let klaarFout = '';
     if (n && v.klaarzetten === '1' && magKlaarzetten(gebruiker)) {
-      db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND factuur_id IS NULL").run(rit.id);
+      klaarFout = prijsOntbreekt(haalRit(rit.id));
+      if (!klaarFout) zetKlaar(rit.id, true);
     }
     logActie(gebruiker, 'Rit afgerond', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+    if (klaarFout) return terug(ritPad, { fout: `Rit afgerond, maar nog niet klaargezet: ${klaarFout}` }), true;
     return terug(ritPad, { ok: v.klaarzetten === '1' && magKlaarzetten(gebruiker) ? 'Rit afgerond en klaargezet voor facturatie.' : 'Rit afgerond.' }), true;
   }
   if (methode === 'POST' && (sub === 'klaarzetten' || sub === 'terugzetten')) {
@@ -922,17 +1071,19 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       const r = haalRit(rit.id);
       const ontbreekt = prijsOntbreekt(r);
       if (ontbreekt) return terug(ritPad, { fout: ontbreekt }), true;
-      db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND status = 'afgerond' AND factuur_status = 'open' AND factuur_id IS NULL").run(rit.id);
+      if (r.status === 'afgerond') zetKlaar(rit.id, true);
       logActie(gebruiker, 'Rit klaargezet voor facturatie', 'rit', rit.id, `Rit ${rit.ritnummer}`);
       if (naLijst) return h.redirect(res, `/rit?tab=afgerond&ok=${encodeURIComponent(`Rit ${rit.ritnummer} staat klaar voor facturatie.`)}`), true;
       return terug(ritPad, { ok: 'Klaargezet voor facturatie.' }), true;
     }
-    db.prepare("UPDATE ritten SET factuur_status = 'open', vrijgegeven_op = NULL WHERE id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL").run(rit.id);
+    zetKlaar(rit.id, false);
     logActie(gebruiker, 'Rit terug van facturatie', 'rit', rit.id, `Rit ${rit.ritnummer}`);
     return terug(ritPad, { ok: 'Teruggezet; de rit staat niet meer klaar voor facturatie.' }), true;
   }
   if (methode === 'POST' && sub === 'heropenen') {
     if (!magBeheren(gebruiker)) return geenToegang(), true;
+    if (zendingOpFactuur(rit.id)) return terug(ritPad, { fout: 'Er staat al een zending van deze rit op een factuur.' }), true;
+    zetKlaar(rit.id, false);
     db.prepare(
       `UPDATE ritten SET status = CASE WHEN EXISTS (SELECT 1 FROM opdrachten o WHERE o.rit_id = ritten.id) THEN 'onderweg' ELSE 'gepland' END,
        afgerond_op = NULL, factuur_status = 'open', vrijgegeven_op = NULL, bijgewerkt_op = datetime('now')
@@ -943,7 +1094,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
   }
   if (methode === 'POST' && sub === 'verwijderen') {
     if (!magBeheren(gebruiker, BEHEER)) return geenToegang(), true;
-    if (rit.factuur_id) return terug(ritPad, { fout: 'Deze rit staat op een factuur.' }), true;
+    if (rit.factuur_id || zendingOpFactuur(rit.id)) return terug(ritPad, { fout: 'Deze rit (of een zending ervan) staat op een factuur.' }), true;
     if (db.prepare("SELECT 1 FROM opdrachten WHERE rit_id = ? AND status = 'bezig'").get(rit.id)) return terug(ritPad, { fout: 'Er wordt nog op deze rit gereden.' }), true;
     const inGebruik =
       db.prepare('SELECT 1 FROM opdrachten WHERE rit_id = ?').get(rit.id) ||

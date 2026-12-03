@@ -73,7 +73,7 @@ const T = {
     btwKort: 'Btw',
     rit: 'Rit',
     kilometers: 'kilometers',
-    eenheden: { uur: 'uur', km: 'km', rit: 'rit', stuk: 'stuk', dag: 'dag', pallet: 'pallet' },
+    eenheden: { zending: 'zending', uur: 'uur', km: 'km', rit: 'rit', stuk: 'stuk', dag: 'dag', pallet: 'pallet' },
     afdeling: 'Administratie',
     mailOnderwerp: 'Factuur {nummer} – {bedrijf}',
     mailTekst:
@@ -141,7 +141,7 @@ const T = {
     btwKort: 'USt-IdNr.',
     rit: 'Transport',
     kilometers: 'Kilometer',
-    eenheden: { uur: 'Std.', km: 'km', rit: 'Fahrt', stuk: 'Stk.', dag: 'Tag', pallet: 'Palette' },
+    eenheden: { zending: 'Sendung', uur: 'Std.', km: 'km', rit: 'Fahrt', stuk: 'Stk.', dag: 'Tag', pallet: 'Palette' },
     afdeling: 'Buchhaltung',
     mailOnderwerp: 'Rechnung {nummer} – {bedrijf}',
     mailTekst:
@@ -209,7 +209,7 @@ const T = {
     btwKort: 'VAT',
     rit: 'Transport',
     kilometers: 'kilometres',
-    eenheden: { uur: 'hrs', km: 'km', rit: 'trip', stuk: 'pcs', dag: 'day', pallet: 'pallet' },
+    eenheden: { zending: 'shipm.', uur: 'hrs', km: 'km', rit: 'trip', stuk: 'pcs', dag: 'day', pallet: 'pallet' },
     afdeling: 'Accounts',
     mailOnderwerp: 'Invoice {nummer} – {bedrijf}',
     mailTekst:
@@ -277,7 +277,7 @@ const T = {
     btwKort: 'TVA',
     rit: 'Transport',
     kilometers: 'kilomètres',
-    eenheden: { uur: 'h', km: 'km', rit: 'trajet', stuk: 'pce', dag: 'jour', pallet: 'palette' },
+    eenheden: { zending: 'envoi', uur: 'h', km: 'km', rit: 'trajet', stuk: 'pce', dag: 'jour', pallet: 'palette' },
     afdeling: 'Comptabilité',
     mailOnderwerp: 'Facture {nummer} – {bedrijf}',
     mailTekst:

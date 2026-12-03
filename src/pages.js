@@ -942,7 +942,7 @@ export function pagChauffeurDashboard({
     ...ritten.map((r) => ({
       datum: r.datum,
       href: `/rit/${escapeHtml(r.id)}`,
-      titel: `Rit ${escapeHtml(String(r.ritnummer))} · ${escapeHtml(r.klant_naam || 'Geen klant')}`,
+      titel: `Rit ${escapeHtml(String(r.ritnummer))} · ${escapeHtml(r.klant_naam || (r.prijs_type === 'groupage' ? 'Groupage' : 'Geen klant'))}`,
       sub: escapeHtml(r.naam || [r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → ') || 'Rit'),
       badge: `<span class="badge ${r.status === 'onderweg' ? 'badge-onderweg' : 'b-blue'}">${r.status === 'onderweg' ? 'Onderweg' : 'Nieuw'}</span>`,
     })),
@@ -1788,7 +1788,7 @@ export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', 
         <span class="ritkeuze-kop"><b>Rit ${escapeHtml(String(r.ritnummer))}</b><span class="badge ${r.status === 'onderweg' ? 'badge-onderweg' : 'b-blue'}">${r.delen ? 'Verder' : RIT_STATUS_LABEL[r.status] || r.status}</span>${
           r.chauffeur_naam_kort ? `<span class="muted small">${escapeHtml(r.chauffeur_naam_kort)}</span>` : ''
         }</span>
-        <span class="ritkeuze-klant">${escapeHtml(r.klant_naam || 'Geen klant')}</span>
+        <span class="ritkeuze-klant">${escapeHtml(r.klant_naam || (r.prijs_type === 'groupage' ? 'Groupage' : 'Geen klant'))}</span>
         ${r.naam || r.ophaal_adres || r.aflever_adres ? `<span class="ritkeuze-sub">${escapeHtml(r.naam || '')}${(r.ophaal_adres || r.aflever_adres) && r.naam ? ' · ' : ''}${escapeHtml([r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → '))}</span>` : ''}
         ${r.opmerkingen ? `<span class="ritkeuze-sub ritkeuze-instructie">${escapeHtml(r.opmerkingen)}</span>` : ''}
       </span>

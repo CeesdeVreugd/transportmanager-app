@@ -777,7 +777,7 @@ CREATE TABLE IF NOT EXISTS factuurregels (
   btw_percentage REAL NOT NULL DEFAULT 21,
   bedrag_excl REAL NOT NULL DEFAULT 0,
   grootboek_id INTEGER REFERENCES grootboekrekeningen(id) ON DELETE SET NULL,
-  bron_type TEXT CHECK (bron_type IS NULL OR bron_type IN ('rit', 'opdracht')),
+  bron_type TEXT CHECK (bron_type IS NULL OR bron_type IN ('rit', 'opdracht', 'zending')),
   bron_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_factuurregels_factuur ON factuurregels(factuur_id);
@@ -871,6 +871,53 @@ voegKolomToeIndienNodig('ritten', 'regie_soort', 'TEXT');
 voegKolomToeIndienNodig('ritten', 'pallet_tarief', 'REAL');
 voegKolomToeIndienNodig('ritten', 'aantal_pallets', 'REAL');
 db.exec("UPDATE ritten SET regie_soort = CASE WHEN COALESCE(km_tarief, 0) > 0 THEN 'uur_km' ELSE 'uur' END WHERE prijs_type = 'regie' AND regie_soort IS NULL");
+// Groupage (V22): een rit met meerdere zendingen, elk met eigen klant,
+// referentie, laad-/losadres en vaste prijs. Elke zending = eigen factuur.
+db.exec(`
+CREATE TABLE IF NOT EXISTS rit_zendingen (
+  id TEXT PRIMARY KEY,
+  rit_id TEXT NOT NULL REFERENCES ritten(id) ON DELETE CASCADE,
+  volgorde INTEGER NOT NULL DEFAULT 0,
+  klant_id TEXT REFERENCES klanten(id) ON DELETE RESTRICT,
+  referentie TEXT,
+  omschrijving TEXT,
+  laad_adres TEXT,
+  los_adres TEXT,
+  pallets REAL,
+  prijs REAL,
+  factuur_status TEXT NOT NULL DEFAULT 'open',
+  factuur_id TEXT,
+  gefactureerd INTEGER NOT NULL DEFAULT 0,
+  vrijgegeven_op TEXT,
+  aangemaakt_op TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rit_zendingen_rit ON rit_zendingen(rit_id);
+CREATE INDEX IF NOT EXISTS idx_rit_zendingen_klant ON rit_zendingen(klant_id);
+`);
+voegKolomToeIndienNodig('rit_documenten', 'zending_id', 'TEXT');
+// Factuurregels mogen vanaf V22 ook naar een zending verwijzen. SQLite kan een
+// CHECK niet wijzigen: de tabel wordt eenmalig opnieuw opgebouwd (zelfde kolommen).
+{
+  const def = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'factuurregels'").get();
+  if (def && def.sql.includes("IN ('rit', 'opdracht')") && !def.sql.includes("'zending'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`CREATE TABLE factuurregels_v22 ${def.sql.slice(def.sql.indexOf('(')).replace("IN ('rit', 'opdracht')", "IN ('rit', 'opdracht', 'zending')")}`);
+      db.exec('INSERT INTO factuurregels_v22 SELECT * FROM factuurregels');
+      db.exec('DROP TABLE factuurregels');
+      db.exec('ALTER TABLE factuurregels_v22 RENAME TO factuurregels');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_factuurregels_factuur ON factuurregels(factuur_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_factuurregels_bron ON factuurregels(bron_type, bron_id)');
+      db.exec('COMMIT');
+    } catch (fout) {
+      db.exec('ROLLBACK');
+      throw fout;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+}
 // Taal van facturen per klant en per factuur (V16): nl, de, en, fr.
 voegKolomToeIndienNodig('klanten', 'taal', "TEXT NOT NULL DEFAULT 'nl'");
 voegKolomToeIndienNodig('facturen', 'taal', "TEXT NOT NULL DEFAULT 'nl'");

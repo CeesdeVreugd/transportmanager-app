@@ -1031,11 +1031,11 @@ document.querySelectorAll('.factuurregels-tabel textarea').forEach((t) => {
   const pas = () => {
     const gekozen = (blok.querySelector('input[name="prijs_type"]:checked') || {}).value || 'vast';
     const soort = (blok.querySelector('input[name="regie_soort"]:checked') || {}).value || 'uur';
-    const sleutels = gekozen === 'regie' ? ['regie', 'regie-' + soort] : ['vast'];
+    const sleutels = gekozen === 'regie' ? ['regie', 'regie-' + soort] : [gekozen];
     blok.querySelectorAll('[data-alleen]').forEach((el) => {
       const aan = el.getAttribute('data-alleen').split(/\s+/).some((k) => sleutels.indexOf(k) >= 0);
       el.hidden = !aan;
-      el.querySelectorAll('input').forEach((i) => (i.disabled = !aan));
+      (el.matches('input, select, textarea') ? [el] : el.querySelectorAll('input, select, textarea')).forEach((i) => (i.disabled = !aan));
     });
   };
   blok.addEventListener('change', pas);
@@ -1152,6 +1152,8 @@ document.querySelectorAll('.factuurregels-tabel textarea').forEach((t) => {
     const soort = form.querySelector('input[name="soort"]:checked');
     fd.append('soort', soort ? soort.value : 'overig');
     fd.append('omschrijving', (form.querySelector('input[name="omschrijving"]') || {}).value || '');
+    const zending = form.querySelector('select[name="zending_id"]');
+    if (zending) fd.append('zending_id', zending.value || '');
     paginas.forEach((p, i) => fd.append('bestand', p.file, p.type === 'application/pdf' ? 'document.pdf' : 'pagina-' + (i + 1) + '.jpg'));
     knop.disabled = true;
     knop.textContent = 'Opslaan…';
