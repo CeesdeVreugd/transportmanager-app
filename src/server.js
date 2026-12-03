@@ -2441,6 +2441,17 @@ const server = http.createServer(async (req, res) => {
 
       // Snel een klant aanmaken vanuit het zoekveld bij "Klant / Opdrachtgever"
       // (recht Bewerken op Relaties, gecontroleerd via de module "relaties").
+      const websiteWaarde = (w) => {
+        const t = String(w || '').trim().slice(0, 300);
+        if (!t) return null;
+        const met = /^https?:\/\//i.test(t) ? t : `https://${t}`;
+        try {
+          const u = new URL(met);
+          return ['http:', 'https:'].includes(u.protocol) && u.hostname.includes('.') ? u.toString() : null;
+        } catch {
+          return null;
+        }
+      };
       const EU_LANDEN = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK'];
       if (methode === 'POST' && pathname === '/planner/klanten/snel') {
         const v = await leesJson(req).catch(() => ({}));
@@ -2457,8 +2468,8 @@ const server = http.createServer(async (req, res) => {
         const land = (String(v.land || 'NL').trim().toUpperCase().match(/^[A-Z]{2}$/) || ['NL'])[0];
         const id = nieuweId();
         db.prepare(
-          `INSERT INTO klanten (id, naam, type, adres, postcode, plaats, land, telefoon, email, factuur_email, btw_nummer, kvk_nummer, taal, btw_regeling)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO klanten (id, naam, type, adres, postcode, plaats, land, telefoon, email, factuur_email, btw_nummer, kvk_nummer, taal, btw_regeling, website)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           id,
           naam,
@@ -2473,7 +2484,8 @@ const server = http.createServer(async (req, res) => {
           btwNr || null,
           t(v.kvk_nummer, 20),
           ['nl', 'de', 'en', 'fr'].includes(v.taal) ? v.taal : 'nl',
-          land === 'NL' ? 'nl' : EU_LANDEN.includes(land) ? (btwNr ? 'verlegd' : 'nl') : 'buitenland'
+          land === 'NL' ? 'nl' : EU_LANDEN.includes(land) ? (btwNr ? 'verlegd' : 'nl') : 'buitenland',
+          websiteWaarde(v.website)
         );
         logActie(gebruiker, 'Klant aangemaakt', 'klant', id, naam);
         return stuurJson(res, 201, { id, naam });
@@ -2520,7 +2532,7 @@ const server = http.createServer(async (req, res) => {
         if (btwNr === null) return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?fout=btw#factuurgegevens`);
         db.prepare(
           `UPDATE klanten SET naam = ?, tav = ?, adres = ?, postcode = ?, plaats = ?, land = ?, telefoon = ?, email = ?, factuur_email = ?,
-             kvk_nummer = ?, btw_nummer = ?, betaaltermijn = ?, btw_regeling = ?, taal = ?, type = ? WHERE id = ?`
+             kvk_nummer = ?, btw_nummer = ?, betaaltermijn = ?, btw_regeling = ?, taal = ?, type = ?, website = ? WHERE id = ?`
         ).run(
           naam,
           t(v.tav, 120),
@@ -2537,6 +2549,7 @@ const server = http.createServer(async (req, res) => {
           ['nl', 'verlegd', 'buitenland'].includes(v.btw_regeling) ? v.btw_regeling : 'nl',
           ['nl', 'de', 'en', 'fr'].includes(v.taal) ? v.taal : 'nl',
           v.type === 'transporteur' ? 'transporteur' : v.type === 'klant' ? 'klant' : klant.type || 'klant',
+          websiteWaarde(v.website),
           klant.id
         );
         logActie(gebruiker, 'Klantgegevens gewijzigd', 'klant', klant.id, naam);

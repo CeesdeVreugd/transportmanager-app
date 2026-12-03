@@ -575,8 +575,10 @@ window.openKlantPopup = function (naamVooraf) {
       '<label class="f">Taal van facturen<select name="taal"><option value="nl">Nederlands</option><option value="de">Deutsch</option><option value="en">English</option><option value="fr">Français</option></select></label>' +
       '<label class="f">Telefoon<input type="tel" name="telefoon" maxlength="40"></label>' +
       '<label class="f">E-mail (ook voor facturen)<input type="email" name="email" maxlength="200"></label>' +
+      '<label class="f">Website<input type="text" name="website" maxlength="300" placeholder="www.bedrijf.nl"></label>' +
       '<label class="f">Btw-nummer<input type="text" name="btw_nummer" maxlength="30" placeholder="NL123456789B01"></label>' +
       '<label class="f">KvK-nummer<input type="text" name="kvk_nummer" maxlength="20"></label>' +
+      '<div class="f nummers-ophalen"><button type="button" class="btn" data-nummers-ophalen>KvK- en btw-nummer ophalen</button><span class="adreszoek-melding" data-nummers-melding></span></div>' +
       '</div>' +
       '<p class="muted small" style="margin:0">Overige gegevens (factuurgegevens, contactpersonen, tarieven) vul je later aan op de relatiepagina.</p>' +
       '<div class="knoppenrij"><button type="submit" class="btn primary">Relatie aanmaken</button><button type="button" class="btn ghost klantpopup-annuleer">Annuleren</button></div>' +
@@ -615,7 +617,7 @@ window.openKlantPopup = function (naamVooraf) {
       knop.disabled = true;
       fout.hidden = true;
       const data = {};
-      ['naam', 'adres', 'postcode', 'plaats', 'land', 'taal', 'telefoon', 'email', 'btw_nummer', 'kvk_nummer'].forEach((k) => (data[k] = form.elements[k].value));
+      ['naam', 'adres', 'postcode', 'plaats', 'land', 'taal', 'telefoon', 'email', 'btw_nummer', 'kvk_nummer', 'website'].forEach((k) => (data[k] = form.elements[k].value));
       try {
         const resp = await fetch('/planner/klanten/snel', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
         const res = await resp.json().catch(() => ({}));
@@ -1345,6 +1347,7 @@ window.initAdresZoek = function (root) {
           zet(form, 'plaats', d.plaats);
           zet(form, 'land', d.land);
           zet(form, 'telefoon', d.telefoon, true);
+          zet(form, 'website', d.website, true);
           invoer.placeholder = 'Ingevuld: ' + [d.naam, d.adres, d.plaats].filter(Boolean).join(', ');
           if (d.website) zoekNummersOpWebsite(form, d.website, d.land);
         }
@@ -1410,3 +1413,57 @@ window.initAdresZoek = function (root) {
   });
 };
 document.addEventListener('DOMContentLoaded', () => window.initAdresZoek(document));
+
+// Knop "KvK- en btw-nummer ophalen" (V27): zoekt op de website (of eerst via
+// Google op naam + plaats) en vult lege velden in. Staat er al iets anders in,
+// dan wordt dat niet overschreven maar wel gemeld.
+document.addEventListener('click', async (e) => {
+  const knop = e.target.closest('[data-nummers-ophalen]');
+  if (!knop) return;
+  e.preventDefault();
+  const form = knop.closest('form');
+  const melding = knop.parentNode.querySelector('[data-nummers-melding]');
+  const veld = (n) => (form && form.elements[n] ? form.elements[n] : null);
+  const waarde = (n) => (veld(n) ? veld(n).value.trim() : '');
+  const zeg = (t, soort) => {
+    if (!melding) return;
+    melding.className = 'adreszoek-melding' + (soort ? ' ' + soort : '');
+    melding.textContent = t;
+  };
+  if (!waarde('naam') && !waarde('website')) return zeg('Vul eerst de bedrijfsnaam of de website in.', 'let');
+  knop.disabled = true;
+  const tekst = knop.lastChild.textContent;
+  knop.lastChild.textContent = 'Bezig met zoeken…';
+  zeg('');
+  try {
+    const q = new URLSearchParams({ url: waarde('website'), naam: waarde('naam'), plaats: waarde('plaats'), land: waarde('land') });
+    const r = await fetch('/adres/website?' + q.toString(), { credentials: 'same-origin' });
+    const j = await r.json().catch(() => ({}));
+    if (j.fout && !j.kvk && !j.btw) return zeg(j.fout, '');
+    if (j.website && veld('website') && !waarde('website')) veld('website').value = j.website;
+    const delen = [];
+    const anders = [];
+    const vul = (naam, nieuw, label) => {
+      if (!nieuw || !veld(naam)) return;
+      const oud = waarde(naam).replace(/[\s.]/g, '').toUpperCase();
+      if (!oud) { veld(naam).value = nieuw; delen.push(label + ' ' + nieuw); }
+      else if (oud !== nieuw.toUpperCase()) anders.push(label + ' ' + nieuw);
+      else delen.push(label + ' ' + nieuw + ' (klopt)');
+    };
+    vul('kvk_nummer', j.kvk, 'KvK');
+    vul('btw_nummer', j.btw, 'btw');
+    let host = j.bron || '';
+    if (!host && j.website) { try { host = new URL(j.website).hostname.replace(/^www\./, ''); } catch (x) { host = j.website; } }
+    if (!j.kvk && !j.btw) return zeg('Geen KvK- of btw-nummer gevonden op ' + (host || 'de website') + '.', '');
+    const vies = j.btw && j.vies ? (j.vies.geldig ? ' Btw-nummer is geldig volgens de EU.' : ' LET OP: btw-nummer is niet geldig volgens de EU.') : '';
+    zeg(
+      'Gevonden op ' + host + ': ' + delen.join(', ') + (anders.length ? (delen.length ? '. ' : '') + 'Op de website staat ook ' + anders.join(', ') + ' (niet overgenomen, controleer welke klopt)' : '') + '.' + vies,
+      j.vies && !j.vies.geldig ? 'let' : anders.length ? 'let' : 'ok'
+    );
+  } catch (err) {
+    zeg('Ophalen lukt nu niet.', '');
+  } finally {
+    knop.disabled = false;
+    knop.lastChild.textContent = tekst;
+  }
+});

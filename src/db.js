@@ -894,6 +894,7 @@ CREATE TABLE IF NOT EXISTS rit_zendingen (
 CREATE INDEX IF NOT EXISTS idx_rit_zendingen_rit ON rit_zendingen(rit_id);
 CREATE INDEX IF NOT EXISTS idx_rit_zendingen_klant ON rit_zendingen(klant_id);
 `);
+voegKolomToeIndienNodig('klanten', 'website', 'TEXT');
 // Contactpersonen per relatie (V24).
 db.exec(`
 CREATE TABLE IF NOT EXISTS klant_contactpersonen (

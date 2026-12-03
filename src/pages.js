@@ -627,8 +627,14 @@ ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
       <label class="f">Land (code, bijv. NL, BE, DE)<input type="text" name="land" value="${escapeHtml(klant.land || 'NL')}" maxlength="2" pattern="[A-Za-z]{2}"${dis}></label>
       <label class="f">Telefoon<input type="text" name="telefoon" value="${v('telefoon')}" maxlength="40"${dis}></label>
       <label class="f">Algemeen e-mailadres<input type="email" name="email" value="${v('email')}" maxlength="200"${dis}></label>
+      <label class="f">Website<input type="text" name="website" value="${v('website')}" maxlength="300" placeholder="www.bedrijf.nl"${dis}></label>
       <label class="f">KvK-nummer<input type="text" name="kvk_nummer" value="${v('kvk_nummer')}" maxlength="20"${dis}></label>
       <label class="f">Btw-nummer<input type="text" name="btw_nummer" value="${v('btw_nummer')}" maxlength="30" placeholder="NL123456789B01"${dis}></label>
+      ${
+        bewerkbaar
+          ? `<div class="f nummers-ophalen"><button type="button" class="btn" data-nummers-ophalen>${'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>'}KvK- en btw-nummer ophalen</button><span class="adreszoek-melding" data-nummers-melding></span></div>`
+          : ''
+      }
     </div>
   </section>
   <section class="card">

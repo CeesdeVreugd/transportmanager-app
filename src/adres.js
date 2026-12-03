@@ -143,7 +143,21 @@ export async function behandelAdres(req, res, url, gebruiker, h) {
     if (!kan(gebruiker, 'relaties', LEZEN) && !kan(gebruiker, 'ritbeheer', LEZEN)) return h.stuurJson(res, 403, { fout: 'Geen toegang.' }), true;
     if (!binnenLimiet(`website:${gebruiker.id}`, 20, 60e3)) return h.stuurJson(res, 429, { fout: 'Even rustig aan.' }), true;
     try {
-      return h.stuurJson(res, 200, await nummersVanWebsite(String(url.searchParams.get('url') || ''), String(url.searchParams.get('land') || ''))), true;
+      let website = String(url.searchParams.get('url') || '').trim();
+      const land = String(url.searchParams.get('land') || '');
+      // Knop "KvK- en btw-nummer ophalen": geen website bekend? Eerst via Google op naam (+ plaats).
+      if (!website) {
+        const naam = schoon(url.searchParams.get('naam'), 120);
+        if (!naam) return h.stuurJson(res, 200, { kvk: '', btw: '', fout: 'Vul eerst de bedrijfsnaam of de website in.' }), true;
+        if (!GOOGLE) return h.stuurJson(res, 200, { kvk: '', btw: '', fout: 'Vul de website in (zoeken op naam kan alleen met Google Maps).' }), true;
+        const q = [naam, schoon(url.searchParams.get('plaats'), 80)].filter(Boolean).join(' ');
+        const eerste = (await googleZoek(q, ''))[0];
+        const det = eerste ? await googleDetails(eerste.id.slice(2), '') : null;
+        if (!det || !det.website) return h.stuurJson(res, 200, { kvk: '', btw: '', fout: `Geen website gevonden voor "${q}". Vul de website in en probeer het opnieuw.` }), true;
+        website = det.website;
+      }
+      if (!/^https?:\/\//i.test(website)) website = `https://${website}`;
+      return h.stuurJson(res, 200, { ...(await nummersVanWebsite(website, land)), website }), true;
     } catch (fout) {
       console.error('[website]', fout.message);
       return h.stuurJson(res, 200, { kvk: '', btw: '', fout: 'Website kon niet worden doorzocht.' }), true;
