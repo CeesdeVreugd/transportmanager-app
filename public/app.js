@@ -562,6 +562,7 @@ window.openKlantPopup = function (naamVooraf) {
       '<div class="klantpopup-kop"><h2>Nieuwe relatie</h2><button type="button" class="klantpopup-sluit" aria-label="Sluiten">×</button></div>' +
       '<div class="melding melding-fout" hidden></div>' +
       '<div class="fgrid">' +
+      '<label class="f breed adreszoek-label">Zoek bedrijf of adres (Google Maps)<input type="search" data-adres-zoek="klant" placeholder="Typ bedrijfsnaam of adres…"></label>' +
       '<label class="f breed">Bedrijfsnaam<input type="text" name="naam" required maxlength="120"></label>' +
       '<label class="f breed">Adres (straat en huisnummer)<input type="text" name="adres" maxlength="300"></label>' +
       '<label class="f">Postcode<input type="text" name="postcode" maxlength="12"></label>' +
@@ -581,10 +582,16 @@ window.openKlantPopup = function (naamVooraf) {
       '<div class="knoppenrij"><button type="submit" class="btn primary">Relatie aanmaken</button><button type="button" class="btn ghost klantpopup-annuleer">Annuleren</button></div>' +
       '</form>';
     document.body.appendChild(dlg);
+    if (window.initAdresZoek) window.initAdresZoek(dlg);
     const form = dlg.querySelector('form');
     const fout = dlg.querySelector('.melding-fout');
     const naam = form.elements.naam;
     naam.value = naamVooraf || '';
+    const zoekVeld = dlg.querySelector('[data-adres-zoek]');
+    if (zoekVeld && naamVooraf) {
+      zoekVeld.value = naamVooraf;
+      setTimeout(() => zoekVeld.dispatchEvent(new Event('input', { bubbles: true })), 60);
+    }
     // Taal volgt het land (aan te passen).
     form.elements.land.addEventListener('change', () => {
       const l = form.elements.land.value;
@@ -621,7 +628,7 @@ window.openKlantPopup = function (naamVooraf) {
       }
     });
     dlg.showModal();
-    setTimeout(() => (naam.value ? form.elements.adres : naam).focus(), 30);
+    setTimeout(() => (naam.value ? form.elements.adres : dlg.querySelector('[data-adres-zoek]') || naam).focus(), 30);
   });
 };
 document.addEventListener('click', async (e) => {
@@ -1251,3 +1258,123 @@ document.querySelectorAll('[data-bon-invoer]').forEach((i) => {
     if (doel) doel.textContent = i.files && i.files[0] ? 'Bon toegevoegd ✓' : '';
   });
 });
+
+// ---------------------------------------------------------------------------
+// Adres zoeken (V25). Op invoervelden met data-adres-zoek:
+//  - "klant": zoekveld voor een relatie; na een keuze worden adres, postcode,
+//    plaats, land (en telefoon/naam als die nog leeg zijn) in hetzelfde
+//    formulier ingevuld.
+//  - "regel": laad-/losadres; de keuze komt als één regel in het veld zelf.
+// De app zoekt via Google Maps (of OpenRouteService) op de server.
+// ---------------------------------------------------------------------------
+window.initAdresZoek = function (root) {
+  (root || document).querySelectorAll('input[data-adres-zoek]:not([data-adres-klaar])').forEach((invoer) => {
+    if (invoer.closest('template')) return;
+    invoer.setAttribute('data-adres-klaar', '1');
+    invoer.setAttribute('autocomplete', 'off');
+    const modus = invoer.getAttribute('data-adres-zoek');
+    const wrap = document.createElement('div');
+    wrap.className = 'adreszoek';
+    invoer.parentNode.insertBefore(wrap, invoer);
+    wrap.appendChild(invoer);
+    const lijst = document.createElement('div');
+    lijst.className = 'adreszoek-lijst';
+    lijst.hidden = true;
+    wrap.appendChild(lijst);
+    let sessie = '';
+    let timer = null;
+    let laatste = '';
+    let items = [];
+    let actief = -1;
+    const nieuweSessie = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+    const esc = (t) => String(t || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const sluit = () => { lijst.hidden = true; actief = -1; };
+    function toon(html) { lijst.innerHTML = html; lijst.hidden = false; }
+    async function zoek(q) {
+      if (!sessie) sessie = nieuweSessie();
+      laatste = q;
+      try {
+        const r = await fetch('/adres/zoek?q=' + encodeURIComponent(q) + '&s=' + encodeURIComponent(sessie), { credentials: 'same-origin' });
+        const j = await r.json().catch(() => ({}));
+        if (q !== laatste) return;
+        if (j.actief === false) return toon('<div class="adreszoek-leeg">Adres zoeken is nog niet ingesteld.</div>');
+        if (!r.ok) return toon('<div class="adreszoek-leeg">' + esc(j.fout || 'Zoeken lukt nu niet.') + '</div>');
+        items = j.resultaten || [];
+        actief = -1;
+        if (!items.length) return toon('<div class="adreszoek-leeg">Niets gevonden.</div>');
+        toon(
+          items
+            .map((it, i) => '<div class="adreszoek-item" data-i="' + i + '"><b>' + esc(it.titel) + '</b><small>' + esc(it.sub) + '</small></div>')
+            .join('') + (j.bron ? '<div class="adreszoek-bron">' + esc(j.bron) + '</div>' : '')
+        );
+      } catch (e) {
+        toon('<div class="adreszoek-leeg">Zoeken lukt nu niet.</div>');
+      }
+    }
+    function zet(form, naam, waarde, alleenAlsLeeg) {
+      if (!form || !waarde) return;
+      const veld = form.elements[naam];
+      if (!veld || veld.disabled) return;
+      if (alleenAlsLeeg && veld.value.trim()) return;
+      if (veld.tagName === 'SELECT') {
+        if ([...veld.options].some((o) => o.value === waarde)) veld.value = waarde;
+        else return;
+      } else veld.value = waarde;
+      veld.dispatchEvent(new Event('change', { bubbles: true }));
+      veld.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    async function kies(i) {
+      const it = items[i];
+      if (!it) return;
+      sluit();
+      const vorig = invoer.value;
+      invoer.value = 'Ophalen…';
+      try {
+        const r = await fetch('/adres/details?id=' + encodeURIComponent(it.id) + '&s=' + encodeURIComponent(sessie), { credentials: 'same-origin' });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.fout || 'mislukt');
+        sessie = '';
+        if (modus === 'regel') {
+          invoer.value = d.regel || it.titel;
+        } else {
+          invoer.value = '';
+          const form = invoer.form || invoer.closest('form');
+          zet(form, 'naam', d.naam, true);
+          zet(form, 'adres', d.adres);
+          zet(form, 'postcode', d.postcode);
+          zet(form, 'plaats', d.plaats);
+          zet(form, 'land', d.land);
+          zet(form, 'telefoon', d.telefoon, true);
+          invoer.placeholder = 'Ingevuld: ' + [d.naam, d.adres, d.plaats].filter(Boolean).join(', ');
+        }
+      } catch (e) {
+        invoer.value = vorig;
+        toon('<div class="adreszoek-leeg">Adres ophalen lukt nu niet.</div>');
+      }
+    }
+    invoer.addEventListener('input', () => {
+      clearTimeout(timer);
+      const q = invoer.value.trim();
+      if (q.length < 3) return sluit();
+      timer = setTimeout(() => zoek(q), 280);
+    });
+    invoer.addEventListener('keydown', (e) => {
+      if (lijst.hidden || !items.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        actief = e.key === 'ArrowDown' ? Math.min(items.length - 1, actief + 1) : Math.max(0, actief - 1);
+        lijst.querySelectorAll('.adreszoek-item').forEach((el) => el.classList.toggle('actief', Number(el.dataset.i) === actief));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        kies(actief >= 0 ? actief : 0);
+      } else if (e.key === 'Escape') sluit();
+    });
+    lijst.addEventListener('mousedown', (e) => {
+      const el = e.target.closest('.adreszoek-item');
+      e.preventDefault();
+      if (el) kies(Number(el.dataset.i));
+    });
+    invoer.addEventListener('blur', () => setTimeout(sluit, 150));
+  });
+};
+document.addEventListener('DOMContentLoaded', () => window.initAdresZoek(document));

@@ -406,8 +406,8 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
       <label class="f breed">Omschrijving (bijv. lading of route)
         <input type="text" name="naam" value="${e(rit.naam || '')}" maxlength="200" placeholder="Bijv. 33 pallets Rotterdam – Milaan">
       </label>
-      <label class="f">Van<input type="text" name="ophaal_adres" value="${e(rit.ophaal_adres || '')}" maxlength="200" placeholder="Laadadres of plaats"></label>
-      <label class="f">Naar<input type="text" name="aflever_adres" value="${e(rit.aflever_adres || '')}" maxlength="200" placeholder="Losadres of plaats"></label>
+      <label class="f">Van<input type="text" name="ophaal_adres" value="${e(rit.ophaal_adres || '')}" maxlength="200" placeholder="Laadadres of plaats" data-adres-zoek="regel"></label>
+      <label class="f">Naar<input type="text" name="aflever_adres" value="${e(rit.aflever_adres || '')}" maxlength="200" placeholder="Losadres of plaats" data-adres-zoek="regel"></label>
       <label class="f" data-alleen="vast regie">Referentie klant (opdrachtnummer)<input type="text" name="referentie" value="${e(rit.referentie || '')}" maxlength="100"></label>
       <label class="f">Startdatum<input type="date" name="datum" value="${e(rit.datum || huidigeDatum())}" required></label>
       <label class="f breed">Instructies voor de chauffeur (optioneel)
@@ -539,8 +539,8 @@ function pagRit(gebruiker, rit, url, h) {
         .join('')}</select></label>
       <label class="f">Referentie klant<input type="text" name="referentie" maxlength="100" value="${e(z.referentie || '')}"></label>
       <label class="f">Vaste prijs excl. btw (€)<input type="text" inputmode="decimal" name="prijs" required value="${z.prijs != null ? String(z.prijs).replace('.', ',') : ''}" placeholder="0,00"></label>
-      <label class="f">Laadadres<input type="text" name="laad_adres" maxlength="200" value="${e(z.laad_adres || '')}"></label>
-      <label class="f">Losadres<input type="text" name="los_adres" maxlength="200" value="${e(z.los_adres || '')}"></label>
+      <label class="f">Laadadres<input type="text" name="laad_adres" maxlength="200" value="${e(z.laad_adres || '')}" data-adres-zoek="regel" placeholder="Zoek bedrijf of adres"></label>
+      <label class="f">Losadres<input type="text" name="los_adres" maxlength="200" value="${e(z.los_adres || '')}" data-adres-zoek="regel" placeholder="Zoek bedrijf of adres"></label>
       <label class="f">Omschrijving (lading)<input type="text" name="omschrijving" maxlength="200" value="${e(z.omschrijving || '')}" placeholder="Bijv. 4 pallets machineonderdelen"></label>
       <label class="f">Pallets (optioneel)<input type="text" inputmode="decimal" name="pallets" value="${z.pallets != null ? String(z.pallets).replace('.', ',') : ''}"></label>
     </div>`;

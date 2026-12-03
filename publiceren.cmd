@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V24: relatiepagina opnieuw opgebouwd, contactpersonen, nieuwe relatie via pop-up"
+set "OMSCHRIJVING=Transport Manager V25: adres zoeken via Google Maps (relaties, laad- en losadressen); fix opstart lege database"
 
 echo.
 echo ============================================

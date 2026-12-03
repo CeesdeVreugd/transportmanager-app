@@ -1301,3 +1301,15 @@ dialog.klantpopup form { padding: 20px 22px; display: flex; flex-direction: colu
 dialog.klantpopup .melding[hidden] { display: none !important; }
 @media (max-width: 600px) { dialog.klantpopup form { padding: 16px; } }
 [data-tarief-veld][hidden] { display: none !important; }
+/* Adres zoeken (V25) */
+.adreszoek { position: relative; width: 100%; }
+.adreszoek > input { width: 100%; }
+.adreszoek-lijst { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 60; background: #fff; border: 1px solid #D5DAE8; border-radius: 12px; box-shadow: 0 14px 34px rgba(10, 10, 80, .16); max-height: 320px; overflow: auto; padding: 4px; }
+.adreszoek-lijst[hidden] { display: none; }
+.adreszoek-item { display: flex; flex-direction: column; gap: 1px; padding: 9px 11px; border-radius: 8px; cursor: pointer; }
+.adreszoek-item b { font-weight: 500; color: var(--ink); font-size: 14.5px; }
+.adreszoek-item small { color: var(--muted); font-size: 12.5px; }
+.adreszoek-item:hover, .adreszoek-item.actief { background: var(--accent-soft); }
+.adreszoek-leeg { padding: 10px 12px; color: var(--muted); font-size: 13.5px; }
+.adreszoek-bron { padding: 4px 11px 6px; text-align: right; font-size: 11px; color: #9AA0BC; }
+.adreszoek-label input[type="search"] { background: #F6F8FF; }

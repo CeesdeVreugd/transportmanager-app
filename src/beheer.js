@@ -1,5 +1,6 @@
 // Beheer (gebruikers, rechten per functierol, instellingen, logboek), Mijn
 // account, het menu op de telefoon en zoeken — opgebouwd zoals WorkPortal.
+import { adresZoekenActief, adresBron } from './adres.js';
 import fs from 'node:fs';
 import db, { DB_PATH, appInstelling, zetAppInstelling, nieuweId, hashWachtwoord } from './db.js';
 import { randomBytes } from 'node:crypto';
@@ -379,6 +380,7 @@ ${flashUitUrl(url)}
       <dt>E-mail</dt><dd>${badge(!!methode, e(methode || ''), 'Niet ingesteld – codes in containerlog')}</dd>
       <dt>Pushmeldingen</dt><dd>${badge(pushVapidGeconfigureerd(), 'Ingesteld', 'Niet ingesteld (VAPID-sleutels)')}</dd>
       <dt>Routeberekening</dt><dd>${badge(routeBerekeningActief(), 'Ingesteld', 'Niet ingesteld (ORS_API_KEY)')}</dd>
+      <dt>Adres zoeken</dt><dd>${badge(adresZoekenActief(), adresBron(), 'Niet ingesteld (GOOGLE_MAPS_API_KEY of ORS_API_KEY)')}</dd>
       <dt>OneDrive-back-ups</dt><dd>${badge(oneDriveGekoppeld(), 'Gekoppeld', oneDriveGeconfigureerd() ? 'Niet gekoppeld' : 'Niet ingesteld')}</dd>
       <dt>Database</dt><dd>${(dbGrootte / 1024 / 1024).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} MB</dd>
       <dt>Laatste back-ups</dt><dd style="font-weight:400">${backups.map((b) => e(b.bestandsnaam)).join('<br>') || 'Nog geen (elke 24 uur automatisch)'}</dd>

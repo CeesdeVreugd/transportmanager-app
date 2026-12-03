@@ -39,6 +39,8 @@ services:
       VAPID_CONTACT_EMAIL: ${VAPID_CONTACT_EMAIL:-}
       # Automatische routeberekening, kaart en volgorde-optimalisatie (OpenRouteService)
       ORS_API_KEY: ${ORS_API_KEY:-}
+      # Adres zoeken op bedrijfsnaam via Google Maps (Places API New); zonder sleutel: OpenRouteService
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
       # Alternatief voor mail als GRAPH_* leeg is (Resend)
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_AFZENDER: ${RESEND_AFZENDER:-}

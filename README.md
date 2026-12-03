@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 24 (24.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 25 (25.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V24.zip
-└── transportmanager-app-V24\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V25.zip
+└── transportmanager-app-V25\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,21 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Adres zoeken (V25)
+
+- Op de relatiepagina en in het pop-upvenster "Nieuwe relatie" staat een
+  zoekveld: typ een bedrijfsnaam of adres, klik een suggestie aan en adres,
+  postcode, plaats, land (en telefoon/naam als die leeg zijn) worden ingevuld.
+- Ook de laad- en losadressen (Van/Naar bij een rit, Laad-/Losadres bij een
+  zending) zoeken mee; de keuze komt als één regel in het veld.
+- Bron: **Google Maps** (Places API New) als `GOOGLE_MAPS_API_KEY` is
+  ingesteld, anders OpenRouteService (`ORS_API_KEY`). De sleutel blijft op de
+  server (`src/adres.js`, routes `/adres/zoek` en `/adres/details`).
+- Google-sleutel: Google Cloud Console → project → "Places API (New)"
+  inschakelen → Inloggegevens → API-sleutel maken → beperken tot Places API
+  (New). Zet hem in Portainer als `GOOGLE_MAPS_API_KEY` en doe Update the stack.
+- Beheer → Instellingen toont welke bron actief is.
 
 ## Relaties (V24)
 

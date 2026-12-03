@@ -9,6 +9,7 @@ import { huidigeGebruiker, sessieStatus, behandelInloggen, meldAlleApparatenAf, 
 import { kan, vereisteVoorPad, synchroniseerRolKolom, laadRechten, LEZEN, BEWERKEN, BEHEER } from './rechten.js';
 import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
 import { behandelRitten, ritOpbrengst } from './ritten.js';
+import { behandelAdres } from './adres.js';
 import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
@@ -1897,6 +1898,8 @@ const server = http.createServer(async (req, res) => {
 
     // ---- Facturatie (zie src/facturatie.js) ----
     if (await behandelFacturatie(req, res, url, gebruiker, { leesFormulier, stuurHtml, stuurJson, redirect, layout, opdrachtFactuurInfo, ritSegmenten, herberekenRit })) return;
+    // ---- Adres zoeken (Google Maps / OpenRouteService), zie src/adres.js ----
+    if (await behandelAdres(req, res, url, gebruiker, { stuurJson })) return;
     // ---- Ritten (zie src/ritten.js) ----
     if (
       await behandelRitten(req, res, url, gebruiker, {

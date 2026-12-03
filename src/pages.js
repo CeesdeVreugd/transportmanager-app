@@ -612,6 +612,7 @@ ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
   <section class="card">
     <h2>Bedrijfsgegevens</h2>
     <div class="fgrid">
+      ${bewerkbaar ? '<label class="f breed adreszoek-label">Zoek bedrijf of adres (Google Maps)<input type="search" data-adres-zoek="klant" placeholder="Typ bedrijfsnaam of adres en kies het juiste adres…"></label>' : ''}
       <label class="f">Bedrijfsnaam<input type="text" name="naam" value="${v('naam')}" required maxlength="120"${dis}></label>
       <label class="f">Soort relatie<select name="type"${dis}>${kies(
         [
