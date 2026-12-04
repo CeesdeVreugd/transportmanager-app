@@ -27,7 +27,7 @@ import { logActie } from './inloggen.js';
 import { stuurPushNaarGebruiker } from './push.js';
 import { verstuurMailMetBijlagen, mailIngesteld, zakelijkeMailHtml } from './mail.js';
 import { TALEN, taalCode, tekst, datumT } from './talen.js';
-import { regieSoort } from './ritten.js';
+import { regieSoort, DOC_SOORTEN } from './ritten.js';
 import { maakFactuurPdf, maakFactuurUbl, berekenTotalen, BTW, euro, rond } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
 import branding from './branding.js';
@@ -281,58 +281,114 @@ function regelBedrag(regels) {
   return r2(regels.reduce((s, r) => s + r2(r.aantal * r.prijs), 0));
 }
 
-// Wat er per klant klaarstaat (vrijgegeven, nog niet op een factuur).
-function klaarPerKlant(h) {
+// Klaar om te factureren, per klant uitgesplitst in de facturen die er
+// komen (V32): elke rit een eigen factuur, elke groupage-zending een eigen
+// factuur, en losse dagen (uren zonder rit) samen één verzamelfactuur.
+function klaarItems(h) {
+  const klanten = new Map(db.prepare('SELECT * FROM klanten').all().map((k) => [k.id, k]));
   const perKlant = new Map();
+  const groep = (id) => {
+    const sleutel = id || '';
+    if (!perKlant.has(sleutel)) perKlant.set(sleutel, { klant_id: id || null, klant_naam: klanten.get(id)?.naam || 'Zonder klant', items: [], verzamel: null });
+    return perKlant.get(sleutel);
+  };
+  const docTelling = (ritId, zendingId = null) =>
+    db
+      .prepare(`SELECT soort, COUNT(*) AS n FROM rit_documenten WHERE rit_id = ? ${zendingId ? 'AND (zending_id = ? OR zending_id IS NULL)' : ''} GROUP BY soort`)
+      .all(...(zendingId ? [ritId, zendingId] : [ritId]));
   const ritten = db
     .prepare(
-      `SELECT r.*, k.naam AS klant_naam FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
-       WHERE r.factuur_status = 'vrijgegeven' AND r.status = 'afgerond' AND COALESCE(r.prijs_type, '') != 'groupage' ORDER BY r.datum`
+      `SELECT * FROM ritten WHERE factuur_status = 'vrijgegeven' AND status = 'afgerond' AND factuur_id IS NULL
+       AND COALESCE(prijs_type, '') != 'groupage' ORDER BY datum, ritnummer`
     )
     .all();
-  const opdrachten = db
-    .prepare(
-      `SELECT o.id, o.klant_id, k.naam AS klant_naam FROM opdrachten o LEFT JOIN klanten k ON k.id = o.klant_id
-       WHERE o.factuur_status = 'vrijgegeven' AND o.status = 'afgerond' AND o.rit_id IS NULL`
-    )
-    .all();
-  const groep = (id, naam) => {
-    if (!perKlant.has(id || '')) perKlant.set(id || '', { klant_id: id, klant_naam: naam || 'Zonder klant', ritten: 0, opdrachten: 0, bedrag: 0, zonderPrijs: 0, perRit: 0, verzamel: 0 });
-    return perKlant.get(id || '');
-  };
-  const klanten = new Map(db.prepare('SELECT * FROM klanten').all().map((k) => [k.id, k]));
   for (const r of ritten) {
-    const g = groep(r.klant_id, r.klant_naam);
-    g.ritten++;
-    if (r.soort === 'registratie') g.perRit++;
-    else g.verzamel = 1;
-    const regels = ritRegels(r, klanten.get(r.klant_id), h);
-    g.bedrag += regelBedrag(regels);
-    if (regels.some((x) => !x.prijs || !x.aantal)) g.zonderPrijs++;
+    const klant = klanten.get(r.klant_id);
+    const regels = ritRegels(r, klant, h);
+    const g = groep(r.klant_id);
+    const item = {
+      soort: r.soort === 'registratie' ? 'rit' : 'oudeRit',
+      titel: `Rit ${r.ritnummer}`,
+      link: r.soort === 'registratie' ? `/rit/${r.id}` : '',
+      rit_id: r.id,
+      datum: r.datum,
+      afgerond: r.afgerond_op,
+      referentie: r.referentie,
+      traject: [plaatsUitAdres(r.ophaal_adres), plaatsUitAdres(r.aflever_adres)].filter(Boolean).join(' → '),
+      prijsSoort: r.prijs_type === 'regie' ? `Regie (${({ uur: 'per uur', uur_km: 'per uur + km', km: 'per km', pallet: 'per pallet' })[regieSoort(r)] || 'per uur'})` : 'Vast bedrag',
+      docs: r.soort === 'registratie' ? docTelling(r.id) : [],
+      regels,
+      bedrag: regelBedrag(regels),
+      zonderPrijs: regels.some((x) => !x.prijs || !x.aantal),
+    };
+    if (item.soort === 'oudeRit') {
+      g.verzamel ||= { items: [], regels: [] };
+      g.verzamel.items.push(item);
+      g.verzamel.regels.push(...regels);
+    } else g.items.push(item);
   }
-  // Groupage: elke vrijgegeven zending telt als een eigen factuur bij de klant van de zending.
   const zendingen = db
     .prepare(
-      `SELECT z.klant_id, z.prijs, k.naam AS klant_naam FROM rit_zendingen z JOIN ritten r ON r.id = z.rit_id LEFT JOIN klanten k ON k.id = z.klant_id
-       WHERE z.factuur_status = 'vrijgegeven' AND z.factuur_id IS NULL AND r.status = 'afgerond'`
+      `SELECT z.*, r.ritnummer, r.datum, r.id AS rit_id FROM rit_zendingen z JOIN ritten r ON r.id = z.rit_id
+       WHERE z.factuur_status = 'vrijgegeven' AND z.factuur_id IS NULL AND r.status = 'afgerond' ORDER BY r.datum, r.ritnummer, z.volgorde`
     )
     .all();
   for (const z of zendingen) {
-    const g = groep(z.klant_id, z.klant_naam);
-    g.ritten++;
-    g.perRit++;
-    g.bedrag += r2(z.prijs || 0);
-    if (!(z.prijs > 0)) g.zonderPrijs++;
+    const bedrag = r2(z.prijs || 0);
+    groep(z.klant_id).items.push({
+      soort: 'zending',
+      zending_id: z.id,
+      titel: `Rit ${z.ritnummer} · zending`,
+      link: `/rit/${z.rit_id}#zendingen`,
+      rit_id: z.rit_id,
+      datum: z.datum,
+      referentie: z.referentie,
+      traject: [plaatsUitAdres(z.laad_adres), plaatsUitAdres(z.los_adres)].filter(Boolean).join(' → '),
+      prijsSoort: 'Groupage, vaste prijs',
+      docs: docTelling(z.rit_id, z.id),
+      regels: [{ datum: z.datum, omschrijving: `Zending${z.omschrijving ? ` – ${z.omschrijving}` : ''}`, aantal: 1, eenheid: 'zending', prijs: bedrag }],
+      bedrag,
+      zonderPrijs: !(bedrag > 0),
+    });
   }
+  const opdrachten = db
+    .prepare(
+      `SELECT o.id, o.klant_id FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id
+       WHERE o.factuur_status = 'vrijgegeven' AND o.status = 'afgerond' AND o.rit_id IS NULL AND o.factuur_id IS NULL ORDER BY w.datum`
+    )
+    .all();
   for (const o of opdrachten) {
-    const g = groep(o.klant_id, o.klant_naam);
-    g.opdrachten++;
-    g.verzamel = 1;
-    const regels = opdrachtRegels(h.opdrachtFactuurInfo(o.id), klanten.get(o.klant_id));
-    g.bedrag += regelBedrag(regels);
-    if (regels.some((r) => !r.prijs)) g.zonderPrijs++;
+    const info = h.opdrachtFactuurInfo(o.id);
+    if (!info) continue;
+    const regels = opdrachtRegels(info, klanten.get(o.klant_id));
+    const g = groep(o.klant_id);
+    g.verzamel ||= { items: [], regels: [] };
+    g.verzamel.items.push({
+      soort: 'dag',
+      datum: info.datum,
+      chauffeur: info.chauffeur_naam,
+      traject: [info.start_plaats, info.eind_plaats].filter(Boolean).join(' → '),
+      uren: info.uren,
+      km: info.km,
+      tarief: info.tarief ? info.tarief.naam : '',
+      regels,
+      bedrag: regelBedrag(regels),
+      zonderPrijs: regels.some((x) => !x.prijs),
+    });
+    g.verzamel.regels.push(...regels);
   }
-  return [...perKlant.values()].map((g) => ({ ...g, bedrag: r2(g.bedrag) })).sort((a, b) => a.klant_naam.localeCompare(b.klant_naam));
+  return [...perKlant.values()]
+    .map((g) => {
+      const v = g.verzamel;
+      if (v) {
+        v.bedrag = regelBedrag(v.regels);
+        v.zonderPrijs = v.items.filter((x) => x.zonderPrijs).length;
+      }
+      const facturen = g.items.length + (v ? 1 : 0);
+      const bedrag = r2(g.items.reduce((t, x) => t + x.bedrag, 0) + (v ? v.bedrag : 0));
+      return { ...g, facturen, bedrag, zonderPrijs: g.items.filter((x) => x.zonderPrijs).length + (v ? v.zonderPrijs : 0) };
+    })
+    .sort((a, b) => a.klant_naam.localeCompare(b.klant_naam));
 }
 
 // ---------------------------------------------------------------- factuur opslaan
@@ -456,7 +512,7 @@ function factuurVoorZending(z, klant, gebruiker) {
   log(id, gebruiker, 'Concept gemaakt', `Rit ${rit.ritnummer}, zending ${klant.naam}`);
   return id;
 }
-function factuurVanVrijgegeven(klantId, gebruiker, h, { alleenRitId = null } = {}) {
+function factuurVanVrijgegeven(klantId, gebruiker, h, { alleenRitId = null, alleenVerzamel = false, alleenZendingId = null } = {}) {
   const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantId);
   if (!klant) throw new Error('Klant niet gevonden.');
   let ritten = db
@@ -471,8 +527,12 @@ function factuurVanVrijgegeven(klantId, gebruiker, h, { alleenRitId = null } = {
   let opdrachten = db.prepare("SELECT id FROM opdrachten WHERE klant_id = ? AND factuur_status = 'vrijgegeven' AND status = 'afgerond' AND rit_id IS NULL").all(klantId);
   if (alleenRitId) {
     ritten = ritten.filter((r) => r.id === alleenRitId && r.soort === 'registratie');
-    zendingen = zendingen.filter((z) => z.rit_id === alleenRitId);
+    zendingen = zendingen.filter((z) => z.rit_id === alleenRitId && (!alleenZendingId || z.id === alleenZendingId));
     opdrachten = [];
+  }
+  if (alleenVerzamel) {
+    ritten = ritten.filter((r) => r.soort !== 'registratie');
+    zendingen = [];
   }
   if (!ritten.length && !opdrachten.length && !zendingen.length) throw new Error(alleenRitId ? 'Deze rit staat niet (meer) klaar voor facturatie.' : 'Er staat voor deze klant niets klaar om te factureren.');
   const perRit = ritten.filter((r) => r.soort === 'registratie');
@@ -737,19 +797,91 @@ async function stuurNaarReeleezee(f, gebruiker) {
 }
 
 // ---------------------------------------------------------------- pagina's
+const DOC_NAAM = Object.fromEntries(DOC_SOORTEN);
+function getalNl(n, dec = 2) {
+  return Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 0, maximumFractionDigits: dec });
+}
+function regelsTabelHtml(regels) {
+  return `<div class="tablewrap"><table class="table klaar-regels"><thead><tr><th>Datum</th><th>Omschrijving</th><th class="num">Aantal</th><th class="num">Prijs</th><th class="num">Bedrag</th></tr></thead><tbody>${regels
+    .map((r) => {
+      const [eerste, ...rest] = String(r.omschrijving || '').split('\n');
+      return `<tr><td class="nowrap">${datumNl(r.datum)}</td><td>${e(eerste)}${rest.length ? `<br><span class="muted small">${rest.map(e).join('<br>')}</span>` : ''}</td>
+      <td class="num nowrap">${getalNl(r.aantal)} ${e(r.eenheid || '')}</td><td class="num nowrap${r.prijs ? '' : ' fout-tekst'}">${r.prijs ? euro(r.prijs) : 'geen prijs'}</td><td class="num nowrap">${euro(r2(r.aantal * r.prijs))}</td></tr>`;
+    })
+    .join('')}</tbody></table></div>`;
+}
+function klaarItemHtml(x, magMaken, klantId) {
+  const docs = x.docs && x.docs.length
+    ? x.docs.map((d) => `<span class="badge b-ok">${e(DOC_NAAM[d.soort] || d.soort)}${d.n > 1 ? ` ×${d.n}` : ''}</span>`).join(' ')
+    : x.soort === 'oudeRit' ? '' : '<span class="badge b-warn">geen documenten</span>';
+  const kop = x.link ? `<a href="${e(x.link)}"><b>${e(x.titel)}</b></a>` : `<b>${e(x.titel)}</b>`;
+  const knop = magMaken
+    ? `<form method="post" action="/facturatie/maken-rit" class="inline-form"><input type="hidden" name="rit_id" value="${e(x.rit_id)}"><input type="hidden" name="klant_id" value="${e(klantId || '')}"><input type="hidden" name="terug" value="klaar">${x.zending_id ? `<input type="hidden" name="zending_id" value="${e(x.zending_id)}">` : ''}<button class="btn primary sm"${x.zonderPrijs ? ' data-confirm="Op deze factuur staat een regel zonder prijs of aantal. Toch een concept maken?"' : ''}>${icoon('plus')}Factuur maken</button></form>`
+    : '';
+  return `<div class="klaar-item">
+  <div class="klaar-info">
+    <div class="klaar-titel">${kop} <span class="muted">· ${datumNl(x.datum)}</span>${x.zonderPrijs ? ' <span class="badge b-warn">prijs ontbreekt</span>' : ''}</div>
+    <div class="small">${[x.traject ? e(x.traject) : '', e(x.prijsSoort), x.referentie ? `Uw ref.: <b>${e(x.referentie)}</b>` : '<span class="muted">geen referentie</span>'].filter(Boolean).join(' · ')}</div>
+    ${docs ? `<div class="klaar-docs">${docs}</div>` : ''}
+  </div>
+  <div class="klaar-bedrag">${euro(x.bedrag)}</div>
+  <div class="klaar-knop">${knop}</div>
+  <details class="klaar-detail"><summary>Factuurregels (${x.regels.length})</summary>${regelsTabelHtml(x.regels)}</details>
+</div>`;
+}
+function klaarVerzamelHtml(v, magMaken, klantId) {
+  const dagen = v.items.filter((x) => x.soort === 'dag');
+  const oud = v.items.filter((x) => x.soort === 'oudeRit');
+  const omschr = [dagen.length ? `${dagen.length} ${dagen.length === 1 ? 'dag' : 'dagen'} uren zonder rit` : '', oud.length ? `${oud.length} oude ${oud.length === 1 ? 'rit' : 'ritten'} (van vóór de ritregistratie)` : '']
+    .filter(Boolean)
+    .join(' + ');
+  const dagTabel = dagen.length
+    ? `<div class="tablewrap"><table class="table klaar-regels"><thead><tr><th>Datum</th><th>Chauffeur</th><th>Traject</th><th class="num">Uren</th><th class="num">Km</th><th>Tariefafspraak</th><th class="num">Bedrag</th></tr></thead><tbody>${dagen
+        .map(
+          (d) => `<tr><td class="nowrap">${datumNl(d.datum)}</td><td>${e(d.chauffeur || '')}</td><td>${e(d.traject || '—')}</td><td class="num">${getalNl(d.uren)}</td><td class="num">${getalNl(d.km, 0)}</td>
+      <td>${d.tarief ? e(d.tarief) : '<span class="fout-tekst">geen tariefafspraak</span>'}</td><td class="num nowrap">${euro(d.bedrag)}</td></tr>`
+        )
+        .join('')}</tbody></table></div>`
+    : '';
+  const knop = magMaken && klantId
+    ? `<form method="post" action="/facturatie/maken-verzamel" class="inline-form"><input type="hidden" name="klant_id" value="${e(klantId)}"><button class="btn primary sm"${v.zonderPrijs ? ' data-confirm="Op deze verzamelfactuur staan regels zonder prijs. Toch een concept maken?"' : ''}>${icoon('plus')}Verzamelfactuur maken</button></form>`
+    : '';
+  return `<div class="klaar-item">
+  <div class="klaar-info">
+    <div class="klaar-titel"><b>Verzamelfactuur</b>${v.zonderPrijs ? ` <span class="badge b-warn">${v.zonderPrijs} zonder prijs</span>` : ''}</div>
+    <div class="small">${e(omschr)}</div>
+  </div>
+  <div class="klaar-bedrag">${euro(v.bedrag)}</div>
+  <div class="klaar-knop">${knop}</div>
+  <details class="klaar-detail"><summary>Dagen en factuurregels (${v.regels.length})</summary>${dagTabel}${regelsTabelHtml(v.regels)}</details>
+</div>`;
+}
+function klaarKlantHtml(g, magMaken) {
+  const alles = magMaken && g.klant_id && g.facturen > 1
+    ? `<form method="post" action="/facturatie/maken" class="inline-form"><input type="hidden" name="klant_id" value="${e(g.klant_id)}"><button class="btn sm">${icoon('plus')}Alle ${g.facturen} facturen maken</button></form>`
+    : '';
+  return `<section class="card klaar-klant">
+  <div class="card-head"><div><h2>${g.klant_id ? `<a href="/planner/klanten/${e(g.klant_id)}">${e(g.klant_naam)}</a>` : e(g.klant_naam)}</h2>
+    <div class="muted small">${g.facturen} ${g.facturen === 1 ? 'factuur' : 'facturen'} · ${euro(g.bedrag)} excl. btw</div></div>${alles}</div>
+  ${g.klant_id ? '' : '<div class="flash error">Koppel eerst een klant aan deze rit of dag; zonder klant kan er geen factuur gemaakt worden.</div>'}
+  ${g.items.map((x) => klaarItemHtml(x, magMaken && !!g.klant_id, g.klant_id)).join('')}
+  ${g.verzamel ? klaarVerzamelHtml(g.verzamel, magMaken, g.klant_id) : ''}
+</section>`;
+}
+
 function pagOverzicht(gebruiker, url, h) {
   const tab = url.searchParams.get('tab') || '';
-  const klaar = klaarPerKlant(h);
+  const klaar = klaarItems(h);
   const telling = Object.fromEntries(db.prepare('SELECT status, COUNT(*) AS n FROM facturen GROUP BY status').all().map((r) => [r.status, r.n]));
   const vandaag = huidigeDatum();
   const open = db.prepare("SELECT COALESCE(SUM(bedrag_incl), 0) AS b, COUNT(*) AS n FROM facturen WHERE status IN ('verstuurd', 'definitief') AND soort = 'factuur'").get();
   const vervallen = db
     .prepare("SELECT COALESCE(SUM(bedrag_incl), 0) AS b, COUNT(*) AS n FROM facturen WHERE status = 'verstuurd' AND soort = 'factuur' AND vervaldatum < ?")
     .get(vandaag);
-  const klaarBedrag = r2(klaar.reduce((s, g) => s + g.bedrag, 0));
+  const klaarBedrag = r2(klaar.reduce((t, g) => t + g.bedrag, 0));
   const actief = tab || (klaar.length ? 'klaar' : 'open');
   const subtabs = [
-    ['klaar', `Klaar om te factureren (${klaar.length})`],
+    ['klaar', `Klaar om te factureren (${klaar.reduce((t, g) => t + g.facturen, 0)})`],
     ['concept', `Concepten (${(telling.concept || 0) + (telling.ter_goedkeuring || 0)})`],
     ['open', `Open (${open.n + (telling.definitief ? db.prepare("SELECT COUNT(*) AS n FROM facturen WHERE status = 'definitief' AND soort = 'credit'").get().n : 0)})`],
     ['betaald', 'Betaald'],
@@ -759,23 +891,8 @@ function pagOverzicht(gebruiker, url, h) {
   let inhoud = '';
   if (actief === 'klaar') {
     inhoud = klaar.length
-      ? `<div class="card flush tablewrap"><table class="table">
-  <thead><tr><th>Klant</th><th class="num">Ritten</th><th class="num">Dagen uren</th><th class="num">Bedrag excl. btw</th><th></th></tr></thead>
-  <tbody>${klaar
-    .map(
-      (g) => `<tr><td><b>${e(g.klant_naam)}</b>${g.zonderPrijs ? ` <span class="badge b-warn">${g.zonderPrijs} zonder prijs</span>` : ''}</td>
-    <td class="num">${g.ritten}</td><td class="num">${g.opdrachten}</td><td class="num">${euro(g.bedrag)}</td>
-    <td class="knoppenrij">${
-      magMaken && g.klant_id
-        ? `<form method="post" action="/facturatie/maken" class="inline-form"><input type="hidden" name="klant_id" value="${e(g.klant_id)}"><button class="btn primary sm">${icoon('plus')}${
-            g.perRit + g.verzamel > 1 ? `${g.perRit + g.verzamel} facturen maken` : 'Factuur maken'
-          }</button></form>`
-        : g.klant_id
-          ? ''
-          : '<span class="muted small">Eerst een klant koppelen aan de rit/opdracht</span>'
-    }</td></tr>`
-    )
-    .join('')}</tbody></table></div>`
+      ? `<p class="muted small klaar-uitleg">Elke rit wordt een eigen factuur (bij groupage elke zending). Dagen die zonder rit zijn geregistreerd gaan per klant samen op één verzamelfactuur. Klik op <b>Factuurregels</b> om te zien wat er op de factuur komt.</p>
+${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
       : `<div class="card"><div class="empty">Er staat niets klaar. Zet een afgeronde rit klaar met de knop <b>Klaarzetten voor facturatie</b> op de rit (of in <a href="/rit?tab=afgerond">Ritten → Afgerond</a>).</div></div>`;
   } else {
     const filter =
@@ -818,7 +935,7 @@ function pagOverzicht(gebruiker, url, h) {
 ${tabs('facturen', gebruiker)}
 ${flash(url)}
 <div class="grid g4 kpis">
-  <a class="card kpi" href="/facturatie?tab=klaar"><div class="label">Klaar om te factureren</div><div class="value">${euro(klaarBedrag)}</div><div class="sub">${klaar.length} klant(en), excl. btw</div></a>
+  <a class="card kpi" href="/facturatie?tab=klaar"><div class="label">Klaar om te factureren</div><div class="value">${euro(klaarBedrag)}</div><div class="sub">${klaar.reduce((t, g) => t + g.facturen, 0)} factu(u)r(en) voor ${klaar.length} klant(en), excl. btw</div></a>
   <a class="card kpi" href="/facturatie?tab=concept"><div class="label">Concepten</div><div class="value">${(telling.concept || 0) + (telling.ter_goedkeuring || 0)}</div><div class="sub">${telling.ter_goedkeuring || 0} ter goedkeuring</div></a>
   <a class="card kpi" href="/facturatie?tab=open"><div class="label">Openstaand</div><div class="value">${euro(open.b)}</div><div class="sub">${open.n} factu(u)r(en), incl. btw</div></a>
   <a class="card kpi${vervallen.n ? ' kpi-let' : ''}" href="/facturatie?tab=open"><div class="label">Vervallen</div><div class="value">${euro(vervallen.b)}</div><div class="sub">${vervallen.n} over de vervaldatum</div></a>
@@ -1240,7 +1357,17 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       return terugNaar('/facturatie?tab=klaar', { fout: fout.message }), true;
     }
   }
-  // Factuur van één rit (knop op de ritpagina).
+  // Verzamelfactuur: losse dagen zonder rit (en oude ritten) van één klant.
+  if (pathname === '/facturatie/maken-verzamel' && methode === 'POST') {
+    const v = await h.leesFormulier(req);
+    try {
+      const ids = factuurVanVrijgegeven(String(v.klant_id || ''), gebruiker, h, { alleenVerzamel: true });
+      return h.redirect(res, `/facturatie/${ids[0]}`), true;
+    } catch (fout) {
+      return terugNaar('/facturatie?tab=klaar', { fout: fout.message }), true;
+    }
+  }
+  // Factuur van één rit (knop op de ritpagina of in Klaar om te factureren).
   if (pathname === '/facturatie/maken-rit' && methode === 'POST') {
     const v = await h.leesFormulier(req);
     const rit = db.prepare("SELECT id, klant_id, prijs_type FROM ritten WHERE id = ? AND soort = 'registratie'").get(String(v.rit_id || ''));
@@ -1248,13 +1375,18 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     try {
       let ids = [];
       if (rit.prijs_type === 'groupage') {
-        const klanten = db.prepare("SELECT DISTINCT klant_id FROM rit_zendingen WHERE rit_id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL AND klant_id IS NOT NULL").all(rit.id);
+        let klanten = db.prepare("SELECT DISTINCT klant_id FROM rit_zendingen WHERE rit_id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL AND klant_id IS NOT NULL").all(rit.id);
+        // Vanuit Klaar om te factureren: alleen deze ene zending.
+        const zendingId = v.zending_id ? String(v.zending_id) : null;
+        if (zendingId) klanten = klanten.filter((k) => k.klant_id === String(v.klant_id || ''));
         if (!klanten.length) throw new Error('Er staan geen zendingen van deze rit klaar voor facturatie.');
-        for (const k of klanten) ids.push(...factuurVanVrijgegeven(k.klant_id, gebruiker, h, { alleenRitId: rit.id }));
+        for (const k of klanten) ids.push(...factuurVanVrijgegeven(k.klant_id, gebruiker, h, { alleenRitId: rit.id, alleenZendingId: zendingId }));
       } else ids = factuurVanVrijgegeven(rit.klant_id, gebruiker, h, { alleenRitId: rit.id });
+      if (v.terug === 'klaar' && ids.length > 1) return terugNaar('/facturatie?tab=concept', { ok: `${ids.length} conceptfacturen gemaakt.` }), true;
       if (ids.length > 1) return terugNaar('/facturatie?tab=concept', { ok: `${ids.length} conceptfacturen gemaakt (één per zending).` }), true;
       return h.redirect(res, `/facturatie/${ids[0]}`), true;
     } catch (fout) {
+      if (v.terug === 'klaar') return terugNaar('/facturatie?tab=klaar', { fout: fout.message }), true;
       return h.redirect(res, `/rit/${rit.id}?fout=${encodeURIComponent(fout.message)}`), true;
     }
   }

@@ -17,7 +17,7 @@ export const MODULES = [
   ['mijnwerk', 'Mijn werk (ritregistratie, meldingen)'],
   ['ritbeheer', 'Ritten aanmaken, wijzigen & klaarzetten voor facturatie'],
   ['planning', 'Planning (vrijgeven voor facturatie)'],
-  ['overzichten', 'Weekoverzicht, financieel & prijscalculator'],
+  ['overzichten', 'Weekoverzicht & bedrijfsdashboard'],
   ['facturatie', 'Facturatie (verkoopfacturen & grootboek)'],
   ['wagenpark', 'Wagenpark (voertuigen & incidenten)'],
   ['relaties', 'Relaties (klanten & tarieven)'],
@@ -116,7 +116,7 @@ export function vereisteVoorPad(pathname, methode) {
   else if (/^\/planner\/(voertuigen|incidenten)(\/|$)/.test(pathname)) module = 'wagenpark';
   else if (/^\/planner\/(klanten|tarieven)(\/|$)/.test(pathname)) module = 'relaties';
   else if (/^\/planner\/chauffeurs(\/|$)/.test(pathname)) module = 'chauffeurs';
-  else if (/^\/planner\/(dashboard|week-uitdraai|financieel|prijscalculator|dagstaat)(\/|$|\.)/.test(pathname)) module = 'overzichten';
+  else if (/^\/planner\/(dashboard|week-uitdraai|financieel|dagstaat)(\/|$|\.)/.test(pathname)) module = 'overzichten';
   else if (pathname === '/planner' || pathname.startsWith('/planner/')) module = 'planning';
   // Vrijgeven voor facturatie: planning óf facturatie — de route controleert dat zelf.
   else if (pathname === '/facturatie/vrijgeven') return { module: null, niveau: LEZEN, eigenControle: true };

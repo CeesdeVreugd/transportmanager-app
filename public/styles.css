@@ -1420,3 +1420,25 @@ table.xls col.xls-rijnr { width: 44px; }
   .factuur-pdf-kaart .card-head .btn { display: inline-flex; }
   .factuur-pdf-kaart .card-head h2 { margin: 0; }
 }
+
+/* ---------- Klaar om te factureren: één regel per factuur (V32) ---------- */
+.klaar-uitleg { margin: 0 0 12px; }
+.klaar-klant { margin-bottom: 14px; }
+.klaar-klant .card-head { align-items: flex-start; }
+.klaar-klant h2 a { color: inherit; text-decoration: none; }
+.klaar-item { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line-2); }
+.klaar-info { min-width: 0; }
+.klaar-titel { margin-bottom: 2px; }
+.klaar-docs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.klaar-bedrag { font-weight: 700; white-space: nowrap; text-align: right; }
+.klaar-detail { grid-column: 1 / -1; }
+.klaar-detail summary { cursor: pointer; color: var(--basic); font-size: 13px; font-weight: 500; }
+.klaar-detail[open] summary { margin-bottom: 8px; }
+.klaar-regels { font-size: 13px; }
+.klaar-regels td, .klaar-regels th { padding: 6px 8px; vertical-align: top; }
+.fout-tekst { color: var(--bad); font-weight: 500; }
+@media (max-width: 700px) {
+  .klaar-item { grid-template-columns: 1fr auto; }
+  .klaar-knop { grid-column: 1 / -1; }
+  .klaar-knop .btn { width: 100%; justify-content: center; }
+}

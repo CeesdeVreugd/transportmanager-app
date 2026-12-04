@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 32 (32.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 33 (33.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V32.zip
-└── transportmanager-app-V32\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V33.zip
+└── transportmanager-app-V33\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,27 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Facturatie overzichtelijker, Financieel weg (V33)
+
+- **Klaar om te factureren** toont per klant elke factuur die er komt: elke
+  rit (en elke groupage-zending) een eigen regel met datum, traject, soort
+  prijs, uw referentie, de documenten (CMR, pakbon …) en het bedrag, met een
+  eigen knop **Factuur maken**. Onder **Factuurregels** zie je precies wat
+  er op de factuur komt. Dagen die zonder rit zijn geregistreerd gaan per
+  klant samen op één **Verzamelfactuur** (met per dag chauffeur, traject,
+  uren, km en tariefafspraak). "Alle n facturen maken" blijft per klant.
+- **Weekoverzicht**: de knop "Markeer gefactureerd" is weg (factureren gaat
+  via Facturatie). In de kolom Facturatie staat nu per opdrachtgever hoeveel
+  dagen op een factuur staan, klaar staan, nog niet klaargezet zijn of
+  buiten de app om als gefactureerd gemarkeerd zijn. Dat laatste kun je met
+  **Markering terugzetten** ongedaan maken; die dagen komen dan weer bij
+  Klaar om te factureren. Dagen op een rit krijgen hun bedrag nu van de rit
+  (vast bedrag naar rato van de uren, regie volgens het tarief van de rit).
+- **Prijscalculator** staat nu onder Planning (recht: module Planning).
+- **Financieel overzicht** verwijderd uit het menu; /planner/financieel
+  stuurt door naar Ritten → Afgerond. Het dashboard telt ritten niet meer
+  dubbel.
 
 ## Viewers (V32)
 

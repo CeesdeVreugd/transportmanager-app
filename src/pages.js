@@ -2316,6 +2316,25 @@ function weekoverzichtDagKaartenHtml(perDag = []) {
     .join('')}</div>`;
 }
 
+// Facturatiestand in het weekoverzicht (V32): alleen tonen, factureren gaat via Facturatie.
+const STAND = [
+  ['factuur', 'op factuur', 'badge-afgerond', '/facturatie?tab=alle'],
+  ['klaar', 'klaar voor facturatie', 'badge-onderweg', '/facturatie?tab=klaar'],
+  ['open', 'nog niet klaargezet', 'badge-gepland', '/rit?tab=afgerond'],
+  ['handmatig', 'buiten de app gemarkeerd', 'badge-geannuleerd', ''],
+];
+function standBadges(stand) {
+  if (!stand) return '';
+  const delen = STAND.filter(([k]) => stand[k]).map(
+    ([k, label, cls, link]) => (link ? `<a href="${link}" class="badge ${cls}" style="text-decoration:none">${stand[k]} ${label}</a>` : `<span class="badge ${cls}">${stand[k]} ${label}</span>`)
+  );
+  return `<div style="display:flex;flex-wrap:wrap;gap:4px">${delen.join('')}</div>`;
+}
+function standTekst(stand) {
+  if (!stand) return '';
+  return STAND.filter(([k]) => stand[k]).map(([k, label]) => `${stand[k]} ${label}`).join(', ');
+}
+
 export function pagWeekUitdraai({ overzicht, perDag = [], van, tot, klanten = [] }) {
   const totaalGeneraal = overzicht.reduce(
     (acc, k) => {
@@ -2344,12 +2363,11 @@ export function pagWeekUitdraai({ overzicht, perDag = [], van, tot, klanten = []
       <td>${formatEuro(a.bedrag)}</td>
       <td></td>
       <td></td>
-      <td>${a.aantalGefactureerd >= a.aantalWerkdagen ? 'Gefactureerd' : `${a.aantalGefactureerd}/${a.aantalWerkdagen}`}</td>
+      <td class="small">${standTekst(a.stand)}</td>
     </tr>`
                   )
                   .join('')
               : '';
-          const volledigGefactureerd = k.aantalGefactureerd >= k.aantalWerkdagen;
           const winst = k.winst != null ? k.winst : k.bedrag - (k.kosten || 0);
           return `<tr>
       <td><strong>${escapeHtml(k.klant_naam)}</strong></td>
@@ -2360,15 +2378,15 @@ export function pagWeekUitdraai({ overzicht, perDag = [], van, tot, klanten = []
       <td>${formatEuro(k.kosten || 0)}</td>
       <td style="color:${winst < 0 ? 'var(--kleur-gevaar, #c0392b)' : 'inherit'};"><strong>${formatEuro(winst)}</strong></td>
       <td>
-        ${
-          volledigGefactureerd
-            ? `<span class="badge badge-afgerond">Gefactureerd</span>`
-            : `<form method="post" action="/planner/week-uitdraai/gefactureerd" class="inline-form">
+        ${standBadges(k.stand)}${
+          k.stand && k.stand.handmatig
+            ? `<form method="post" action="/planner/week-uitdraai/terugzetten" class="inline-form" style="margin-top:6px">
                  <input type="hidden" name="klant_id" value="${escapeHtml(k.klant_id || '')}">
                  <input type="hidden" name="van" value="${escapeHtml(van)}">
                  <input type="hidden" name="tot" value="${escapeHtml(tot)}">
-                 <button type="submit" class="knop knop-klein knop-primair">Markeer gefactureerd (${k.aantalGefactureerd}/${k.aantalWerkdagen})</button>
+                 <button type="submit" class="knop knop-klein" data-confirm="De markering 'gefactureerd' van ${escapeHtml(k.klant_naam)} in deze periode terugzetten? De dagen komen weer bij Facturatie → Klaar om te factureren.">Markering terugzetten</button>
                </form>`
+            : ''
         }
       </td>
     </tr>${subrijen}`;
@@ -2381,7 +2399,7 @@ export function pagWeekUitdraai({ overzicht, perDag = [], van, tot, klanten = []
   <h1>Weekoverzicht</h1>
   <a href="/planner/week-uitdraai/csv?van=${encodeURIComponent(van)}&tot=${encodeURIComponent(tot)}" class="knop knop-primair">Exporteer als Excel/CSV</a>
 </div>
-<p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 1rem;">Gebaseerd op afgeronde werkdagen: uren, kilometers en pallets per opdrachtgever, berekend met de gekozen tariefafspraken. Losse ritten met een vaste klantprijs staan al in het <a href="/planner/financieel">financieel overzicht</a>.</p>
+<p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 1rem;">Gebaseerd op afgeronde werkdagen: uren, kilometers en pallets per opdrachtgever. Dagen op een rit krijgen hun bedrag van de rit (vast bedrag naar rato van de uren, regie volgens het tarief van de rit); losse dagen volgen de tariefafspraak. Factureren gaat via <a href="/facturatie">Facturatie</a>.</p>
 <div class="kaart">
   <form method="get" action="/planner/week-uitdraai" class="form-rij" style="max-width:none;align-items:flex-end;">
     <label>Van
@@ -2576,7 +2594,7 @@ export function pagDashboard({
   const aandachtItems = [];
   if (verliesRitten.length) {
     aandachtItems.push(
-      `<li><strong>${verliesRitten.length}</strong> ${verliesRitten.length === 1 ? 'verlies-rit' : 'verlies-ritten'} (klantprijs lager dan kostprijs) — <a href="/planner/financieel">bekijk financieel overzicht</a>.</li>`
+      `<li><strong>${verliesRitten.length}</strong> ${verliesRitten.length === 1 ? 'verlies-rit' : 'verlies-ritten'} (klantprijs lager dan kostprijs) — <a href="/rit?tab=alle">bekijk de ritten</a>.</li>`
     );
   }
   if (voertuigenMetAandacht.length) {
@@ -2668,7 +2686,7 @@ export function pagDashboard({
 <div class="kaart">
   <h2 style="margin-top:0;">Nog te factureren</h2>
   <p style="margin:0;font-size:1.4rem;font-weight:700;color:var(--kleur-primair);">${formatEuro(nogTeFactureren)}</p>
-  <p class="rit-meta" style="margin:0.35rem 0 0;">Som van alle afgeronde, nog niet als "gefactureerd" gemarkeerde ritten en werkdagen — zie <a href="/planner/financieel">Financieel</a> en <a href="/planner/week-uitdraai">Weekoverzicht</a>.</p>
+  <p class="rit-meta" style="margin:0.35rem 0 0;">Som van alle afgeronde ritten en werkdagen die nog niet op een factuur staan — zie <a href="/facturatie?tab=klaar">Facturatie</a> en <a href="/planner/week-uitdraai">Weekoverzicht</a>.</p>
 </div>
 
 <h2>Trend: omzet &amp; marge</h2>

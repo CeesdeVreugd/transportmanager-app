@@ -1179,7 +1179,7 @@ function huidigeWeekBereik() {
   return weekBereikVanDatum(vandaagIso());
 }
 
-function haalWeekUitdraai({ van, tot, alleenNietGefactureerd = false } = {}) {
+function haalWeekUitdraai({ van, tot, alleenNietGefactureerd = false, zonderRit = false } = {}) {
   let query = `
     SELECT o.*, w.datum AS datum, w.chauffeur_id AS chauffeur_id, g.naam AS chauffeur_naam,
             k.naam AS klant_naam, t.naam AS tarief_naam, t.type AS tarief_type,
@@ -1197,13 +1197,60 @@ function haalWeekUitdraai({ van, tot, alleenNietGefactureerd = false } = {}) {
     params.push(van, tot);
   }
   if (alleenNietGefactureerd) {
-    query += ' AND o.gefactureerd = 0';
+    query += ' AND o.gefactureerd = 0 AND o.factuur_id IS NULL';
   }
+  if (zonderRit) query += ' AND o.rit_id IS NULL';
   query += ' ORDER BY w.datum';
   const opdrachten = db.prepare(query).all(...params);
 
   const groepen = new Map();
+  // Delen van een rit (V14+): de opbrengst komt van de rit zelf (vast bedrag,
+  // regie of groupage), niet van een tariefafspraak. Per deel een aandeel.
+  const ritCache = new Map();
+  const ritInfo = (ritId) => {
+    if (!ritCache.has(ritId)) {
+      const rit = db.prepare('SELECT * FROM ritten WHERE id = ?').get(ritId);
+      if (!rit) ritCache.set(ritId, null);
+      else {
+        const segs = ritSegmenten(ritId);
+        const totaal = ritOpbrengst(rit, segs).bedrag || 0;
+        const minuten = segs.reduce((t, x) => t + (x.totalen.nettoMinuten || 0), 0);
+        const regie = rit.prijs_type === 'regie' && ['uur', 'uur_km', 'km'].includes(rit.regie_soort || 'uur');
+        const aandeel = new Map(
+          segs.map((x) => {
+            let b;
+            if (regie) {
+              const soort = rit.regie_soort || 'uur';
+              b = (soort !== 'km' ? x.uren * (Number(rit.uurtarief) || 0) : 0) + (soort !== 'uur' ? x.km * (Number(rit.km_tarief) || 0) : 0);
+            } else b = minuten > 0 ? (totaal * (x.totalen.nettoMinuten || 0)) / minuten : totaal / segs.length;
+            return [x.id, b];
+          })
+        );
+        const soortTekst = rit.prijs_type === 'groupage' ? 'groupage' : rit.prijs_type === 'regie' ? 'regie' : 'vast bedrag';
+        ritCache.set(ritId, { rit, aandeel, naam: `Rit ${rit.ritnummer} – ${soortTekst}` });
+      }
+    }
+    return ritCache.get(ritId);
+  };
+  // Waar staat dit deel in de facturatie?
+  const factuurStand = (o, ri) => {
+    if (ri) {
+      if (ri.rit.factuur_id) return 'factuur';
+      if (ri.rit.prijs_type === 'groupage') {
+        const z = db.prepare("SELECT SUM(factuur_id IS NOT NULL) AS f, SUM(factuur_status = 'vrijgegeven' AND factuur_id IS NULL) AS k, COUNT(*) AS n FROM rit_zendingen WHERE rit_id = ?").get(ri.rit.id);
+        if (z.n && z.f === z.n) return 'factuur';
+        if (z.n && z.k + z.f === z.n) return 'klaar';
+        return 'open';
+      }
+      return ri.rit.factuur_status === 'vrijgegeven' ? 'klaar' : 'open';
+    }
+    if (o.factuur_id) return 'factuur';
+    if (o.gefactureerd || o.factuur_status === 'gefactureerd') return 'handmatig';
+    if (o.factuur_status === 'vrijgegeven') return 'klaar';
+    return 'open';
+  };
   for (const o of opdrachten) {
+    const ri = o.rit_id ? ritInfo(o.rit_id) : null;
     const totalenOpdracht = berekenOpdrachtTotalen(o, haalDagregelsVoorOpdracht(o.id));
     const minuten = totalenOpdracht.nettoMinuten;
     const km = totalenOpdracht.kmTotaal != null ? totalenOpdracht.kmTotaal : 0;
@@ -1216,12 +1263,15 @@ function haalWeekUitdraai({ van, tot, alleenNietGefactureerd = false } = {}) {
       pallets = som.p;
       colli = som.c;
     }
-    const key = `${o.klant_id || 'geen'}|${o.tariefafspraak_id || 'geen'}`;
+    const key = ri ? `${o.klant_id || 'geen'}|rit:${o.rit_id}` : `${o.klant_id || 'geen'}|${o.tariefafspraak_id || 'geen'}`;
     if (!groepen.has(key)) {
       groepen.set(key, {
         klant_id: o.klant_id,
-        klant_naam: o.klant_naam || 'Onbekende opdrachtgever',
-        tarief_naam: o.tarief_naam,
+        klant_naam: o.klant_naam || (ri && ri.rit.prijs_type === 'groupage' ? 'Groupage (meerdere klanten)' : 'Onbekende opdrachtgever'),
+        tarief_naam: ri ? ri.naam : o.tarief_naam,
+        rit_id: ri ? ri.rit.id : null,
+        ritBedrag: ri ? 0 : null,
+        stand: { factuur: 0, klaar: 0, handmatig: 0, open: 0 },
         tarief_type: o.tarief_type,
         tarief_vast: o.tarief_vast,
         tarief_per_uur: o.tarief_per_uur,
@@ -1239,6 +1289,8 @@ function haalWeekUitdraai({ van, tot, alleenNietGefactureerd = false } = {}) {
     const g = groepen.get(key);
     g.aantalWerkdagen += 1;
     if (o.gefactureerd) g.aantalGefactureerd += 1;
+    g.stand[factuurStand(o, ri)] += 1;
+    if (ri) g.ritBedrag += ri.aandeel.get(o.id) || 0;
     g.totaalMinuten += minuten;
     g.totaalKm += km;
     g.totaalPallets += pallets;
@@ -1249,7 +1301,8 @@ function haalWeekUitdraai({ van, tot, alleenNietGefactureerd = false } = {}) {
   const groepenArray = Array.from(groepen.values()).map((g) => {
     const uren = g.totaalMinuten / 60;
     let bedrag = 0;
-    if (g.tarief_type === 'vast_per_rit') bedrag = g.aantalWerkdagen * (g.tarief_vast || 0);
+    if (g.ritBedrag != null) bedrag = g.ritBedrag;
+    else if (g.tarief_type === 'vast_per_rit') bedrag = g.aantalWerkdagen * (g.tarief_vast || 0);
     else if (g.tarief_type === 'per_uur') bedrag = uren * (g.tarief_per_uur || 0);
     else if (g.tarief_type === 'per_km') bedrag = g.totaalKm * (g.tarief_per_km || 0);
     else if (g.tarief_type === 'per_uur_en_km') bedrag = uren * (g.tarief_per_uur || 0) + g.totaalKm * (g.tarief_per_km || 0);
@@ -1271,6 +1324,7 @@ function haalWeekUitdraai({ van, tot, alleenNietGefactureerd = false } = {}) {
         bedrag: 0,
         aantalWerkdagen: 0,
         aantalGefactureerd: 0,
+        stand: { factuur: 0, klaar: 0, handmatig: 0, open: 0 },
         afspraken: [],
       });
     }
@@ -1282,6 +1336,7 @@ function haalWeekUitdraai({ van, tot, alleenNietGefactureerd = false } = {}) {
     p.bedrag += g.bedrag;
     p.aantalWerkdagen += g.aantalWerkdagen;
     p.aantalGefactureerd += g.aantalGefactureerd;
+    for (const k of Object.keys(p.stand)) p.stand[k] += g.stand[k];
     p.afspraken.push(g);
   }
 
@@ -1621,7 +1676,8 @@ function berekenPeriodeCijfers({ van, tot }) {
     kosten += r.kostprijs || 0;
   }
 
-  const overzicht = haalWeekUitdraai({ van, tot });
+  // Ritten tellen hierboven al mee; hier alleen de losse dagen zonder rit.
+  const overzicht = haalWeekUitdraai({ van, tot, zonderRit: true });
   for (const k of overzicht) omzet += k.bedrag;
 
   // Werkelijke kostprijs van de gereden/gewerkte uren en kilometers uit de
@@ -1702,7 +1758,7 @@ function haalTopOpdrachtgevers({ van, tot, limiet = 5 }) {
        GROUP BY k.id`
     )
     .all(van, tot);
-  const werkdagOverzicht = haalWeekUitdraai({ van, tot });
+  const werkdagOverzicht = haalWeekUitdraai({ van, tot, zonderRit: true });
 
   const combined = new Map();
   for (const r of rittenPerKlant) {
@@ -1732,10 +1788,13 @@ function haalOmzetTrend({ aantalPeriodes = 8, type = 'week' } = {}) {
 }
 
 function haalNogTeFactureren() {
+  // Afgeronde ritten die nog niet op een factuur staan (groupage: de zendingen
+  // die nog niet gefactureerd zijn) + losse dagen zonder rit.
   const rittenSom =
-    db.prepare(`SELECT COALESCE(SUM(klantprijs), 0) AS bedrag FROM ritten WHERE status = 'afgerond' AND gefactureerd = 0 AND klantprijs IS NOT NULL`).get()
-      .bedrag || 0;
-  const werkdagOverzicht = haalWeekUitdraai({ alleenNietGefactureerd: true });
+    (db.prepare(`SELECT COALESCE(SUM(klantprijs), 0) AS bedrag FROM ritten WHERE status = 'afgerond' AND gefactureerd = 0 AND factuur_id IS NULL AND COALESCE(prijs_type, '') != 'groupage' AND klantprijs IS NOT NULL`).get()
+      .bedrag || 0) +
+    (db.prepare(`SELECT COALESCE(SUM(z.prijs), 0) AS bedrag FROM rit_zendingen z JOIN ritten r ON r.id = z.rit_id WHERE r.status = 'afgerond' AND z.factuur_id IS NULL`).get().bedrag || 0);
+  const werkdagOverzicht = haalWeekUitdraai({ alleenNietGefactureerd: true, zonderRit: true });
   const werkdagSom = werkdagOverzicht.reduce((som, k) => som + k.bedrag, 0);
   return Math.round((rittenSom + werkdagSom) * 100) / 100;
 }
@@ -2192,7 +2251,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare(
           "UPDATE ritten SET gefactureerd = 1 - gefactureerd, factuur_status = CASE WHEN gefactureerd = 1 THEN 'open' ELSE 'gefactureerd' END WHERE id = ? AND factuur_id IS NULL"
         ).run(ritGefactureerdMatch[1]);
-        return redirect(res, '/planner/financieel');
+        return redirect(res, '/rit?tab=afgerond');
       }
 
       // ---- Back-ups ----
@@ -3190,7 +3249,10 @@ const server = http.createServer(async (req, res) => {
       }
 
       // ---- Financieel overzicht ----
-      if (pathname === '/planner/financieel' && methode === 'GET') {
+      // V32: Financieel overzicht vervallen (marge per rit staat op de ritpagina,
+      // factureren via Facturatie). Oude links gaan naar de ritten.
+      if (pathname === '/planner/financieel') return redirect(res, '/rit?tab=afgerond');
+      if (pathname === '/planner/financieel-oud' && methode === 'GET') {
         const van = url.searchParams.get('van') || '';
         const tot = url.searchParams.get('tot') || '';
         let query = `
@@ -3247,17 +3309,28 @@ const server = http.createServer(async (req, res) => {
         );
       }
 
-      if (pathname === '/planner/week-uitdraai/gefactureerd' && methode === 'POST') {
+      // V32: "Markeer gefactureerd" is vervallen (factureren gaat via Facturatie).
+      // Wel terugzetten: dagen die eerder buiten de app om als gefactureerd
+      // zijn gemarkeerd, komen weer bij Facturatie → Klaar om te factureren.
+      if (pathname === '/planner/week-uitdraai/terugzetten' && methode === 'POST') {
         const v = await leesFormulier(req);
-        if (v.klant_id && v.van && v.tot) {
-          db.prepare(
-            // Buiten de app om gefactureerd: niet meer in Facturatie tonen (niet voor uren die al op een factuur in de app staan).
-            `UPDATE opdrachten SET gefactureerd = 1, factuur_status = 'gefactureerd'
-             WHERE klant_id = ? AND status = 'afgerond' AND factuur_id IS NULL
-               AND werkdag_id IN (SELECT id FROM werkdagen WHERE datum BETWEEN ? AND ?)`
-          ).run(v.klant_id, v.van, v.tot);
+        if (!kan(gebruiker, 'facturatie', BEWERKEN) && !kan(gebruiker, 'planning', BEWERKEN)) return redirect(res, '/planner/week-uitdraai');
+        if (v.van && v.tot) {
+          const r = db
+            .prepare(
+              `UPDATE opdrachten SET gefactureerd = 0,
+                 factuur_status = CASE WHEN rit_id IS NULL THEN 'vrijgegeven' ELSE 'open' END
+               WHERE COALESCE(klant_id, '') = ? AND status = 'afgerond' AND factuur_id IS NULL
+                 AND (gefactureerd = 1 OR factuur_status = 'gefactureerd')
+                 AND werkdag_id IN (SELECT id FROM werkdagen WHERE datum BETWEEN ? AND ?)`
+            )
+            .run(String(v.klant_id || ''), v.van, v.tot);
+          logActie(gebruiker, 'Markering gefactureerd teruggezet', 'klant', v.klant_id || null, `${r.changes} dag(en), ${v.van} t/m ${v.tot}`);
         }
         return redirect(res, `/planner/week-uitdraai?van=${encodeURIComponent(v.van || '')}&tot=${encodeURIComponent(v.tot || '')}`);
+      }
+      if (pathname === '/planner/week-uitdraai/gefactureerd' && methode === 'POST') {
+        return redirect(res, '/planner/week-uitdraai');
       }
 
       if (pathname === '/planner/week-uitdraai/csv' && methode === 'GET') {
