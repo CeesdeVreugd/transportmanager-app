@@ -1,4 +1,5 @@
 import { escapeHtml, statusLabel } from './render.js';
+import { viewerAttr, viewerVoorNaam } from './viewers.js';
 import { huidigeTijd } from './tijd.js';
 
 function optie(waarde, label, geselecteerd) {
@@ -2002,7 +2003,7 @@ export function pagTaakDetail({ taak, documenten = [], fout, succes }) {
   const afgerond = taak.status === 'afgerond';
   const documentenHtml = documenten.length
     ? `<div class="rit-meta">Documenten: ${documenten
-        .map((d) => `<a href="/bestanden/${encodeURIComponent(d.bestandsnaam)}" target="_blank">${escapeHtml(DOCUMENT_TYPE_LABEL[d.type] || d.type)}</a>`)
+        .map((d) => `<a href="/bestanden/${encodeURIComponent(d.bestandsnaam)}"${viewerAttr(viewerVoorNaam(d.bestandsnaam), DOCUMENT_TYPE_LABEL[d.type] || d.type)}>${escapeHtml(DOCUMENT_TYPE_LABEL[d.type] || d.type)}</a>`)
         .join(', ')}</div>`
     : '';
 
@@ -2465,7 +2466,7 @@ export function pagIncidenten({ incidenten, statusFilter, fout, succes }) {
       <td>${escapeHtml(i.chauffeur_naam || '—')}</td>
       <td>${context}</td>
       <td>${escapeHtml(i.omschrijving)}</td>
-      <td>${i.foto_bestandsnaam ? `<a href="/bestanden/${encodeURIComponent(i.foto_bestandsnaam)}" target="_blank">Foto</a>` : '—'}</td>
+      <td>${i.foto_bestandsnaam ? `<a href="/bestanden/${encodeURIComponent(i.foto_bestandsnaam)}"${viewerAttr(viewerVoorNaam(i.foto_bestandsnaam), 'Foto')}>Foto</a>` : '—'}</td>
       <td><span class="badge badge-${i.status === 'afgehandeld' ? 'afgerond' : 'onderweg'}">${i.status === 'afgehandeld' ? 'Afgehandeld' : 'Open'}</span></td>
       <td>
         <form method="post" action="/planner/incidenten/${i.id}/status" class="inline-form">

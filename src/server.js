@@ -10,6 +10,7 @@ import { kan, vereisteVoorPad, synchroniseerRolKolom, laadRechten, LEZEN, BEWERK
 import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
 import { behandelRitten, ritOpbrengst } from './ritten.js';
 import { behandelAdres } from './adres.js';
+import { behandelViewers, registreerBron } from './viewers.js';
 import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
@@ -79,6 +80,10 @@ const STATISCHE_TYPES = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.bcmap': 'application/octet-stream',
+  '.pfb': 'application/octet-stream',
+  '.ttf': 'font/ttf',
 };
 
 function leesBody(req) {
@@ -149,6 +154,32 @@ function redirect(res, locatie, extraHeaders = {}) {
   res.end();
 }
 
+
+// Geüploade bestanden (/bestanden/…): planning/wagenpark/chauffeurs, of de
+// chauffeur van wie de melding of de taak is.
+function magGeuploadBestandZien(gebruiker, naam) {
+  if (!gebruiker) return false;
+  if (kan(gebruiker, 'planning') || kan(gebruiker, 'wagenpark') || kan(gebruiker, 'chauffeurs')) return true;
+  return !!(
+    db.prepare('SELECT 1 FROM incidenten WHERE foto_bestandsnaam = ? AND chauffeur_id = ?').get(naam, gebruiker.id) ||
+    db
+      .prepare(
+        `SELECT 1 FROM taak_documenten d JOIN taken t ON t.id = d.taak_id JOIN routes r ON r.id = t.route_id
+         WHERE d.bestandsnaam = ? AND r.chauffeur_id = ?`
+      )
+      .get(naam, gebruiker.id)
+  );
+}
+registreerBron(/^\/bestanden\/([^/]+)$/, (m, gebruiker) => {
+  let naam;
+  try {
+    naam = decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
+  if (!magGeuploadBestandZien(gebruiker, naam) || !bestandBestaat(naam)) return null;
+  return { data: fs.readFileSync(bestandPad(naam)), naam: path.basename(naam) };
+});
 
 function serveerStatischBestand(req, res, pathname) {
   const veiligPad = path.normalize(pathname).replace(/^([./\\])+/, '');
@@ -1898,6 +1929,8 @@ const server = http.createServer(async (req, res) => {
 
     // ---- Facturatie (zie src/facturatie.js) ----
     if (await behandelFacturatie(req, res, url, gebruiker, { leesFormulier, stuurHtml, stuurJson, redirect, layout, opdrachtFactuurInfo, ritSegmenten, herberekenRit })) return;
+    // ---- Viewers: PDF, Excel/CSV, Word, e-mail, afbeelding (zie src/viewers.js) ----
+    if (await behandelViewers(req, res, url, gebruiker, { stuurHtml })) return;
     // ---- Adres zoeken (Google Maps / OpenRouteService), zie src/adres.js ----
     if (await behandelAdres(req, res, url, gebruiker, { stuurJson })) return;
     // ---- Ritten (zie src/ritten.js) ----
@@ -1928,27 +1961,32 @@ const server = http.createServer(async (req, res) => {
       } catch {
         return stuurHtml(res, 400, 'Ongeldige naam.');
       }
-      const magAlles = kan(gebruiker, 'planning') || kan(gebruiker, 'wagenpark') || kan(gebruiker, 'chauffeurs');
-      const vanMij =
-        db.prepare('SELECT 1 FROM incidenten WHERE foto_bestandsnaam = ? AND chauffeur_id = ?').get(naam, gebruiker.id) ||
-        db
-          .prepare(
-            `SELECT 1 FROM taak_documenten d JOIN taken t ON t.id = d.taak_id JOIN routes r ON r.id = t.route_id
-             WHERE d.bestandsnaam = ? AND r.chauffeur_id = ?`
-          )
-          .get(naam, gebruiker.id);
-      if (!magAlles && !vanMij) return stuurHtml(res, 404, 'Bestand niet gevonden.');
+      if (!magGeuploadBestandZien(gebruiker, naam)) return stuurHtml(res, 404, 'Bestand niet gevonden.');
       if (!bestandBestaat(naam)) return stuurHtml(res, 404, 'Bestand niet gevonden.');
       const volledigPad = bestandPad(naam);
       const ext = path.extname(volledigPad).toLowerCase();
       const contentType = BESTAND_CONTENT_TYPES[ext] || 'application/octet-stream';
-      const alsFoto = ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
+      // Inline alleen als de inhoud bij het type past (inline_type).
+      const kopBytes = Buffer.alloc(16);
+      try {
+        const fd = fs.openSync(volledigPad, 'r');
+        fs.readSync(fd, kopBytes, 0, 16, 0);
+        fs.closeSync(fd);
+      } catch {
+        /* leeg */
+      }
+      const echtType = bestandTypeUitInhoud(kopBytes);
+      const alsPdf = ext === '.pdf' && echtType === '.pdf';
+      const alsFoto = ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext) && !!echtType && echtType !== '.pdf' && echtType !== '.heic';
+      const inline = url.searchParams.get('download') !== '1' && (alsPdf || alsFoto);
+      if (alsPdf) res.removeHeader('Content-Security-Policy');
       res.writeHead(200, {
         'Content-Type': contentType,
         'Cache-Control': 'private, no-store',
-        // Geen script in geüploade bestanden; niet-foto's als download.
-        'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
-        'Content-Disposition': `${alsFoto ? 'inline' : 'attachment'}; filename="${path.basename(volledigPad).replace(/[^\w.-]/g, '_')}"`,
+        // PDF's zonder CSP (de PDF-weergave van de browser weigert die); al het
+        // andere dat inline getoond wordt in een strenge sandbox.
+        ...(alsPdf ? { 'X-Frame-Options': 'SAMEORIGIN' } : { 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" }),
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${path.basename(volledigPad).replace(/[^\w.-]/g, '_')}"`,
       });
       const stroom = fs.createReadStream(volledigPad);
       stroom.on('error', () => res.destroy());

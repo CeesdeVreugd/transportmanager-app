@@ -66,7 +66,8 @@ const CSP = [
   "connect-src 'self'",
   "worker-src 'self'",
   "manifest-src 'self'",
-  "frame-src 'none'",
+  // Alleen eigen bestanden in een iframe (factuur-PDF, afgeschermde e-mail).
+  "frame-src 'self'",
   "frame-ancestors 'none'",
   "form-action 'self'",
   "base-uri 'none'",

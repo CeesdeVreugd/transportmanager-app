@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 31 (31.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 32 (32.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V31.zip
-└── transportmanager-app-V31\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V32.zip
+└── transportmanager-app-V32\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,57 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Viewers (V32)
+
+Zoals in WorkPortal opent een bestand in de app zelf, in een viewer met
+dezelfde bovenbalk: **Terug**, de titel en **Downloaden**. Alles is
+alleen-lezen en gaat via een eigen route, dus inloggen en rechten gelden
+altijd. Er wordt niets van internet geladen.
+
+| Viewer | Route | Bestanden | Waar getekend | Techniek |
+|---|---|---|---|---|
+| PDF | `/pdf` | .pdf | Browser | PDF.js 4.10.38 (`public/pdfjs/`) |
+| Excel | `/excel` | .xlsx, .xlsm, .xltx, .csv | Server → HTML | eigen code (`src/xlsview.js`) |
+| Word | `/word` | .docx | Server → HTML | eigen code (`src/docview.js`) |
+| E-mail | `/mail` | .eml | Server → HTML + afgeschermd iframe | eigen code (`src/emlview.js`) |
+| Afbeelding | `/afbeelding` | jpg, png, gif, webp, bmp | Browser | eenvoudige pagina, klik = zoom |
+
+- **PDF**: elke pagina op een eigen canvas, passend in de breedte (max.
+  1100 px) en scherp op retina. Ook op iPhone/iPad alle pagina's. + en −
+  zoomen van 0,5× tot 3×; bij draaien wordt opnieuw getekend. Linksonder het
+  aantal pagina's. Afdrukken en Openen in nieuw venster in de balk. Lukt het
+  niet: "De PDF kan hier niet getoond worden" met een knop om hem zelf te openen.
+- **Factuurkaart**: op de pc staat de factuur-PDF als iframe op de
+  factuurpagina (de PDF-weergave van de browser, `#view=FitH`); op de
+  telefoon staat daar de knop **Factuur bekijken**.
+- **Excel/CSV**: per tabblad een tabel met tabs bovenaan; kolombreedtes,
+  samengevoegde cellen, vet/cursief, kleuren en getalnotatie blijven
+  behouden, bedragen en datums in Nederlandse notatie. Je ziet de waarden
+  zoals Excel ze het laatst heeft berekend. Max. 2000 rijen × 80 kolommen.
+- **Word**: koppen, opmaak, opsommingen en nummering, tabellen (ook
+  samengevoegd en gearceerd), afbeeldingen (ook in tekstvakken), links, kop-
+  en voettekst, voetnoten en pagina-einden. Max. 20 MB per bestand en
+  250 MB uitgepakt (tegen zip-bommen); DOCTYPE/entiteiten worden genegeerd.
+- **E-mail**: kopregels, tekst en bijlagen. Een HTML-mail staat in een
+  iframe met sandbox en eigen CSP: geen scripts, geen externe plaatjes (dus
+  geen leesbevestiging). Ingesloten afbeeldingen (cid:) gaan mee als
+  data-URL (max. 4 MB). Bijlagen openen in de juiste viewer (PDF, foto,
+  Excel, Word, mail); de rest als download.
+- **Ritdocumenten**: naast foto's en PDF kun je nu ook Excel (xlsx/csv),
+  Word (docx) en e-mail (eml) aan een rit toevoegen. Het type wordt aan de
+  inhoud gecontroleerd. Een geüploade PDF toont het juiste aantal pagina's.
+- **Links**: een klik op een bestand opent de viewer; Ctrl-klik, Cmd-klik of
+  de middelste muisknop opent het bestand zelf in een nieuw tabblad. Een
+  link met `download=1` downloadt altijd.
+- **Beveiliging**: `src` moet een eigen pad zijn (geen externe of
+  `//`-adressen); `terug` idem. Inline alleen als de inhoud bij het type
+  past (een PDF moet met `%PDF` beginnen), anders download. PDF's krijgen
+  geen CSP (de PDF-weergave van de browser weigert die) en
+  `X-Frame-Options: SAMEORIGIN`; al het andere dat inline wordt getoond
+  een strenge sandbox. Pagina's mogen alleen eigen bestanden in een iframe
+  tonen (`frame-src 'self'`).
+- Een 3D-viewer zit er bewust niet in (geen 3D-tekeningen in Transport Manager).
 
 ## www / zonder www (V31)
 

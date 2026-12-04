@@ -29,10 +29,35 @@ export function bestandTypeUitInhoud(buffer) {
 }
 
 export const UPLOAD_FOUT = 'Alleen foto\'s (JPG, PNG, WEBP, HEIC) of PDF-bestanden zijn toegestaan.';
+export const DOCUMENT_FOUT = 'Alleen foto\'s, PDF, Excel (xlsx/csv), Word (docx) of e-mail (eml) zijn toegestaan.';
 
-export function slaBestandOp(buffer, origineleNaam, submap = '') {
-  const ext = bestandTypeUitInhoud(buffer);
-  if (!ext) throw new Error(UPLOAD_FOUT);
+// Voor ritdocumenten (V32): naast foto's en PDF ook Excel, CSV, Word en e-mail,
+// zodat ze in de viewers geopend kunnen worden. Ook hier telt de inhoud:
+// een .docx moet echt een Word-zip zijn, een .eml echt een e-mail (tekst).
+export function documentTypeUitInhoud(buffer, naam = '') {
+  const basis = bestandTypeUitInhoud(buffer);
+  if (basis) return basis;
+  if (!buffer || buffer.length < 4) return null;
+  const ext = (String(naam).match(/\.([a-z0-9]{1,5})$/i) || [, ''])[1].toLowerCase();
+  const isZip = buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
+  if (isZip) {
+    const kop = buffer.subarray(0, 1024 * 1024).toString('latin1') + buffer.subarray(Math.max(0, buffer.length - 256 * 1024)).toString('latin1');
+    if (kop.includes('word/')) return ['docm', 'dotx', 'dotm'].includes(ext) ? `.${ext}` : '.docx';
+    if (kop.includes('xl/')) return ['xlsm', 'xltx', 'xltm'].includes(ext) ? `.${ext}` : '.xlsx';
+    return null;
+  }
+  const begin = buffer.subarray(0, Math.min(buffer.length, 64 * 1024));
+  if (begin.includes(0)) return null; // binair: geen tekstbestand
+  const tekst = begin.toString('latin1');
+  if (ext === 'csv') return '.csv';
+  // Een e-mail begint met kopregels ("Naam: waarde"), met minstens From of Subject.
+  if (ext === 'eml' && /^[\w-]+:[^\n]*\r?\n/.test(tekst) && /^(From|Subject|Date):/im.test(tekst)) return '.eml';
+  return null;
+}
+
+export function slaBestandOp(buffer, origineleNaam, submap = '', { document = false } = {}) {
+  const ext = document ? documentTypeUitInhoud(buffer, origineleNaam) : bestandTypeUitInhoud(buffer);
+  if (!ext) throw new Error(document ? DOCUMENT_FOUT : UPLOAD_FOUT);
   const map = path.join(UPLOADS_DIR, submap);
   fs.mkdirSync(map, { recursive: true });
   const basis = veiligeBestandsnaam(origineleNaam).replace(/\.[a-zA-Z0-9]{1,6}$/, '').slice(0, 60) || 'bestand';

@@ -18,6 +18,7 @@
 // Statussen: concept → ter_goedkeuring → definitief → verstuurd → betaald.
 // "definitief" = nummer en PDF zijn er, maar versturen is (nog) niet gelukt.
 import fs from 'node:fs';
+import { viewerAttr, viewerUrl } from './viewers.js';
 import path from 'node:path';
 import db, { DATA_DIR, nieuweId, appInstelling, zetAppInstelling } from './db.js';
 import { escapeHtml as e, icoon } from './render.js';
@@ -976,7 +977,7 @@ function pagFactuur(f, gebruiker, url) {
   return `<div class="crumbs"><a href="/facturatie">Facturatie</a> / ${e(factuurTitel(f))}</div>
 <div class="pagehead"><div><h1>${e(factuurTitel(f))} ${statusBadge(f)}</h1>
   <p>${e(klant.naam || '')}${f.factuurdatum ? ` · ${datumNl(f.factuurdatum)}` : ''}${f.vervaldatum && f.soort === 'factuur' ? ` · vervalt ${datumNl(f.vervaldatum)}` : ''}${creditVan ? ` · credit op <a href="/facturatie/${e(creditVan.id)}">${e(creditVan.nummer)}</a>` : ''}</p></div>
-  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf" target="_blank" rel="noopener">${icoon('download')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl">${icoon('download')}UBL</a>` : ''}</div></div>
+  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl">${icoon('download')}UBL</a>` : ''}</div></div>
 ${flash(url)}
 ${f.verzendfout && f.status === 'definitief' ? `<div class="flash error">Versturen mislukt: ${e(f.verzendfout)}</div>` : ''}
 ${f.nummer && ['verstuurd', 'betaald'].includes(f.status) && !f.reeleezee_op && splitsAdressen(inst('reeleezee_inbox')).length ? '<div class="flash info">Deze factuur is nog niet in de Reeleezee-inbox aangekomen. Gebruik "Naar Reeleezee sturen".</div>' : ''}
@@ -994,6 +995,10 @@ ${credits.length ? `<div class="flash info">Gecrediteerd met ${credits.map((c) =
   <section class="card form factuur-acties vrij"><h2>${concept ? 'Versturen' : 'Acties'}</h2>${goedkeuringHtml}${knoppen.join('') || '<div class="small muted">Geen acties.</div>'}</section>
 </div>
 ${regelsHtml}
+<section class="card factuur-pdf-kaart">
+  <div class="card-head"><h2>${f.nummer ? 'Factuur' : 'Voorbeeld factuur'}</h2><a class="btn sm" href="${e(viewerUrl('pdf', `/facturatie/${f.id}/pdf`, { terug: `/facturatie/${f.id}`, titel: factuurTitel(f) }))}">${icoon('document')}Factuur bekijken</a></div>
+  <iframe class="factuur-pdf-frame" src="/facturatie/${e(f.id)}/pdf#view=FitH" title="${e(factuurTitel(f))}" loading="lazy"></iframe>
+</section>
 <div class="factuur-onder">
   <section class="card"><h2>Logboek</h2><ul class="kale-lijst small">${logboek
     .map((l) => `<li><b>${e(l.actie)}</b>${l.details ? ` – ${e(l.details)}` : ''}<br><span class="muted">${e(l.wie || '')} · ${datumNl(l.op)} ${e(String(l.op).slice(11, 16))}</span></li>`)
@@ -1350,11 +1355,15 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       const creditVan = f.credit_van_id ? haalFactuur(f.credit_van_id) : null;
       pdf = maakFactuurPdf({ f: { ...f, factuurdatum: huidigeDatum(), vervaldatum: plusDagen(huidigeDatum(), Number(f.betaaltermijn) || 30) }, klant: klantVoorFactuur(f), bedrijf: bedrijf(), regels: haalRegels(f.id), concept: true, creditVanNummer: creditVan?.nummer });
     }
+    // Eigen PDF: geen CSP (de PDF-weergave van de browser weigert die) en
+    // SAMEORIGIN, zodat de factuurkaart hem in een iframe kan tonen.
+    res.removeHeader('Content-Security-Policy');
     res.writeHead(200, {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="${f.nummer || 'concept'}.pdf"`,
+      'Content-Disposition': `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; filename="${f.nummer || 'concept'}.pdf"`,
       'Cache-Control': 'private, no-store',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'X-Frame-Options': 'SAMEORIGIN',
+      'X-Content-Type-Options': 'nosniff',
     });
     res.end(pdf);
     return true;

@@ -1182,10 +1182,13 @@ document.querySelectorAll('.factuurregels-tabel textarea').forEach((t) => {
     paginas.forEach((p, i) => {
       const vak = document.createElement('div');
       vak.className = 'scan-pagina';
-      if (p.type === 'application/pdf') {
+      if (!p.url) {
+        // PDF, Excel, Word of e-mail: een tegel met het bestandstype.
         const s = document.createElement('span');
         s.className = 'scan-pdf';
-        s.textContent = 'PDF';
+        const ext = ((p.file.name || '').match(/\.([a-z0-9]{1,5})$/i) || [, 'PDF'])[1].toUpperCase();
+        s.textContent = p.type === 'application/pdf' ? 'PDF' : ext;
+        s.title = p.file.name || '';
         vak.appendChild(s);
       } else {
         const img = document.createElement('img');
@@ -1210,7 +1213,7 @@ document.querySelectorAll('.factuurregels-tabel textarea').forEach((t) => {
       lijst.appendChild(vak);
     });
     knop.textContent = paginas.length
-      ? 'Document opslaan (' + paginas.length + (paginas.length === 1 ? ' pagina)' : " pagina's)")
+      ? 'Document opslaan (' + paginas.length + (paginas.every((p) => p.url) ? (paginas.length === 1 ? ' pagina)' : " pagina's)") : paginas.length === 1 ? ' bestand)' : ' bestanden)')
       : 'Document opslaan';
   }
   form.querySelectorAll('[data-scan-invoer]').forEach((invoer) => {
@@ -1240,7 +1243,9 @@ document.querySelectorAll('.factuurregels-tabel textarea').forEach((t) => {
     fd.append('omschrijving', (form.querySelector('input[name="omschrijving"]') || {}).value || '');
     const zending = form.querySelector('select[name="zending_id"]');
     if (zending) fd.append('zending_id', zending.value || '');
-    paginas.forEach((p, i) => fd.append('bestand', p.file, p.type === 'application/pdf' ? 'document.pdf' : 'pagina-' + (i + 1) + '.jpg'));
+    paginas.forEach((p, i) =>
+      fd.append('bestand', p.file, p.type === 'application/pdf' ? 'document.pdf' : p.url ? 'pagina-' + (i + 1) + '.jpg' : p.file.name || 'bestand')
+    );
     knop.disabled = true;
     knop.textContent = 'Opslaan…';
     try {
@@ -1476,3 +1481,36 @@ document.addEventListener('click', async (e) => {
     knop.lastChild.textContent = tekst;
   }
 });
+
+// ---- Viewers (V32): een link naar een bestand opent in de juiste viewer ----
+// Links met data-viewer (of een herkenbare extensie / data-pdf) gaan naar
+// /pdf, /excel, /word, /mail of /afbeelding, met src, terug en titel.
+// Ctrl-klik, Cmd-klik of de middelste muisknop slaat dit over: dan opent het
+// bestand zelf in een nieuw tabblad. Een link met download=1 downloadt altijd.
+(function () {
+  var EXT = {
+    xlsx: 'excel', xlsm: 'excel', xltx: 'excel', xltm: 'excel', csv: 'excel',
+    docx: 'word', docm: 'word', dotx: 'word', dotm: 'word',
+    eml: 'mail',
+  };
+  document.addEventListener('click', function (ev) {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+    var a = ev.target.closest && ev.target.closest('a[href]');
+    if (!a || a.hasAttribute('download')) return;
+    var href = a.getAttribute('href') || '';
+    if (href.charAt(0) !== '/' || href.charAt(1) === '/' || /[?&]download=1(&|$)/.test(href)) return;
+    var viewer = a.getAttribute('data-viewer');
+    if (!viewer) {
+      var m = /\.([a-z0-9]{1,5})(?:$|\?)/i.exec(href.split('#')[0]);
+      viewer = (m && EXT[m[1].toLowerCase()]) || (a.hasAttribute('data-pdf') ? 'pdf' : null);
+    }
+    if (!viewer || !/^(pdf|excel|word|mail|afbeelding)$/.test(viewer)) return;
+    ev.preventDefault();
+    var p = new URLSearchParams();
+    p.set('src', href.split('#')[0]);
+    p.set('terug', location.pathname + location.search);
+    var titel = a.getAttribute('data-titel') || (a.textContent || '').trim();
+    if (titel) p.set('titel', titel.slice(0, 200));
+    location.href = '/' + viewer + '?' + p.toString();
+  });
+})();

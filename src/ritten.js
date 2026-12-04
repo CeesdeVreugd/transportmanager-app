@@ -22,7 +22,8 @@ import { escapeHtml as e, icoon } from './render.js';
 import { kan, LEZEN, BEWERKEN, BEHEER } from './rechten.js';
 import { logActie } from './inloggen.js';
 import { leesMultipart } from './multipart.js';
-import { bestandTypeUitInhoud, slaBestandOp, bestandPad, bestandBestaat, verwijderBestand, UPLOAD_FOUT } from './opslag.js';
+import { bestandTypeUitInhoud, documentTypeUitInhoud, slaBestandOp, bestandPad, bestandBestaat, verwijderBestand, UPLOAD_FOUT, DOCUMENT_FOUT } from './opslag.js';
+import { registreerBron, viewerVoorNaam, viewerAttr } from './viewers.js';
 import { huidigeDatum } from './tijd.js';
 import { euro } from './factuurdocument.js';
 
@@ -623,11 +624,11 @@ function pagRit(gebruiker, rit, url, h) {
         .map((d) => {
           const magWeg = aanvullen && (beheer || d.geupload_door === gebruiker.id);
           return `<div class="docitem">
-        <a class="docitem-link" href="/rit/${e(rit.id)}/document/${e(d.id)}" target="_blank" rel="noopener">
+        <a class="docitem-link" href="/rit/${e(rit.id)}/document/${e(d.id)}"${viewerAttr(viewerVoorNaam(d.bestand), `Rit ${rit.ritnummer} – ${DOC_LABEL[d.soort] || d.soort}${d.omschrijving ? ` – ${d.omschrijving}` : ''}`)}>
           <span class="docitem-ico">${icoon('document')}</span>
           <span class="docitem-tekst"><b>${e(DOC_LABEL[d.soort] || d.soort)}${
             d.zending_id && zendingNaam[d.zending_id] ? `<span class="muted"> · ${e(zendingNaam[d.zending_id])}</span>` : ''
-          }${d.omschrijving ? `<span class="muted"> · ${e(d.omschrijving)}</span>` : ''}</b><small>${d.paginas} ${d.paginas === 1 ? 'pagina' : "pagina's"} · ${e(datumNl(d.aangemaakt_op))}${d.door_naam ? ` · ${e(d.door_naam)}` : ''}</small></span>
+          }${d.omschrijving ? `<span class="muted"> · ${e(d.omschrijving)}</span>` : ''}</b><small>${docSoortTekst(d)} · ${e(datumNl(d.aangemaakt_op))}${d.door_naam ? ` · ${e(d.door_naam)}` : ''}</small></span>
         </a>
         ${magWeg ? `<form method="post" action="/rit/${e(rit.id)}/document/${e(d.id)}/verwijderen"><button class="btn sm ghost danger" data-confirm="Dit document verwijderen?" title="Verwijderen" aria-label="Verwijderen">${icoon('trash')}</button></form>` : ''}
       </div>`;
@@ -641,7 +642,7 @@ function pagRit(gebruiker, rit, url, h) {
       </div>
       <div class="scan-knoppen">
         <label class="btn primary scan-knop">${icoon('camera')}Pagina fotograferen<input type="file" name="bestand" accept="image/*" capture="environment" data-scan-invoer hidden></label>
-        <label class="btn scan-knop">${icoon('upload')}Bestand kiezen<input type="file" name="bestand" accept="image/*,application/pdf" multiple data-scan-invoer hidden></label>
+        <label class="btn scan-knop">${icoon('upload')}Bestand kiezen<input type="file" name="bestand" accept="image/*,application/pdf,.pdf,.xlsx,.xlsm,.xltx,.csv,.docx,.eml,message/rfc822,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple data-scan-invoer hidden></label>
       </div>
       <div class="scan-paginas" data-scan-paginas hidden></div>
       ${
@@ -653,7 +654,7 @@ function pagRit(gebruiker, rit, url, h) {
       }
       <label>Omschrijving (optioneel)<input type="text" name="omschrijving" maxlength="120" placeholder="Bijv. CMR laadadres Tilburg"></label>
       <button type="submit" class="btn btn-start block" data-scan-opslaan>Document opslaan</button>
-      <p class="muted small" style="margin:0">Fotografeer elke pagina; alle pagina's worden samen één PDF op deze rit.</p>
+      <p class="muted small" style="margin:0">Fotografeer elke pagina; alle pagina's worden samen één PDF op deze rit. Je kunt ook een PDF, Excel, Word of e-mail (.eml) toevoegen.</p>
     </form>`
     : '';
   const documenten = `<section class="card" id="documenten"><div class="card-head"><h2>${icoon('document')}Documenten</h2><span class="muted small">${docs.length}</span></div>${docLijst}${scanForm}</section>`;
@@ -664,7 +665,7 @@ function pagRit(gebruiker, rit, url, h) {
         .map((c) => {
           const magWeg = aanvullen && (beheer || c.geboekt_door === gebruiker.id);
           return `<tr><td>${datumNl(c.datum)}</td><td>${e(KOSTEN_LABEL[c.soort] || c.soort)}</td><td>${e(c.omschrijving || '')}${c.door_naam ? ` <span class="muted small">${e(c.door_naam)}</span>` : ''}</td>
-        <td class="num">${euro(c.bedrag)}</td><td>${c.bon_bestand ? `<a href="/rit/${e(rit.id)}/bon/${e(c.id)}" target="_blank" rel="noopener">Bekijk</a>` : '—'}</td>
+        <td class="num">${euro(c.bedrag)}</td><td>${c.bon_bestand ? `<a href="/rit/${e(rit.id)}/bon/${e(c.id)}"${viewerAttr(viewerVoorNaam(c.bon_bestand), `Rit ${rit.ritnummer} – bon ${KOSTEN_LABEL[c.soort] || c.soort}`)}>Bekijk</a>` : '—'}</td>
         <td>${magWeg ? `<form method="post" action="/rit/${e(rit.id)}/kosten/${e(c.id)}/verwijderen"><button class="btn sm ghost danger" data-confirm="Deze kostenpost verwijderen?" aria-label="Verwijderen">${icoon('trash')}</button></form>` : ''}</td></tr>`;
         })
         .join('')}</tbody><tfoot><tr><td colspan="3"><b>Totaal</b></td><td class="num"><b>${euro(kostenTotaal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`
@@ -749,29 +750,67 @@ function pagRit(gebruiker, rit, url, h) {
 }
 
 // ---------------------------------------------------------------- bestanden serveren
-function stuurBestand(res, relPad, naam) {
+const BESTAND_TYPES = {
+  '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.heic': 'image/heic',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12', '.xltx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
+  '.csv': 'text/csv; charset=utf-8', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.eml': 'message/rfc822',
+};
+function docSoortTekst(d) {
+  const ext = path.extname(String(d.bestand || '')).toLowerCase();
+  if (ext === '.pdf') return `${d.paginas} ${d.paginas === 1 ? 'pagina' : "pagina's"}`;
+  return { '.xlsx': 'Excel', '.xlsm': 'Excel', '.xltx': 'Excel', '.csv': 'CSV', '.docx': 'Word', '.eml': 'E-mail' }[ext] || 'Foto';
+}
+// Inline alleen als de inhoud bij het type past (een PDF moet met %PDF
+// beginnen, een foto met de juiste kop); al het andere als download.
+// PDF's krijgen geen CSP (de PDF-weergave van de browser weigert die),
+// al het andere dat inline getoond wordt een strenge sandbox.
+function stuurBestand(res, relPad, naam, { download = false } = {}) {
   if (!relPad || !bestandBestaat(relPad)) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('Bestand niet gevonden.');
   }
   const vol = bestandPad(relPad);
   const ext = path.extname(vol).toLowerCase();
-  const types = { '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.heic': 'image/heic' };
-  // Foto's en door de app zelf gemaakte scans (…-scan.pdf) openen in de
-  // browser; een geüploade PDF van buiten gaat als download (kan script bevatten).
-  const zelfGemaakt = ext === '.pdf' && vol.endsWith('-scan.pdf');
-  const foto = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext);
+  const kop = Buffer.alloc(16);
+  try {
+    const fd = fs.openSync(vol, 'r');
+    fs.readSync(fd, kop, 0, 16, 0);
+    fs.closeSync(fd);
+  } catch {
+    /* leeg bestand */
+  }
+  const inhoud = bestandTypeUitInhoud(kop);
+  const isPdf = ext === '.pdf' && inhoud === '.pdf';
+  const isFoto = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext) && inhoud && inhoud !== '.pdf' && inhoud !== '.heic';
+  const inline = !download && (isPdf || isFoto);
+  if (isPdf) res.removeHeader('Content-Security-Policy');
   res.writeHead(200, {
-    'Content-Type': types[ext] || 'application/octet-stream',
+    'Content-Type': BESTAND_TYPES[ext] || 'application/octet-stream',
     'Cache-Control': 'private, no-store',
-    'Content-Security-Policy': zelfGemaakt ? "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'" : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+    ...(isPdf ? { 'X-Frame-Options': 'SAMEORIGIN' } : { 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" }),
     'X-Content-Type-Options': 'nosniff',
-    'Content-Disposition': `${zelfGemaakt || foto ? 'inline' : 'attachment'}; filename="${String(naam || 'document').replace(/[^\w.-]/g, '_')}${ext}"`,
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${String(naam || 'document').replace(/[^\w.-]/g, '_')}${ext}"`,
   });
   const s = fs.createReadStream(vol);
   s.on('error', () => res.destroy());
   s.pipe(res);
 }
+
+// Bronnen voor de viewers (Excel, Word, e-mail): zelfde rechten als de routes hieronder.
+registreerBron(/^\/rit\/([^/]+)\/document\/([^/]+)$/, (m, gebruiker) => {
+  const rit = haalRit(m[1]);
+  if (!rit || !magRitZien(gebruiker, rit)) return null;
+  const doc = db.prepare('SELECT * FROM rit_documenten WHERE id = ? AND rit_id = ?').get(m[2], rit.id);
+  if (!doc || !bestandBestaat(doc.bestand)) return null;
+  return { data: fs.readFileSync(bestandPad(doc.bestand)), naam: `Rit${rit.ritnummer}-${DOC_LABEL[doc.soort] || 'document'}${path.extname(doc.bestand)}` };
+});
+registreerBron(/^\/rit\/([^/]+)\/bon\/([^/]+)$/, (m, gebruiker) => {
+  const rit = haalRit(m[1]);
+  if (!rit || !magRitZien(gebruiker, rit)) return null;
+  const k = db.prepare('SELECT * FROM rit_kosten WHERE id = ? AND rit_id = ?').get(m[2], rit.id);
+  if (!k || !k.bon_bestand || !bestandBestaat(k.bon_bestand)) return null;
+  return { data: fs.readFileSync(bestandPad(k.bon_bestand)), naam: `Rit${rit.ritnummer}-bon${path.extname(k.bon_bestand)}` };
+});
 
 // ---------------------------------------------------------------- routes
 export async function behandelRitten(req, res, url, gebruiker, h) {
@@ -903,7 +942,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
   if (docMatch) {
     const doc = db.prepare('SELECT * FROM rit_documenten WHERE id = ? AND rit_id = ?').get(docMatch[1], rit.id);
     if (!doc) return nietGevonden(), true;
-    if (!docMatch[2] && methode === 'GET') return stuurBestand(res, doc.bestand, `Rit${rit.ritnummer}-${DOC_LABEL[doc.soort] || 'document'}`), true;
+    if (!docMatch[2] && methode === 'GET') return stuurBestand(res, doc.bestand, `Rit${rit.ritnummer}-${DOC_LABEL[doc.soort] || 'document'}`, { download: url.searchParams.get('download') === '1' }), true;
     if (docMatch[2] && methode === 'POST') {
       if (!magRitAanvullen(gebruiker, rit) || !(magBeheren(gebruiker) || doc.geupload_door === gebruiker.id)) return geenToegang(), true;
       db.prepare('DELETE FROM rit_documenten WHERE id = ?').run(doc.id);
@@ -921,7 +960,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       bestanden = bestanden.filter((b) => b.data && b.data.length);
       if (!bestanden.length) throw new Error('Maak eerst een foto of kies een bestand.');
       if (bestanden.length > 40) throw new Error("Maximaal 40 pagina's per keer.");
-      for (const b of bestanden) if (!bestandTypeUitInhoud(b.data)) throw new Error(UPLOAD_FOUT);
+      for (const b of bestanden) if (!documentTypeUitInhoud(b.data, b.bestandsnaam)) throw new Error(DOCUMENT_FOUT);
     } catch (fout) {
       return terug(ritPad, { fout: fout.message }), true;
     }
@@ -943,7 +982,10 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       }
     }
     for (const b of overig) {
-      ins.run(nieuweId(), rit.id, soort, slaBestandOp(b.data, basis, 'ritten'), 1, omschrijving, gebruiker.id, zendingId);
+      const ext = b.bestandsnaam ? documentTypeUitInhoud(b.data, b.bestandsnaam) || '' : '';
+      // Aantal pagina's van een geüploade PDF (globaal, voor de lijst).
+      const paginas = bestandTypeUitInhoud(b.data) === '.pdf' ? Math.max(1, (b.data.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g) || []).length) : 1;
+      ins.run(nieuweId(), rit.id, soort, slaBestandOp(b.data, `${basis}${ext}`, 'ritten', { document: true }), paginas, omschrijving, gebruiker.id, zendingId);
       aantal++;
     }
     logActie(gebruiker, 'Ritdocument toegevoegd', 'rit', rit.id, `${DOC_LABEL[soort]} (${bestanden.length} bestand(en))`);
@@ -955,7 +997,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
   if (bonMatch && methode === 'GET') {
     const k = db.prepare('SELECT * FROM rit_kosten WHERE id = ? AND rit_id = ?').get(bonMatch[1], rit.id);
     if (!k || !k.bon_bestand) return nietGevonden(), true;
-    return stuurBestand(res, k.bon_bestand, `Rit${rit.ritnummer}-bon`), true;
+    return stuurBestand(res, k.bon_bestand, `Rit${rit.ritnummer}-bon`, { download: url.searchParams.get('download') === '1' }), true;
   }
   const kostWegMatch = sub.match(/^kosten\/([^/]+)\/verwijderen$/);
   if (kostWegMatch && methode === 'POST') {
