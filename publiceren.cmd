@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V34: voorbeeldfactuur gelijk aan echte factuur, knop Al gefactureerd"
+set "OMSCHRIJVING=Transport Manager V35: factuur met vervaldatum, hele aantallen, geen dubbele plaatsnamen"
 
 echo.
 echo ============================================

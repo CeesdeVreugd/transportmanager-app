@@ -171,6 +171,11 @@ function klantVoorFactuur(f) {
 
 // ---------------------------------------------------------------- bronnen → regels
 // "Industrieweg 24A, 2921 LB Krimpen aan den IJssel" → "Krimpen aan den IJssel".
+// "Dodewaard, Dodewaard" → "Dodewaard" (Google geeft bij een plaatsnaam soms de plaats twee keer).
+function zonderDubbel(adres) {
+  const delen = String(adres || '').split(',').map((d) => d.trim()).filter(Boolean);
+  return delen.filter((d, i) => i === 0 || d.toLowerCase() !== delen[i - 1].toLowerCase()).join(', ');
+}
 function plaatsUitAdres(adres) {
   const delen = String(adres || '').split(',').map((d) => d.trim()).filter(Boolean);
   if (delen.length < 2) return String(adres || '');
@@ -185,7 +190,7 @@ function geregistreerdeRitRegels(rit, klant, h) {
   const t = tekst(taal);
   const titel = `${t.rit} ${rit.ritnummer}${rit.naam ? ` – ${rit.naam}` : ''}`;
   // Laad- en losadres in de regel zelf (op een eigen regel in de omschrijving).
-  const adressen = [rit.ophaal_adres ? `${t.laden}: ${rit.ophaal_adres}` : '', rit.aflever_adres ? `${t.lossen}: ${rit.aflever_adres}` : '']
+  const adressen = [rit.ophaal_adres ? `${t.laden}: ${zonderDubbel(rit.ophaal_adres)}` : '', rit.aflever_adres ? `${t.lossen}: ${zonderDubbel(rit.aflever_adres)}` : '']
     .filter(Boolean)
     .join('\n');
   const metAdressen = (oms) => (adressen ? `${oms}\n${adressen}` : oms);
@@ -490,8 +495,8 @@ function factuurVoorZending(z, klant, gebruiker) {
   const gb = grootboekOpNummer('8000');
   const delen = [
     `${t.rit} ${rit.ritnummer}${z.omschrijving ? ` – ${z.omschrijving}` : ''}${z.pallets ? ` (${String(z.pallets).replace('.', ',')} ${Number(z.pallets) === 1 ? t.eenheden.pallet : { nl: 'pallets', de: 'Paletten', en: 'pallets', fr: 'palettes' }[taalCode(klant.taal)]})` : ''}`,
-    z.laad_adres ? `${t.laden}: ${z.laad_adres}` : '',
-    z.los_adres ? `${t.lossen}: ${z.los_adres}` : '',
+    z.laad_adres ? `${t.laden}: ${zonderDubbel(z.laad_adres)}` : '',
+    z.los_adres ? `${t.lossen}: ${zonderDubbel(z.los_adres)}` : '',
   ].filter(Boolean);
   voegRegelToe(
     id,

@@ -405,6 +405,7 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
   const meta = [
     [isCredit ? t.creditnummer : t.factuurnummer, f.nummer || t.concept.toLowerCase()],
     [t.factuurdatum, langeDatumT(f.factuurdatum, taal) || '—'],
+    ...(!isCredit && f.vervaldatum ? [[t.vervaldatum, langeDatumT(f.vervaldatum, taal)]] : []),
     ...(creditVanNummer ? [[t.betreftFactuur, creditVanNummer]] : []),
     ...(f.onze_referentie ? [[t.onzeReferentie, f.onze_referentie]] : []),
     ...(klant.btw_nummer ? [[t.uwBtwNummer, klant.btw_nummer]] : []),
@@ -460,7 +461,8 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
     }
     const r = o.r;
     pdf.tekst(K.pos, y, String(o.nr), { grootte: 9.5, kleur: ZW });
-    pdf.tekst(K.aantal, y, bedragT(r.aantal, 'nl'), { grootte: 9.5, kleur: ZW });
+    const aantal = Number(r.aantal) || 0;
+    pdf.tekst(K.aantal, y, Number.isInteger(aantal) ? String(aantal) : bedragT(aantal, 'nl'), { grootte: 9.5, kleur: ZW });
     const eh = afbreken(eenheidT(r.eenheid, taal), 9.5, K.oms - K.eenheid - 4)[0] || '';
     pdf.tekst(K.eenheid, y, eh, { grootte: 9.5, kleur: ZW });
     o.omsRegels.forEach((d, j) => pdf.tekst(K.oms, y - j * 12.5, d, { grootte: 9.5, kleur: ZW }));
