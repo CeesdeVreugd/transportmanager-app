@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 33 (33.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 34 (34.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V33.zip
-└── transportmanager-app-V33\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V34.zip
+└── transportmanager-app-V34\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -274,6 +274,11 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
 
+## Voorbeeldfactuur zonder "concept" (V34)
+
+- **Voorbeeld-PDF** van een conceptfactuur is nu precies de factuur zoals hij verstuurd wordt: geen "concept" meer, met het factuurnummer dat hij krijgt (als er intussen geen andere factuur wordt verstuurd), datum van vandaag en vervaldatum.
+- Knop **Al gefactureerd** (zie V33) zit in deze versie zeker mee.
+
 ## Facturatie overzichtelijker, Financieel weg (V33)
 
 - **Klaar om te factureren** toont per klant elke factuur die er komt: elke
@@ -283,6 +288,11 @@ uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
   er op de factuur komt. Dagen die zonder rit zijn geregistreerd gaan per
   klant samen op één **Verzamelfactuur** (met per dag chauffeur, traject,
   uren, km en tariefafspraak). "Alle n facturen maken" blijft per klant.
+- **Al gefactureerd**: is een rit, zending, losse dag of de hele
+  verzamelfactuur al buiten de app om gefactureerd, dan haal je hem met deze
+  knop van de lijst zonder factuur te maken. Terugzetten: bij een rit op de
+  ritpagina (**Markering gefactureerd terugzetten**), bij losse dagen in het
+  weekoverzicht (**Markering terugzetten**).
 - **Weekoverzicht**: de knop "Markeer gefactureerd" is weg (factureren gaat
   via Facturatie). In de kolom Facturatie staat nu per opdrachtgever hoeveel
   dagen op een factuur staan, klaar staan, nog niet klaargezet zijn of

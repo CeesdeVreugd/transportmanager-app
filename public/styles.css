@@ -1442,3 +1442,7 @@ table.xls col.xls-rijnr { width: 44px; }
   .klaar-knop { grid-column: 1 / -1; }
   .klaar-knop .btn { width: 100%; justify-content: center; }
 }
+
+.klaar-knop { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.klaar-knop .btn.ghost { color: var(--muted); font-weight: 500; }
+@media (max-width: 700px) { .klaar-knop { flex-direction: row; } .klaar-knop form { flex: 1; } }

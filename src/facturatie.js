@@ -365,6 +365,7 @@ function klaarItems(h) {
     g.verzamel ||= { items: [], regels: [] };
     g.verzamel.items.push({
       soort: 'dag',
+      id: o.id,
       datum: info.datum,
       chauffeur: info.chauffeur_naam,
       traject: [info.start_plaats, info.eind_plaats].filter(Boolean).join(' → '),
@@ -440,7 +441,7 @@ const bronTabel = (type) => BRON_TABEL[type] || 'opdrachten';
 function synchroniseerGroupage(zendingId) {
   const z = db.prepare('SELECT rit_id FROM rit_zendingen WHERE id = ?').get(zendingId);
   if (!z) return;
-  const t = db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN factuur_id IS NOT NULL THEN 1 ELSE 0 END) AS gef FROM rit_zendingen WHERE rit_id = ?").get(z.rit_id);
+  const t = db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN factuur_id IS NOT NULL OR factuur_status = 'gefactureerd' THEN 1 ELSE 0 END) AS gef FROM rit_zendingen WHERE rit_id = ?").get(z.rit_id);
   if (t.n && t.gef === t.n) db.prepare("UPDATE ritten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE id = ?").run(z.rit_id);
   else db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', gefactureerd = 0 WHERE id = ? AND factuur_status = 'gefactureerd'").run(z.rit_id);
 }
@@ -818,6 +819,9 @@ function klaarItemHtml(x, magMaken, klantId) {
   const knop = magMaken
     ? `<form method="post" action="/facturatie/maken-rit" class="inline-form"><input type="hidden" name="rit_id" value="${e(x.rit_id)}"><input type="hidden" name="klant_id" value="${e(klantId || '')}"><input type="hidden" name="terug" value="klaar">${x.zending_id ? `<input type="hidden" name="zending_id" value="${e(x.zending_id)}">` : ''}<button class="btn primary sm"${x.zonderPrijs ? ' data-confirm="Op deze factuur staat een regel zonder prijs of aantal. Toch een concept maken?"' : ''}>${icoon('plus')}Factuur maken</button></form>`
     : '';
+  const buiten = magMaken
+    ? `<form method="post" action="/facturatie/buiten-app" class="inline-form"><input type="hidden" name="bron" value="${x.zending_id ? 'zending' : 'rit'}"><input type="hidden" name="id" value="${e(x.zending_id || x.rit_id)}"><button class="btn ghost sm" data-confirm="${e(x.titel)} op gefactureerd zetten zonder factuur te maken? Gebruik dit alleen als deze al buiten de app om is gefactureerd.">${icoon('check')}Al gefactureerd</button></form>`
+    : '';
   return `<div class="klaar-item">
   <div class="klaar-info">
     <div class="klaar-titel">${kop} <span class="muted">· ${datumNl(x.datum)}</span>${x.zonderPrijs ? ' <span class="badge b-warn">prijs ontbreekt</span>' : ''}</div>
@@ -825,7 +829,7 @@ function klaarItemHtml(x, magMaken, klantId) {
     ${docs ? `<div class="klaar-docs">${docs}</div>` : ''}
   </div>
   <div class="klaar-bedrag">${euro(x.bedrag)}</div>
-  <div class="klaar-knop">${knop}</div>
+  <div class="klaar-knop">${knop}${buiten}</div>
   <details class="klaar-detail"><summary>Factuurregels (${x.regels.length})</summary>${regelsTabelHtml(x.regels)}</details>
 </div>`;
 }
@@ -836,15 +840,22 @@ function klaarVerzamelHtml(v, magMaken, klantId) {
     .filter(Boolean)
     .join(' + ');
   const dagTabel = dagen.length
-    ? `<div class="tablewrap"><table class="table klaar-regels"><thead><tr><th>Datum</th><th>Chauffeur</th><th>Traject</th><th class="num">Uren</th><th class="num">Km</th><th>Tariefafspraak</th><th class="num">Bedrag</th></tr></thead><tbody>${dagen
+    ? `<div class="tablewrap"><table class="table klaar-regels"><thead><tr><th>Datum</th><th>Chauffeur</th><th>Traject</th><th class="num">Uren</th><th class="num">Km</th><th>Tariefafspraak</th><th class="num">Bedrag</th>${magMaken ? '<th></th>' : ''}</tr></thead><tbody>${dagen
         .map(
           (d) => `<tr><td class="nowrap">${datumNl(d.datum)}</td><td>${e(d.chauffeur || '')}</td><td>${e(d.traject || '—')}</td><td class="num">${getalNl(d.uren)}</td><td class="num">${getalNl(d.km, 0)}</td>
-      <td>${d.tarief ? e(d.tarief) : '<span class="fout-tekst">geen tariefafspraak</span>'}</td><td class="num nowrap">${euro(d.bedrag)}</td></tr>`
+      <td>${d.tarief ? e(d.tarief) : '<span class="fout-tekst">geen tariefafspraak</span>'}</td><td class="num nowrap">${euro(d.bedrag)}</td>${
+            magMaken
+              ? `<td><form method="post" action="/facturatie/buiten-app" class="inline-form"><input type="hidden" name="bron" value="opdracht"><input type="hidden" name="id" value="${e(d.id)}"><button class="btn ghost sm" data-confirm="De dag van ${e(datumNl(d.datum))} op gefactureerd zetten zonder factuur te maken? Alleen als die al buiten de app om is gefactureerd.">Al gefactureerd</button></form></td>`
+              : ''
+          }</tr>`
         )
         .join('')}</tbody></table></div>`
     : '';
   const knop = magMaken && klantId
     ? `<form method="post" action="/facturatie/maken-verzamel" class="inline-form"><input type="hidden" name="klant_id" value="${e(klantId)}"><button class="btn primary sm"${v.zonderPrijs ? ' data-confirm="Op deze verzamelfactuur staan regels zonder prijs. Toch een concept maken?"' : ''}>${icoon('plus')}Verzamelfactuur maken</button></form>`
+    : '';
+  const buiten = magMaken && klantId
+    ? `<form method="post" action="/facturatie/buiten-app" class="inline-form"><input type="hidden" name="bron" value="verzamel"><input type="hidden" name="id" value="${e(klantId)}"><button class="btn ghost sm" data-confirm="Alle ${v.items.length} onderdelen van deze verzamelfactuur op gefactureerd zetten zonder factuur te maken? Alleen als ze al buiten de app om zijn gefactureerd.">${icoon('check')}Al gefactureerd</button></form>`
     : '';
   return `<div class="klaar-item">
   <div class="klaar-info">
@@ -852,7 +863,7 @@ function klaarVerzamelHtml(v, magMaken, klantId) {
     <div class="small">${e(omschr)}</div>
   </div>
   <div class="klaar-bedrag">${euro(v.bedrag)}</div>
-  <div class="klaar-knop">${knop}</div>
+  <div class="klaar-knop">${knop}${buiten}</div>
   <details class="klaar-detail"><summary>Dagen en factuurregels (${v.regels.length})</summary>${dagTabel}${regelsTabelHtml(v.regels)}</details>
 </div>`;
 }
@@ -1357,6 +1368,34 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       return terugNaar('/facturatie?tab=klaar', { fout: fout.message }), true;
     }
   }
+  // Al buiten de app om gefactureerd (V33): rit, zending, losse dag of de
+  // hele verzamelfactuur van een klant van de lijst halen zonder factuur te maken.
+  if (pathname === '/facturatie/buiten-app' && methode === 'POST') {
+    const v = await h.leesFormulier(req);
+    const id = String(v.id || '');
+    let n = 0;
+    let wat = '';
+    if (v.bron === 'rit') {
+      const r = db.prepare("SELECT ritnummer FROM ritten WHERE id = ?").get(id);
+      n = db.prepare("UPDATE ritten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven'").run(id).changes;
+      wat = r ? `Rit ${r.ritnummer}` : 'Rit';
+    } else if (v.bron === 'zending') {
+      n = db.prepare("UPDATE rit_zendingen SET factuur_status = 'gefactureerd' WHERE id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven'").run(id).changes;
+      if (n) synchroniseerGroupage(id);
+      wat = 'Zending';
+    } else if (v.bron === 'opdracht') {
+      n = db.prepare("UPDATE opdrachten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven' AND rit_id IS NULL").run(id).changes;
+      wat = 'Dag';
+    } else if (v.bron === 'verzamel') {
+      n =
+        db.prepare("UPDATE opdrachten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE klant_id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven' AND status = 'afgerond' AND rit_id IS NULL").run(id).changes +
+        db.prepare("UPDATE ritten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE klant_id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven' AND status = 'afgerond' AND soort != 'registratie' AND COALESCE(prijs_type, '') != 'groupage'").run(id).changes;
+      wat = 'Verzamelfactuur';
+    }
+    if (!n) return terugNaar('/facturatie?tab=klaar', { fout: 'Dit staat niet (meer) klaar om te factureren.' }), true;
+    logActie(gebruiker, 'Buiten de app gefactureerd', v.bron === 'verzamel' ? 'klant' : v.bron, id, `${wat}${n > 1 ? ` (${n} onderdelen)` : ''}`);
+    return terugNaar('/facturatie?tab=klaar', { ok: `${wat} staat nu op gefactureerd (buiten de app om). Terugzetten kan op de ritpagina of in het weekoverzicht.` }), true;
+  }
   // Verzamelfactuur: losse dagen zonder rit (en oude ritten) van één klant.
   if (pathname === '/facturatie/maken-verzamel' && methode === 'POST') {
     const v = await h.leesFormulier(req);
@@ -1485,7 +1524,10 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     if (f.pdf_bestand) pdf = fs.readFileSync(bestandPadVoor(f.pdf_bestand));
     else {
       const creditVan = f.credit_van_id ? haalFactuur(f.credit_van_id) : null;
-      pdf = maakFactuurPdf({ f: { ...f, factuurdatum: huidigeDatum(), vervaldatum: plusDagen(huidigeDatum(), Number(f.betaaltermijn) || 30) }, klant: klantVoorFactuur(f), bedrijf: bedrijf(), regels: haalRegels(f.id), concept: true, creditVanNummer: creditVan?.nummer });
+      // Voorbeeld = precies de factuur zoals hij bij versturen wordt: zelfde
+      // opmaak, zonder "concept", met het nummer dat hij dan (naar verwachting) krijgt.
+      const vandaag = huidigeDatum();
+      pdf = maakFactuurPdf({ f: { ...f, nummer: volgendNummer(vandaag.slice(0, 4)), factuurdatum: vandaag, vervaldatum: plusDagen(vandaag, Number(f.betaaltermijn) || 30) }, klant: klantVoorFactuur(f), bedrijf: bedrijf(), regels: haalRegels(f.id), creditVanNummer: creditVan?.nummer });
     }
     // Eigen PDF: geen CSP (de PDF-weergave van de browser weigert die) en
     // SAMEORIGIN, zodat de factuurkaart hem in een iframe kan tonen.

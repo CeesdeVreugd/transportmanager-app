@@ -730,6 +730,9 @@ function pagRit(gebruiker, rit, url, h) {
       stappen.push(`<form method="post" action="/facturatie/maken-rit"><input type="hidden" name="rit_id" value="${e(rit.id)}"><button class="btn primary block">${icoon('euro')}Factuur maken</button></form>`);
     if (rit.factuur_status === 'vrijgegeven')
       stappen.push(`<form method="post" action="/rit/${e(rit.id)}/terugzetten"><button class="btn block">Terug van facturatie</button></form>`);
+    // Buiten de app om als gefactureerd gemarkeerd (V33): terugzetten kan.
+    if (rit.factuur_status === 'gefactureerd' || db.prepare("SELECT 1 FROM rit_zendingen WHERE rit_id = ? AND factuur_status = 'gefactureerd' AND factuur_id IS NULL LIMIT 1").get(rit.id))
+      stappen.push(`<form method="post" action="/rit/${e(rit.id)}/markering-terug"><button class="btn block" data-confirm="De markering 'gefactureerd' terugzetten? De rit komt weer bij Facturatie → Klaar om te factureren.">Markering gefactureerd terugzetten</button></form>`);
   }
   const zOpFactuur = zendingOpFactuur(rit.id);
   if (rit.status === 'afgerond' && !rit.factuur_id && !zOpFactuur && beheer)
@@ -1113,6 +1116,15 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     logActie(gebruiker, 'Rit afgerond', 'rit', rit.id, `Rit ${rit.ritnummer}`);
     if (klaarFout) return terug(ritPad, { fout: `Rit afgerond, maar nog niet klaargezet: ${klaarFout}` }), true;
     return terug(ritPad, { ok: v.klaarzetten === '1' && magKlaarzetten(gebruiker) ? 'Rit afgerond en klaargezet voor facturatie.' : 'Rit afgerond.' }), true;
+  }
+  if (methode === 'POST' && sub === 'markering-terug') {
+    if (!magKlaarzetten(gebruiker)) return geenToegang(), true;
+    const n =
+      db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', gefactureerd = 0 WHERE id = ? AND factuur_id IS NULL AND factuur_status = 'gefactureerd'").run(rit.id).changes +
+      db.prepare("UPDATE rit_zendingen SET factuur_status = 'vrijgegeven' WHERE rit_id = ? AND factuur_id IS NULL AND factuur_status = 'gefactureerd'").run(rit.id).changes;
+    if (n && rit.prijs_type === 'groupage') db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', gefactureerd = 0 WHERE id = ?").run(rit.id);
+    logActie(gebruiker, 'Markering gefactureerd teruggezet', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+    return terug(ritPad, { ok: 'De rit staat weer klaar voor facturatie.' }), true;
   }
   if (methode === 'POST' && (sub === 'klaarzetten' || sub === 'terugzetten')) {
     if (!magKlaarzetten(gebruiker)) return geenToegang(), true;
