@@ -293,7 +293,7 @@ export function berekenTotalen(regels) {
  * bedrijf: { naam, adres, postcode, plaats, telefoon, email, website, kvk, btw, iban, bic, slogan, voorwaarden }
  * rit (optioneel): { van, naar } — laad- en losadres bij een factuur van één rit.
  */
-export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, creditVanNummer = null, rit = null }) {
+export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, creditVanNummer = null, rit = null, voorbeeld = false }) {
   const pdf = new Pdf();
   const taal = taalCode(f.taal || (klant && klant.taal));
   const t = tekst(taal);
@@ -323,19 +323,19 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
     let y = A4_H - 44;
     pdf.tekst(X, y, bedrijf.naam || '', { grootte: 10, vet: true, kleur: ZW });
     y -= 13;
+    // Velden met een aanhef staan er altijd, ook als ze (nog) leeg zijn,
+    // zodat de opbouw van de factuur altijd gelijk is (bijv. "Btw-nr.:").
     const regelsRechts = [
-      bedrijf.adres,
+      ...String(bedrijf.adres || '').split(/\r?\n/),
       [bedrijf.postcode, bedrijf.plaats].filter(Boolean).join(' '),
-      bedrijf.email ? `E: ${bedrijf.email}` : '',
-      bedrijf.telefoon ? `T: ${bedrijf.telefoon}` : '',
-      bedrijf.website ? `W: ${bedrijf.website}` : '',
-      bedrijf.kvk ? `${t.kopKvk} ${bedrijf.kvk}` : '',
-      bedrijf.iban ? `IBAN ${bedrijf.iban}` : '',
-      bedrijf.bic ? `BIC ${bedrijf.bic}` : '',
-      bedrijf.btw ? `${t.kopBtw} ${bedrijf.btw}` : '',
-    ]
-      .flatMap((r) => String(r || '').split(/\r?\n/))
-      .filter((r) => r.trim());
+      `E: ${bedrijf.email || ''}`,
+      `T: ${bedrijf.telefoon || ''}`,
+      `W: ${bedrijf.website || ''}`,
+      `${t.kopKvk}: ${bedrijf.kvk || ''}`,
+      `IBAN: ${bedrijf.iban || ''}`,
+      `BIC: ${bedrijf.bic || ''}`,
+      `${t.kopBtw}: ${bedrijf.btw || ''}`,
+    ].filter((r) => String(r || '').trim());
     for (const r of regelsRechts) {
       pdf.tekst(X, y, r, { grootte: 8.5, kleur: ZW });
       y -= 11.5;
@@ -413,12 +413,13 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
   ];
   const labelB = Math.max(...meta.map(([k]) => tekstBreedte(k, 10))) + 8;
   // Referentie van de klant rechts naast de factuurgegevens, vetgedrukt.
-  if (f.uw_referentie) {
+  {
+    // Uw referentie: aanhef altijd, waarde vet als die er is.
     const RXR = 330;
     const label = `${t.uwReferentie}: `;
     pdf.tekst(RXR, y, label, { grootte: 10, vet: true, kleur: ZW });
     const vx = RXR + tekstBreedte(label, 10, true);
-    afbreken(String(f.uw_referentie), 10, R - vx, true).forEach((d, i) => pdf.tekst(vx, y - i * 14, d, { grootte: 10, vet: true, kleur: ZW }));
+    if (f.uw_referentie) afbreken(String(f.uw_referentie), 10, R - vx, true).forEach((d, i) => pdf.tekst(vx, y - i * 14, d, { grootte: 10, vet: true, kleur: ZW }));
   }
   for (const [k, v, stijl] of meta) {
     const groot = stijl === 'groot';
@@ -508,7 +509,7 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
 
   // ---- Betaaltekst en opmerkingen ----
   const noten = [];
-  if (!isCredit && bedrijf.iban) noten.push(t.betaling(kort(f.vervaldatum) || t.deVervaldatum, bedrijf.iban));
+  if (!isCredit) noten.push(t.betaling(kort(f.vervaldatum) || t.deVervaldatum, bedrijf.iban || '…'));
   if (isCredit) noten.push(t.creditNota);
   if (totalen.btwRegels.some((b) => b.code === 'nul')) noten.push(t.notaNul);
   if (f.opmerking) noten.push(...String(f.opmerking).split(/\r?\n/).filter((r) => r.trim()));

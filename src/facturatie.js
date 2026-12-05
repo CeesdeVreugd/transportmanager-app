@@ -1508,9 +1508,11 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     if (methode === 'POST') {
       const v = await h.leesFormulier(req);
       const tekstVelden = ['bedrijf_naam', 'bedrijf_adres', 'bedrijf_postcode', 'bedrijf_plaats', 'bedrijf_telefoon', 'bedrijf_email', 'bedrijf_website', 'bedrijf_kvk', 'bedrijf_btw', 'bedrijf_iban', 'bedrijf_bic', 'bedrijf_slogan', 'mail_onderwerp', 'mail_tekst', 'credit_onderwerp', 'credit_tekst'];
+      // Een fout btw-nummer houdt de rest niet tegen: alles opslaan, btw-nummer
+      // blijft dan het oude en er komt een melding.
       const btw = normaliseerBtw(v.bedrijf_btw);
-      if (v.bedrijf_btw && !btw) return terugNaar('/facturatie/instellingen', { fout: 'Ongeldig btw-nummer. Gebruik het formaat NL123456789B01.' }), true;
-      v.bedrijf_btw = btw || '';
+      const btwFout = !!(v.bedrijf_btw && !btw);
+      v.bedrijf_btw = btwFout ? inst('bedrijf_btw') : btw || '';
       for (const k of tekstVelden) zetAppInstelling(`fact_${k}`, String(v[k] || '').trim().slice(0, k.endsWith('tekst') ? 3000 : 200));
       zetAppInstelling('fact_bedrijf_voorwaarden', String(v.bedrijf_voorwaarden || '').trim().slice(0, 600));
       zetAppInstelling('fact_betaaltermijn', String(Math.min(365, Math.max(0, parseInt(v.betaaltermijn, 10) || 30))));
@@ -1526,6 +1528,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       const start = parseInt(v.startnummer, 10);
       zetAppInstelling(`fact_startnummer_${jaar}`, start > 0 && start < 100000 ? String(start) : '');
       logActie(gebruiker, 'Instellingen facturatie gewijzigd', 'facturatie');
+      if (btwFout) return terugNaar('/facturatie/instellingen', { fout: 'De instellingen zijn opgeslagen, maar het btw-nummer niet: dat is ongeldig. Gebruik het formaat NL123456789B01.' }), true;
       return terugNaar('/facturatie/instellingen', { ok: 'Instellingen opgeslagen.' }), true;
     }
   }
@@ -1548,7 +1551,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       // Voorbeeld = precies de factuur zoals hij bij versturen wordt: zelfde
       // opmaak, zonder "concept", met het nummer dat hij dan (naar verwachting) krijgt.
       const vandaag = huidigeDatum();
-      pdf = maakFactuurPdf({ f: { ...f, nummer: volgendNummer(vandaag.slice(0, 4)), factuurdatum: vandaag, vervaldatum: plusDagen(vandaag, Number(f.betaaltermijn) || 30) }, klant: klantVoorFactuur(f), bedrijf: bedrijf(), regels: haalRegels(f.id), creditVanNummer: creditVan?.nummer });
+      pdf = maakFactuurPdf({ f: { ...f, nummer: volgendNummer(vandaag.slice(0, 4)), factuurdatum: vandaag, vervaldatum: plusDagen(vandaag, Number(f.betaaltermijn) || 30) }, klant: klantVoorFactuur(f), bedrijf: bedrijf(), regels: haalRegels(f.id), creditVanNummer: creditVan?.nummer, voorbeeld: true });
     }
     // Eigen PDF: geen CSP (de PDF-weergave van de browser weigert die) en
     // SAMEORIGIN, zodat de factuurkaart hem in een iframe kan tonen.

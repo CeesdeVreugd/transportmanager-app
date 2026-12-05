@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 37 (37.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 39 (39.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V37.zip
-└── transportmanager-app-V37\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V39.zip
+└── transportmanager-app-V39\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,15 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Aanhef altijd zichtbaar (V39)
+
+- Op de factuur (voorbeeld én echt) staan de aanheffen altijd, ook als het veld leeg is: rechtsboven E:, T:, W:, KvK:, IBAN:, BIC: en Btw-nr.:, en rechts **Uw referentie:**. De rode plaatshouders uit V38 zijn vervallen. In de betaalzin staat "…" zolang er geen IBAN is.
+
+## Voorbeeldfactuur toont alles (V38)
+
+- Het voorbeeld van een conceptfactuur laat de volledige opbouw zien. Wat nog niet is ingevuld staat er in rood tussen haken op de plek waar het komt: bedrijfsadres, KvK, IBAN en btw-nummer rechtsboven, **Uw referentie** (vet, rechts) en de betaalzin met IBAN.
+- Facturatie → Instellingen: een ongeldig btw-nummer houdt de rest niet meer tegen; alle andere gegevens worden opgeslagen en alleen het btw-nummer wordt gemeld.
 
 ## Adres in één regel (V37)
 
