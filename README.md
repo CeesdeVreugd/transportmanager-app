@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 35 (35.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 37 (37.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V35.zip
-└── transportmanager-app-V35\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V37.zip
+└── transportmanager-app-V37\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,14 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Adres in één regel (V37)
+
+- Staat het adres van een klant (of van het eigen bedrijf) in één regel, zoals Google het geeft ("De Vlasman 6, 6669 ND Dodewaard"), en zijn postcode en plaats leeg, dan haalt de app die eruit. De controle vóór versturen meldt dan niet meer ten onrechte dat het adres ontbreekt, en op de factuur staan straat en postcode + plaats op aparte regels. Bij opslaan van een relatie worden de velden meteen goed gevuld.
+
+## T.a.v. Crediteurenadministratie (V36)
+
+- Onder het factuuradres staat altijd "T.a.v. Crediteurenadministratie" (DE: z. Hd. Kreditorenbuchhaltung, EN: Attn. Accounts Payable, FR: À l'att. de Service comptabilité fournisseurs). Het veld T.a.v. bij relaties is daarom weg.
 
 ## Factuur-PDF bijgewerkt (V35)
 

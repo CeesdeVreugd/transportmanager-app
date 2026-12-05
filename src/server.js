@@ -11,7 +11,7 @@ import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
 import { behandelRitten, ritOpbrengst } from './ritten.js';
 import { behandelAdres } from './adres.js';
 import { behandelViewers, registreerBron } from './viewers.js';
-import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw } from './facturatie.js';
+import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw, adresAangevuld } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
 import { berekenAfstandKm, routeBerekeningActief, plaatsBijCoordinaten } from './routing.js';
@@ -2620,7 +2620,9 @@ const server = http.createServer(async (req, res) => {
       if (klantGegevensMatch && methode === 'POST') {
         const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantGegevensMatch[1]);
         if (!klant) return stuurHtml(res, 404, 'Klant niet gevonden.');
-        const v = await leesFormulier(req);
+        const v0 = await leesFormulier(req);
+        // Adres in één regel (bijv. van Google): postcode en plaats eruit halen.
+        const v = { ...v0, ...adresAangevuld({ adres: String(v0.adres || '').trim(), postcode: String(v0.postcode || '').trim(), plaats: String(v0.plaats || '').trim() }) };
         const t = (x, n) => String(x || '').trim().slice(0, n) || null;
         const naam = t(v.naam, 120);
         if (!naam) return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?fout=naam`);

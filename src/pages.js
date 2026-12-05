@@ -641,7 +641,6 @@ ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
   <section class="card">
     <h2>Factuurgegevens</h2>
     <div class="fgrid">
-      <label class="f">T.a.v.<input type="text" name="tav" value="${v('tav')}" maxlength="120" placeholder="Bijv. Crediteurenadministratie"${dis}></label>
       <label class="f">Factuur-e-mailadres(sen)<input type="text" name="factuur_email" value="${v('factuur_email')}" maxlength="300" placeholder="facturen@klant.nl; boekhouding@klant.nl"${dis}></label>
       <label class="f">Betaaltermijn (dagen, leeg = standaard)<input type="number" min="0" max="365" name="betaaltermijn" value="${klant.betaaltermijn ?? ''}"${dis}></label>
       <label class="f">Btw-regeling<select name="btw_regeling"${dis}>${kies(BTW_REGELINGEN_KLANT, klant.btw_regeling || 'nl')}</select></label>

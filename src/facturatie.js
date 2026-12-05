@@ -53,7 +53,23 @@ function bedrijf() {
   const b = {};
   for (const k of ['naam', 'adres', 'postcode', 'plaats', 'telefoon', 'email', 'website', 'kvk', 'btw', 'iban', 'bic', 'slogan', 'voorwaarden']) b[k] = inst(`bedrijf_${k}`);
   b.land = 'NL';
-  return b;
+  return adresAangevuld(b);
+}
+// Adres in één regel (zoals Google het geeft: "De Vlasman 6, 6669 ND Dodewaard")
+// terwijl postcode en plaats leeg zijn: die eruit halen, zodat de factuur en de
+// controle vóór versturen ze wel zien.
+export function adresAangevuld(k) {
+  if (!k || !k.adres || (k.postcode && k.plaats)) return k;
+  const delen = String(k.adres).split(/\s*[,\n]\s*/).filter(Boolean);
+  for (let i = delen.length - 1; i > 0; i--) {
+    const m = /^(\d{4}\s?[A-Z]{2}|\d{4,5}|[A-Z]{1,2}\d[\dA-Z]?\s?\d[A-Z]{2})\s+(.+)$/i.exec(delen[i]);
+    if (m) {
+      return { ...k, adres: delen.slice(0, i).join(', '), postcode: k.postcode || m[1].toUpperCase().replace(/^(\d{4})([A-Z]{2})$/, '$1 $2'), plaats: k.plaats || m[2] };
+    }
+  }
+  // Alleen "straat, plaats" zonder postcode: plaats wel overnemen.
+  if (!k.plaats && delen.length > 1 && !/\d/.test(delen[delen.length - 1])) return { ...k, adres: delen.slice(0, -1).join(', '), plaats: delen[delen.length - 1] };
+  return k;
 }
 function goedkeurderIds() {
   const ids = String(inst('goedkeurders') || '')
@@ -166,7 +182,7 @@ function klantVoorFactuur(f) {
       /* val terug op de huidige gegevens */
     }
   }
-  return db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id) || { naam: 'Onbekende klant' };
+  return adresAangevuld(db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id)) || { naam: 'Onbekende klant' };
 }
 
 // ---------------------------------------------------------------- bronnen → regels
@@ -624,7 +640,7 @@ function bestandPadVoor(relatief) {
 /** Nummer toekennen, PDF en UBL maken en bewaren. Idempotent: een al definitieve factuur blijft gelijk. */
 function maakDefinitief(f, gebruiker) {
   if (f.nummer) return haalFactuur(f.id);
-  const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id);
+  const klant = adresAangevuld(db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id));
   const mist = ontbrekendeGegevens(f, klant);
   if (mist.length) throw new Error(`Nog niet compleet: ${mist.join(', ')}.`);
   db.exec('BEGIN IMMEDIATE');
@@ -1018,7 +1034,7 @@ function pagFactuur(f, gebruiker, url) {
   const creditVan = f.credit_van_id ? haalFactuur(f.credit_van_id) : null;
   const credits = db.prepare("SELECT id, nummer, status FROM facturen WHERE credit_van_id = ?").all(f.id);
   const naar = splitsAdressen(klant.factuur_email || klant.email);
-  const mist = f.nummer ? [] : ontbrekendeGegevens(f, db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id));
+  const mist = f.nummer ? [] : ontbrekendeGegevens(f, adresAangevuld(db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id)));
 
   // ---- Acties ----
   const knoppen = [];
@@ -1120,7 +1136,7 @@ ${credits.length ? `<div class="flash info">Gecrediteerd met ${credits.map((c) =
   ${gegevensHtml}
   <section class="card">
     <h2>Klant</h2>
-    <div class="small">${e(klant.naam || '')}${klant.tav ? `<br>T.a.v. ${e(klant.tav)}` : ''}${klant.adres ? `<br>${e(klant.adres).replace(/\n/g, '<br>')}` : ''}${klant.postcode || klant.plaats ? `<br>${e([klant.postcode, klant.plaats].filter(Boolean).join(' '))}` : ''}
+    <div class="small">${e(klant.naam || '')}<br>T.a.v. Crediteurenadministratie${klant.adres ? `<br>${e(klant.adres).replace(/\n/g, '<br>')}` : ''}${klant.postcode || klant.plaats ? `<br>${e([klant.postcode, klant.plaats].filter(Boolean).join(' '))}` : ''}
     <br><span class="muted">Factuur naar:</span> ${naar.length ? e(naar.join(', ')) : '<b style="color:var(--bad)">geen e-mailadres</b>'}
     ${f.verstuurd_op ? `<br><span class="muted">Verstuurd:</span> ${datumNl(f.verstuurd_op)}` : ''}${f.reeleezee_op ? `<br><span class="muted">Naar Reeleezee:</span> ${datumNl(f.reeleezee_op)}` : ''}${f.betaald_op ? `<br><span class="muted">Betaald:</span> ${datumNl(f.betaald_op)}` : ''}</div>
     ${concept && f.klant_id && kan(gebruiker, 'relaties', BEWERKEN) ? `<p style="margin:8px 0 0"><a class="small" href="/planner/klanten/${e(f.klant_id)}#factuurgegevens">Klantgegevens aanpassen</a></p>` : ''}
@@ -1634,7 +1650,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     if (f.status !== 'concept') return terugNaar(hier, { fout: 'Deze factuur is geen concept meer.' }), true;
     const goedkeurders = goedkeurderIds();
     if (!goedkeurders.length) return terugNaar(hier, { fout: 'Er zijn geen goedkeurders ingesteld; je kunt hem direct versturen.' }), true;
-    const mist = ontbrekendeGegevens(f, db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id));
+    const mist = ontbrekendeGegevens(f, adresAangevuld(db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id)));
     if (mist.length) return terugNaar(hier, { fout: `Nog niet compleet: ${mist.join(', ')}.` }), true;
     if (!db.prepare("UPDATE facturen SET status = 'ter_goedkeuring', bijgewerkt_op = datetime('now') WHERE id = ? AND status = 'concept'").run(f.id).changes) {
       return terugNaar(hier, { fout: 'Deze factuur is geen concept meer.' }), true;
@@ -1749,7 +1765,6 @@ export function klantFactuurFormHtml(klant, { bewerkbaar = true } = {}) {
   <form method="post" action="/planner/klanten/${e(klant.id)}/gegevens" class="form">
     <div class="fgrid">
       <label class="f">Naam<input type="text" name="naam" value="${v('naam')}" required maxlength="120"${dis}></label>
-      <label class="f">T.a.v.<input type="text" name="tav" value="${v('tav')}" maxlength="120"${dis}></label>
       <label class="f full">Adres (straat en huisnummer)<textarea name="adres" rows="2" maxlength="300"${dis}>${v('adres')}</textarea></label>
       <label class="f">Postcode<input type="text" name="postcode" value="${v('postcode')}" maxlength="12"${dis}></label>
       <label class="f">Plaats<input type="text" name="plaats" value="${v('plaats')}" maxlength="80"${dis}></label>

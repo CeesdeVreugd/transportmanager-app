@@ -366,7 +366,8 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
   const landRegel = (land) => (land && (land !== 'NL' || taal !== 'nl') ? landT(land, taal) : '');
   const factuurAdres = [
     klant.naam,
-    klant.tav ? `${t.tav} ${klant.tav}` : '',
+    // Altijd ter attentie van de crediteurenadministratie (vertaald).
+    `${t.tav} ${t.crediteuren}`,
     ...String(klant.adres || '').split(/\r?\n/),
     [klant.postcode, klant.plaats].filter(Boolean).join('  '),
     landRegel(klant.land),
