@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V39: aanhef van lege velden altijd op de factuur"
+set "OMSCHRIJVING=Transport Manager V40: XML (UBL) van verkoopfacturen downloaden en exporteren"
 
 echo.
 echo ============================================

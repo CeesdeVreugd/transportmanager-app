@@ -18,6 +18,7 @@
 // Statussen: concept → ter_goedkeuring → definitief → verstuurd → betaald.
 // "definitief" = nummer en PDF zijn er, maar versturen is (nog) niet gelukt.
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { viewerAttr, viewerUrl } from './viewers.js';
 import path from 'node:path';
 import db, { DATA_DIR, nieuweId, appInstelling, zetAppInstelling } from './db.js';
@@ -631,6 +632,56 @@ function volgendNummer(jaar) {
   return `${jaar}${String(volgend).padStart(4, '0')}`;
 }
 
+// Eenvoudige zip (zonder compressie) voor de XML-export.
+function maakZip(bestanden) {
+  const delen = [];
+  const centraal = [];
+  let offset = 0;
+  const d = new Date();
+  const tijd = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const datum = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const b of bestanden) {
+    const naam = Buffer.from(b.naam, 'utf8');
+    const crc = zlib.crc32(b.data);
+    const lokaal = Buffer.alloc(30);
+    lokaal.writeUInt32LE(0x04034b50, 0);
+    lokaal.writeUInt16LE(20, 4);
+    lokaal.writeUInt16LE(0x0800, 6);
+    lokaal.writeUInt16LE(0, 8);
+    lokaal.writeUInt16LE(tijd, 10);
+    lokaal.writeUInt16LE(datum, 12);
+    lokaal.writeUInt32LE(crc, 14);
+    lokaal.writeUInt32LE(b.data.length, 18);
+    lokaal.writeUInt32LE(b.data.length, 22);
+    lokaal.writeUInt16LE(naam.length, 26);
+    lokaal.writeUInt16LE(0, 28);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt16LE(20, 4);
+    c.writeUInt16LE(20, 6);
+    c.writeUInt16LE(0x0800, 8);
+    c.writeUInt16LE(0, 10);
+    c.writeUInt16LE(tijd, 12);
+    c.writeUInt16LE(datum, 14);
+    c.writeUInt32LE(crc, 16);
+    c.writeUInt32LE(b.data.length, 20);
+    c.writeUInt32LE(b.data.length, 24);
+    c.writeUInt16LE(naam.length, 28);
+    c.writeUInt32LE(offset, 42);
+    delen.push(lokaal, naam, b.data);
+    centraal.push(c, naam);
+    offset += 30 + naam.length + b.data.length;
+  }
+  const cd = Buffer.concat(centraal);
+  const eind = Buffer.alloc(22);
+  eind.writeUInt32LE(0x06054b50, 0);
+  eind.writeUInt16LE(bestanden.length, 8);
+  eind.writeUInt16LE(bestanden.length, 10);
+  eind.writeUInt32LE(cd.length, 12);
+  eind.writeUInt32LE(offset, 16);
+  return Buffer.concat([...delen, cd, eind]);
+}
+
 function bestandPadVoor(relatief) {
   const vol = path.normalize(path.join(FACTUREN_DIR, String(relatief || '')));
   if (!vol.startsWith(FACTUREN_DIR + path.sep)) throw new Error('Ongeldig pad.');
@@ -961,7 +1012,13 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
       ? `<div class="actions"><details class="uitklap-knop"><summary class="btn">${icoon('plus')}Losse factuur</summary>
     <form method="post" action="/facturatie/los" class="card form uitklap-paneel">
       <label class="f">Klant<select name="klant_id" required><option value="">— Kies klant —</option>${klanten.map((k) => `<option value="${e(k.id)}">${e(k.naam)}</option>`).join('')}</select></label>
-      <button class="btn primary">Concept maken</button></form></details></div>`
+      <button class="btn primary">Concept maken</button></form></details>
+    <details class="uitklap-knop"><summary class="btn">${icoon('download')}XML exporteren</summary>
+    <form method="get" action="/facturatie/xml-export" class="card form uitklap-paneel">
+      <p class="hint" style="margin:0">Alle definitieve facturen (en creditfacturen) met een factuurdatum in deze periode als XML (UBL) in één zip, om in Reeleezee in te lezen.</p>
+      <label class="f">Van<input type="date" name="van" value="${huidigeDatum().slice(0, 8)}01" required></label>
+      <label class="f">Tot en met<input type="date" name="tot" value="${huidigeDatum()}" required></label>
+      <button class="btn primary">${icoon('download')}Zip downloaden</button></form></details></div>`
       : ''
   }</div>
 ${tabs('facturen', gebruiker)}
@@ -1042,7 +1099,8 @@ function pagFactuur(f, gebruiker, url) {
     `<form method="post" action="/facturatie/${e(f.id)}/${actie}"${bevestig ? ` data-confirm="${e(bevestig)}"` : ''}>${extra}<button class="${cls} block">${label}</button></form>`;
   if (magBewerken && concept) {
     if (goedkeurders.length) knoppen.push(form('aanbieden', 'Ter goedkeuring aanbieden', 'btn primary', '', 'Factuur ter goedkeuring aanbieden?'));
-    else knoppen.push(form('versturen', `${icoon('check')}Versturen`, 'btn btn-start', '', `Factuur definitief maken (nummer toekennen) en versturen naar ${naar.join(', ') || 'de klant'}?`) + '<p class="hint" style="margin:0">Krijgt een factuurnummer en gaat met PDF en UBL naar de klant en Reeleezee.</p>');
+    else knoppen.push(form('versturen', `${icoon('check')}Versturen`, 'btn btn-start', '', `Factuur definitief maken (nummer toekennen) en versturen naar ${naar.join(', ') || 'de klant'}?`) + '<p class="hint" style="margin:0">Krijgt een factuurnummer en gaat met PDF en XML (UBL) naar de klant en Reeleezee.</p>');
+    if (!goedkeurders.length) knoppen.push(form('definitief', 'Definitief maken zonder versturen', 'btn', '', 'Factuur definitief maken (nummer toekennen) zonder hem te mailen? Daarna kun je de PDF en de XML downloaden en later alsnog versturen.'));
   }
   if (f.status === 'ter_goedkeuring') {
     if (ikKeur && !akkoordIds.has(gebruiker.id) && magBewerken) knoppen.push(form('goedkeuren', `${icoon('check')}Goedkeuren`, 'btn btn-start', '', 'Factuur goedkeuren? Na de laatste goedkeuring gaat hij automatisch naar de klant.'));
@@ -1126,7 +1184,7 @@ function pagFactuur(f, gebruiker, url) {
   return `<div class="crumbs"><a href="/facturatie">Facturatie</a> / ${e(factuurTitel(f))}</div>
 <div class="pagehead"><div><h1>${e(factuurTitel(f))} ${statusBadge(f)}</h1>
   <p>${e(klant.naam || '')}${f.factuurdatum ? ` · ${datumNl(f.factuurdatum)}` : ''}${f.vervaldatum && f.soort === 'factuur' ? ` · vervalt ${datumNl(f.vervaldatum)}` : ''}${creditVan ? ` · credit op <a href="/facturatie/${e(creditVan.id)}">${e(creditVan.nummer)}</a>` : ''}</p></div>
-  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl">${icoon('download')}UBL</a>` : ''}</div></div>
+  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl" download>${icoon('download')}XML (UBL)</a>` : ''}</div></div>
 ${flash(url)}
 ${f.verzendfout && f.status === 'definitief' ? `<div class="flash error">Versturen mislukt: ${e(f.verzendfout)}</div>` : ''}
 ${f.nummer && ['verstuurd', 'betaald'].includes(f.status) && !f.reeleezee_op && splitsAdressen(inst('reeleezee_inbox')).length ? '<div class="flash info">Deze factuur is nog niet in de Reeleezee-inbox aangekomen. Gebruik "Naar Reeleezee sturen".</div>' : ''}
@@ -1418,6 +1476,29 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     return terugNaar('/facturatie?tab=klaar', { ok: `${wat} staat nu op gefactureerd (buiten de app om). Terugzetten kan op de ritpagina of in het weekoverzicht.` }), true;
   }
   // Verzamelfactuur: losse dagen zonder rit (en oude ritten) van één klant.
+  // XML (UBL) van alle definitieve facturen in een periode, in één zip.
+  if (pathname === '/facturatie/xml-export' && methode === 'GET') {
+    const van = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('van') || '') ? url.searchParams.get('van') : '0000-01-01';
+    const tot = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('tot') || '') ? url.searchParams.get('tot') : '9999-12-31';
+    const rijen = db.prepare('SELECT nummer, ubl_bestand FROM facturen WHERE nummer IS NOT NULL AND ubl_bestand IS NOT NULL AND factuurdatum BETWEEN ? AND ? ORDER BY nummer').all(van, tot);
+    const bestanden = [];
+    for (const r of rijen) {
+      try {
+        bestanden.push({ naam: `${r.nummer}.xml`, data: fs.readFileSync(bestandPadVoor(r.ubl_bestand)) });
+      } catch {
+        /* bestand ontbreekt: overslaan */
+      }
+    }
+    if (!bestanden.length) return terugNaar('/facturatie', { fout: 'Geen definitieve facturen met XML in deze periode.' }), true;
+    logActie(gebruiker, 'XML-export facturen', 'facturatie', null, `${bestanden.length} factu(u)r(en), ${van} t/m ${tot}`);
+    res.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="facturen-xml-${van}-tm-${tot}.zip"`,
+      'Cache-Control': 'private, no-store',
+    });
+    res.end(maakZip(bestanden));
+    return true;
+  }
   if (pathname === '/facturatie/maken-verzamel' && methode === 'POST') {
     const v = await h.leesFormulier(req);
     try {
@@ -1705,6 +1786,17 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     try {
       const verstuurd = await verstuur(f, gebruiker);
       return terugNaar(hier, { ok: `Factuur ${verstuurd.nummer} is verstuurd.` }), true;
+    } catch (fout) {
+      return terugNaar(hier, { fout: fout.message }), true;
+    }
+  }
+
+  // Definitief maken zonder te mailen: nummer, PDF en XML (UBL) worden gemaakt.
+  if (actie === 'definitief') {
+    if (!['concept'].includes(f.status) || goedkeurderIds().length) return terugNaar(hier, { fout: 'Deze factuur kan nu niet definitief gemaakt worden.' }), true;
+    try {
+      const def = maakDefinitief(f, gebruiker);
+      return terugNaar(hier, { ok: `Factuur ${def.nummer} is definitief. Download de XML met de knop XML (UBL) bovenaan.` }), true;
     } catch (fout) {
       return terugNaar(hier, { fout: fout.message }), true;
     }
