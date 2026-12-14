@@ -51,7 +51,7 @@ export function icoon(naam) {
   return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONEN[naam] || ''}</svg>`;
 }
 
-export const APP_VERSIE = '56.0.0';
+export const APP_VERSIE = '57.0.0';
 
 function kanModule(gebruiker, module) {
   return !!gebruiker && ((gebruiker.rechten || {})[module] || 0) >= 1;
@@ -74,7 +74,7 @@ function menuGroepen(gebruiker) {
     ['Overzichten & financiën', [
       ['/facturatie', 'Facturatie', 'euro', 'facturatie', 'facturatie'],
       ['/planner/week-uitdraai', 'Weekoverzicht', 'kalender', 'week-uitdraai', 'overzichten'],
-      ['/planner/uren', 'Uren per chauffeur', 'stuur', 'chauffeurs', 'chauffeurs'],
+      ['/planner/uren', 'Urenbeheer', 'stuur', 'chauffeurs', 'chauffeurs'],
       ...(mijnwerk ? [['/planner/dashboard', 'Bedrijfsdashboard', 'nacalculatie', 'bedrijfsdashboard', 'overzichten']] : []),
     ]],
     ['Wagenpark', [

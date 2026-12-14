@@ -1672,3 +1672,15 @@ document.addEventListener('change', function (ev) {
   });
   alles();
 })();
+
+// Keuzelijst die bij elke wijziging verstuurt, ook bij een lege keuze (urenregel: geen rit).
+document.addEventListener('change', function (ev) {
+  var t = ev.target;
+  if (t && t.hasAttribute && t.hasAttribute('data-auto-submit-leeg') && t.form) t.form.submit();
+});
+// Klikbare tabelregel (data-href).
+document.addEventListener('click', function (ev) {
+  var tr = ev.target.closest && ev.target.closest('tr[data-href]');
+  if (!tr || ev.target.closest('a, button, input, select, label')) return;
+  location.href = tr.getAttribute('data-href');
+});

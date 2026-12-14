@@ -1511,12 +1511,12 @@ function dagformPuntHtml(soort, opdracht, { datum = null, eindDag = 0 } = {}) {
   const begin = soort === 'start';
   const p = begin ? 'opdracht_start' : 'opdracht_eind';
   return `<div class="dagform-punt dagform-punt-${soort}">
-    <div class="dagform-puntkop"><span class="dagform-ico">${begin ? DAG_ICO.start : DAG_ICO.eind}</span>${begin ? 'Gestart' : 'Thuiskomst'}</div>
+    <div class="dagform-puntkop"><span class="dagform-ico">${begin ? DAG_ICO.start : DAG_ICO.eind}</span>${begin ? 'Gestart' : 'Stopplaats'}</div>
     <div class="dagform-velden dv-punt">
       <label class="v-plaats">${begin ? 'Beginplaats' : 'Plaats'}
         <input type="text" data-locatie name="${p}_plaats" value="${escapeHtml((begin ? opdracht.start_plaats : opdracht.eind_plaats) || '')}">
       </label>
-      <label class="v-tijd">${begin ? 'Begintijd' : 'Tijd thuis'}
+      <label class="v-tijd">${begin ? 'Begintijd' : 'Tijd'}
         <input type="time" name="${p}_tijd" value="${escapeHtml((begin ? opdracht.start_tijd : opdracht.eind_tijd) || '')}">
       </label>${
         begin

@@ -21,7 +21,7 @@ export const MODULES = [
   ['facturatie', 'Facturatie (verkoopfacturen & grootboek)'],
   ['wagenpark', 'Wagenpark (voertuigen & incidenten)'],
   ['relaties', 'Relaties (klanten & tarieven)'],
-  ['chauffeurs', 'Uren per chauffeur'],
+  ['chauffeurs', 'Urenbeheer'],
   ['beheer', 'Beheer (gebruikers, rechten & back-ups)'],
 ];
 export const MODULE_SLEUTELS = MODULES.map(([m]) => m);

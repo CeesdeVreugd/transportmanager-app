@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V56: lopende dag verwijderen"
+set "OMSCHRIJVING=Transport Manager V57: urenbeheer met uurkaarten per week"
 
 echo.
 echo ============================================

@@ -1489,3 +1489,23 @@ details[data-kosten-boeken] > summary svg { width: 16px; height: 16px; vertical-
 .annuleer-knop { margin-left: 8px; }
 .annuleer-knop.block { margin: 8px 0 0; width: 100%; justify-content: center; }
 .dag-verwijderen { display: flex; justify-content: flex-end; margin: 4px 0 16px; }
+
+/* Urenbeheer (V57) */
+.uren-kopbalk { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 18px; background: var(--basic); border-radius: var(--radius) var(--radius) 0 0; margin: 0; }
+.uren-kopbalk h2 { color: #fff; margin: 0; }
+.uren-kopbalk .btn { background: #fff; }
+.uren-kopbalk .btn.ghost { background: transparent; color: #fff; border-color: rgba(255,255,255,.5); }
+table.uurkaarten thead tr.filterrij th { padding: 4px 6px; background: #EEF2FF; }
+table.uurkaarten .filterrij input { width: 100%; min-width: 50px; padding: 5px 8px; font-size: 13px; border-radius: 8px; }
+table.uurkaarten tbody tr:nth-child(even) td, table.urenregels tbody tr:nth-child(even) td { background: #F7F9FE; }
+table.uurkaarten tr.klikbaar { cursor: pointer; }
+table.uurkaarten tr.klikbaar:hover td { background: #E9EEFF; }
+table.uurkaarten tfoot td, table.urenregels tfoot td { border-top: 2px solid var(--line); background: var(--bg); }
+.uurkaart-panelen { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.uurkaart-panelen .card { margin: 0; }
+.uurkaart-panelen .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.kv-rij { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+.kv-rij span { color: var(--muted); }
+.kv-rij.kv-totaal b { color: var(--basic); font-size: 16px; }
+.rit-regel select { min-width: 170px; padding: 5px 8px; font-size: 13px; }
+table.urenregels td { vertical-align: middle; }

@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 56 (56.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 57 (57.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V56.zip
-└── transportmanager-app-V56\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V57.zip
+└── transportmanager-app-V57\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,23 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Urenbeheer met uurkaarten (V57)
+
+- Menu **Uren per chauffeur** heet nu **Urenbeheer** (ook het recht).
+- Per medewerker per week een **uurkaart** met kaartnummer (jaar + volgnummer,
+  bijv. 20260012), automatisch aangemaakt op maandag 00:00 (controle elk
+  kwartier; ook achteraf voor weken waarin al gewerkt is). Tabel `uurkaarten`,
+  code in `src/urenbeheer.js`.
+- **/planner/uren**: lijst van alle uurkaarten (Kaartnr, Jaar, Maand, Week,
+  Uren totaal, Init., Voornaam, Naam) met een filterregel onder de kop en
+  onderaan aantal kaarten + totaal uren. "!" = regels zonder ritnummer.
+- **Uurkaart**: blokken Urenkaart en Persoon, daaronder de urenregels uit de
+  ritregistratie (Ritnr, Datum, Klant, Omschrijving, Uursoort, Tijd, Uren,
+  Tarief factuur, Tarief kostprijs, Opmerking, Km, Ga naar rit). Het
+  **ritnummer is per regel aan te passen** (niet als de regel of rit op een
+  factuur staat); de ritten worden daarna opnieuw berekend. Vorige/volgende week.
+- Dag corrigeren: het eindblok heet **Stopplaats** (Plaats, Tijd, Km-stand).
 
 ## Lopende dag verwijderen (V56)
 

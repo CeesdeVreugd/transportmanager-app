@@ -12,6 +12,7 @@ import { behandelRitten, ritOpbrengst } from './ritten.js';
 import { behandelAdres } from './adres.js';
 import { behandelViewers, registreerBron } from './viewers.js';
 import { rijtijdStatus } from './rijtijden.js';
+import { behandelUrenbeheer, startUurkaartPlanner } from './urenbeheer.js';
 import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw, adresAangevuld } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
@@ -2940,26 +2941,14 @@ const server = http.createServer(async (req, res) => {
       // V46: chauffeurs aanmaken gaat via Beheer → Gebruikers; de uren staan onder
       // Overzichten & financiën → Uren per chauffeur.
       if (pathname === '/planner/chauffeurs' && methode === 'GET') return redirect(res, '/planner/uren');
-      if (pathname === '/planner/uren' && methode === 'GET') {
-        const lijst = urenChauffeurs();
-        const gekozen = url.searchParams.get('chauffeur');
-        if (gekozen && lijst.some((c) => c.id === gekozen)) return redirect(res, `/planner/chauffeurs/${encodeURIComponent(gekozen)}/uren`);
-        const week = weekBereikVanDatum(vandaagIso());
-        const rijen = lijst
-          .map((c) => {
-            const dagen = db.prepare('SELECT * FROM werkdagen WHERE chauffeur_id = ? AND datum BETWEEN ? AND ?').all(c.id, week.van, week.tot);
-            let min = 0;
-            for (const w of dagen) min += berekenWerkdagTotalen(w, haalOpdrachtenMetDetails(w.id)).nettoMinuten;
-            const laatste = db.prepare('SELECT MAX(datum) AS d FROM werkdagen WHERE chauffeur_id = ?').get(c.id).d;
-            const rijdt = db.prepare("SELECT r.ritnummer FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id LEFT JOIN ritten r ON r.id = o.rit_id WHERE w.chauffeur_id = ? AND o.status = 'bezig' LIMIT 1").get(c.id);
-            return `<tr><td><a href="/planner/chauffeurs/${escapeHtml(c.id)}/uren"><b>${escapeHtml(c.naam)}</b></a></td><td>${rijdt ? `<span class="badge badge-onderweg">rijdt nu${rijdt.ritnummer ? ` · rit ${rijdt.ritnummer}` : ''}</span>` : ''}</td><td class="num">${formatMinutenKort(min)}</td><td>${laatste ? escapeHtml(laatste.split('-').reverse().join('-')) : '—'}</td><td><a class="btn sm" href="/planner/chauffeurs/${escapeHtml(c.id)}/uren">Uren bekijken</a></td></tr>`;
-          })
-          .join('');
-        const inhoud = `<div class="pagehead"><div><h1>Uren per chauffeur</h1><p>Kies een chauffeur om zijn ritregistratie te bekijken of te corrigeren. Chauffeurs maak je aan bij Beheer → Gebruikers.</p></div></div>
-${chauffeurKiezerHtml(null)}
-<section class="card"><div class="tablewrap"><table class="table"><thead><tr><th>Chauffeur</th><th></th><th class="num">Gewerkt deze week</th><th>Laatste dag</th><th></th></tr></thead><tbody>${rijen || '<tr><td colspan="5" class="empty">Nog geen chauffeurs.</td></tr>'}</tbody></table></div></section>`;
-        return stuurHtml(res, 200, layout({ titel: 'Uren per chauffeur', actief: 'chauffeurs', gebruiker, inhoud }));
-      }
+      // Urenbeheer (V57): uurkaarten per medewerker per week, zie src/urenbeheer.js.
+      if (
+        await behandelUrenbeheer(req, res, url, gebruiker, {
+          stuurHtml, redirect, leesFormulier, kan, BEWERKEN, vandaagIso, haalOpdrachtenMetDetails, berekenOpdrachtTotalen, herberekenRit, dagOpFactuur,
+          kostprijsPerUur: berekenKostprijsPerUur(), euro: (b) => `€ ${Number(b || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        })
+      )
+        return;
 
       if (methode === 'POST' && pathname === '/planner/chauffeurs/nieuw') {
         const v = await leesFormulier(req);
@@ -3046,7 +3035,7 @@ ${chauffeurKiezerHtml(null)}
           res,
           200,
           layout({
-            titel: 'Uren per chauffeur',
+            titel: 'Urenbeheer',
             actief: 'chauffeurs',
             gebruiker,
             inhoud: chauffeurKiezerHtml(chauffeurId) + pagUrenregistratie({ ritten: rittenKeuze(),
@@ -3140,7 +3129,7 @@ ${chauffeurKiezerHtml(null)}
           res,
           200,
           layout({
-            titel: 'Uren per chauffeur',
+            titel: 'Urenbeheer',
             actief: 'chauffeurs',
             gebruiker,
             inhoud: chauffeurKiezerHtml(chauffeurId) + pagWerkdagDetail({ ritten: rittenKeuze(),
@@ -4389,6 +4378,7 @@ function controleerRijtijden() {
   }
 }
 setInterval(controleerRijtijden, 2 * 60 * 1000).unref();
+startUurkaartPlanner(vandaagIso);
 
 // V47: bestaande afgeronde delen over middernacht eenmalig (bij elke start, idempotent) splitsen.
 try {
