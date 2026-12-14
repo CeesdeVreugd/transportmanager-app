@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V64: afgesloten dag (en rit) weer openzetten"
+set "OMSCHRIJVING=Transport Manager V65: tab Uren & ritten vrijgeven bij Facturatie"
 
 echo.
 echo ============================================

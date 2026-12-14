@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 64 (64.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 65 (65.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V64.zip
-└── transportmanager-app-V64\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V65.zip
+└── transportmanager-app-V65\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,15 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Klanturen vrijgeven makkelijk te vinden (V65)
+
+- Facturatie heeft een tab **Uren & ritten vrijgeven** (/facturatie/vrijgeven);
+  die pagina was er wel, maar nergens gelinkt.
+- Facturen-overzicht toont een melding met het aantal urenregels op klanten
+  dat op vrijgeven wacht, met een link.
+- Tabel Uren op de vrijgeefpagina toont de omschrijving; "geen tarief" legt uit
+  dat er een uurtarief voor de klant nodig is (Relaties → Tarieven).
 
 ## Afgesloten dag weer openzetten (V64)
 

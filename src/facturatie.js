@@ -139,6 +139,7 @@ function flash(url) {
 function tabs(actief, gebruiker) {
   const t = [
     ['/facturatie', 'Facturen', 'facturen', LEZEN],
+    ['/facturatie/vrijgeven', 'Uren & ritten vrijgeven', 'vrijgeven', LEZEN],
     ['/facturatie/grootboek', 'Grootboek', 'grootboek', LEZEN],
     ['/facturatie/instellingen', 'Instellingen', 'instellingen', BEHEER],
   ].filter(([, , , n]) => kan(gebruiker, 'facturatie', n));
@@ -1054,6 +1055,10 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
   }</div>
 ${tabs('facturen', gebruiker)}
 ${flash(url)}
+${(() => {
+  const n = db.prepare("SELECT COUNT(*) AS n FROM opdrachten WHERE factuur_status = 'open' AND status = 'afgerond' AND rit_id IS NULL AND klant_id IS NOT NULL AND factuur_id IS NULL AND COALESCE(kostenplaats, 'klant') = 'klant'").get().n;
+  return n ? `<div class="flash info" style="margin-bottom:14px">${n} urenregel${n === 1 ? '' : 's'} op klanten ${n === 1 ? 'wacht' : 'wachten'} op vrijgeven. <a href="/facturatie/vrijgeven">Naar Uren &amp; ritten vrijgeven →</a></div>` : '';
+})()}
 <div class="grid g4 kpis">
   <a class="card kpi" href="/facturatie?tab=klaar"><div class="label">Klaar om te factureren</div><div class="value">${euro(klaarBedrag)}</div><div class="sub">${klaar.reduce((t, g) => t + g.facturen, 0)} factu(u)r(en) voor ${klaar.length} klant(en), excl. btw</div></a>
   <a class="card kpi" href="/facturatie?tab=concept"><div class="label">Concepten</div><div class="value">${(telling.concept || 0) + (telling.ter_goedkeuring || 0)}</div><div class="sub">${telling.ter_goedkeuring || 0} ter goedkeuring</div></a>
@@ -1294,11 +1299,12 @@ function pagVrijgeven(gebruiker, url, h) {
       : '<div class="empty small">Geen ritten.</div>';
   const urenTabel = (lijst, naam) =>
     lijst.length
-      ? `<div class="tablewrap"><table class="table"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th>Datum</th><th>Chauffeur</th><th>Klant</th><th>Tarief</th><th class="num">Uren / km</th><th class="num">Bedrag</th></tr></thead><tbody>${lijst
+      ? `<div class="tablewrap"><table class="table"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th>Datum</th><th>Chauffeur</th><th>Klant</th><th>Omschrijving</th><th>Tarief</th><th class="num">Uren / km</th><th class="num">Bedrag</th></tr></thead><tbody>${lijst
           .map(
             (o) => `<tr>${magSchrijven ? `<td class="chk"><input type="checkbox" name="${naam}" value="${e(o.id)}"></td>` : ''}<td>${datumNl(o.datum)}</td>
           <td>${e(o.chauffeur_naam || '')}</td><td>${e(o.klant_naam || '—')}${!o.klant_id ? ' <span class="badge b-bad">geen klant</span>' : ''}</td>
-          <td>${o.tariefNaam ? e(o.tariefNaam) : '<span class="badge b-warn">geen tarief</span>'}</td>
+          <td>${e(o.omschrijving || '—')}</td>
+          <td>${o.tariefNaam ? e(o.tariefNaam) : '<span class="badge b-warn" title="Leg bij Relaties → Tarieven een uurtarief voor deze klant vast">geen tarief</span>'}</td>
           <td class="num">${String(r2(o.uren)).replace('.', ',')} u / ${Math.round(o.km || 0)} km</td>
           <td class="num">${o.zonderPrijs ? '<span class="badge b-warn">prijs ontbreekt</span> ' : ''}${euro(o.bedrag)}</td></tr>`
           )
@@ -1317,7 +1323,8 @@ function pagVrijgeven(gebruiker, url, h) {
       <div style="display:flex;align-items:flex-end"><button class="btn">Toon</button></div>
     </div></form>`;
   const terug = `<input type="hidden" name="terug" value="${e(url.pathname + url.search)}">`;
-  return `<div class="pagehead"><div><h1>Vrijgeven voor facturatie</h1><p>Afgeronde ritten en uren die de administratie mag factureren.</p></div></div>
+  return `<div class="pagehead"><div><h1>Vrijgeven voor facturatie</h1><p>Afgeronde ritten en uren die de administratie mag factureren. Uren op een klant (zonder rit) staan onder "Uren". Na vrijgeven staan ze bij Facturen → Klaar om te factureren, op één verzamelfactuur per klant.</p></div></div>
+${kan(gebruiker, 'facturatie', LEZEN) ? tabs('vrijgeven', gebruiker) : ''}
 ${kan(gebruiker, 'facturatie', LEZEN) ? tabs('vrijgeven', gebruiker) : ''}
 ${flash(url)}
 ${filterForm}
