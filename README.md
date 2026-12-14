@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 49 (49.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 54 (54.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V49.zip
-└── transportmanager-app-V49\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V54.zip
+└── transportmanager-app-V54\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,24 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Annuleren overal (V54)
+
+- Elk formulier met een opslaan-knop (Opslaan, Wijzigingen opslaan, Toevoegen,
+  Kosten/Document opslaan, Instellingen opslaan …) krijgt automatisch een knop
+  **Annuleren** ernaast (public/app.js). In een uitklapblok (zoals Dag
+  corrigeren): wijzigingen terugdraaien en dichtklappen. Op een aparte
+  wijzigpagina (…/bewerken, …/nieuw): terug naar de vorige pagina. Elders:
+  de pagina opnieuw laden zonder op te slaan. Uitzondering via
+  `data-geen-annuleer` (bijv. de statuskeuze van een rit).
+
+## Thuiskomst (V51; activiteit Thuiskomst uit V52 weer verwijderd in V53)
+
+- Het einde van een rit in het verloop heet nu **Thuiskomst** (plaats, aankomsttijd en km-stand). Niet bij een dag die om 24:00 doorloopt naar de volgende dag. In Dag corrigeren heet het blok ook Thuiskomst (Plaats, Tijd thuis, Km-stand).
+
+## Geen "Einde opdracht" meer (V50)
+
+- In het verloop van een dag staat geen blok "Einde opdracht" meer; begin- en eindtijd en kilometers staan in de kopregel van de rit. In Dag corrigeren heten de blokken nu **Gestart** en **Gestopt**.
 
 ## Doorklik op de blauwe dagbalk (V49)
 

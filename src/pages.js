@@ -1429,15 +1429,17 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
       </div>
     </li>`);
   });
-  if (opdracht.status === 'afgerond' && tl.eind != null && tl.eind !== 1440 && (tl.eindDag || 0) > huidigeDag) items.push(dagwisselHtml(`Middernacht · ${langeDag(datum, tl.eindDag)}`));
-  if (opdracht.status === 'afgerond') {
-    const eindMeta = [opdracht.eind_tijd ? (tl.eind === 1440 ? 'Tot middernacht (24:00)' : `Aankomst ${escapeHtml(opdracht.eind_tijd)}${dagLabel(datum, tl.eindDag || 0)}`) : '', kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
+  // V51: het einde heet "Thuiskomst" (niet bij een deel dat om middernacht doorloopt).
+  if (opdracht.status === 'afgerond' && opdracht.eind_tijd && tl.eind !== 1440) {
+    const thuisMeta = [`Aankomst ${escapeHtml(opdracht.eind_tijd)}${dagLabel(datum, tl.eindDag || 0)}`, kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
     items.push(`<li class="stop stop-eind klaar">
-      <div class="stop-ico">${DAG_ICO.eind}</div>
-      <div class="stop-inhoud"><div class="stop-label">Einde opdracht</div>
-        <div class="stop-titel">${escapeHtml(opdracht.eind_plaats || 'Eindplaats')}</div>
-        ${eindMeta ? `<div class="stop-meta">${eindMeta}</div>` : ''}</div>
+      <div class="stop-ico">${DAG_ICO.start}</div>
+      <div class="stop-inhoud"><div class="stop-label">Thuiskomst</div>
+        <div class="stop-titel">${escapeHtml(opdracht.eind_plaats || '—')}</div>
+        <div class="stop-meta">${thuisMeta}</div></div>
     </li>`);
+  }
+  if (opdracht.status === 'afgerond') {
     if (tl.eind === 1440) items.push(dagwisselHtml(`Verder op ${langeDag(datum, 1)}`, opdracht.id ? `/dag/wissel?opdracht=${encodeURIComponent(opdracht.id)}&richting=volgende` : ''));
   }
   return `<ol class="stoplijst dagstops">${items.join('')}</ol>`;
@@ -1498,12 +1500,12 @@ function dagformPuntHtml(soort, opdracht, { datum = null, eindDag = 0 } = {}) {
   const begin = soort === 'start';
   const p = begin ? 'opdracht_start' : 'opdracht_eind';
   return `<div class="dagform-punt dagform-punt-${soort}">
-    <div class="dagform-puntkop"><span class="dagform-ico">${begin ? DAG_ICO.start : DAG_ICO.eind}</span>${begin ? 'Begin van de opdracht' : 'Einde van de opdracht'}</div>
+    <div class="dagform-puntkop"><span class="dagform-ico">${begin ? DAG_ICO.start : DAG_ICO.eind}</span>${begin ? 'Gestart' : 'Thuiskomst'}</div>
     <div class="dagform-velden dv-punt">
-      <label class="v-plaats">${begin ? 'Beginplaats' : 'Eindplaats'}
+      <label class="v-plaats">${begin ? 'Beginplaats' : 'Plaats'}
         <input type="text" data-locatie name="${p}_plaats" value="${escapeHtml((begin ? opdracht.start_plaats : opdracht.eind_plaats) || '')}">
       </label>
-      <label class="v-tijd">${begin ? 'Begintijd' : 'Eindtijd'}
+      <label class="v-tijd">${begin ? 'Begintijd' : 'Tijd thuis'}
         <input type="time" name="${p}_tijd" value="${escapeHtml((begin ? opdracht.start_tijd : opdracht.eind_tijd) || '')}">
       </label>${
         begin

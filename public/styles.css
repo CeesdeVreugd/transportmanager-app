@@ -1486,3 +1486,5 @@ details[data-kosten-boeken] > summary svg { width: 16px; height: 16px; vertical-
 .stoplijst .dagwissel a { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #fff; text-decoration: none; }
 .stoplijst .dagwissel a b { font-weight: 600; white-space: nowrap; background: rgba(255,255,255,.16); padding: 3px 10px; border-radius: 8px; }
 .stoplijst .dagwissel a:hover b { background: rgba(255,255,255,.28); }
+.annuleer-knop { margin-left: 8px; }
+.annuleer-knop.block { margin: 8px 0 0; width: 100%; justify-content: center; }

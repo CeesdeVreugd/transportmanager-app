@@ -1612,3 +1612,66 @@ document.addEventListener('change', function (ev) {
   var t = ev.target;
   if (t && t.hasAttribute && t.hasAttribute('data-auto-submit') && t.form && t.value) t.form.submit();
 });
+
+// ---- Annuleren bij elk wijzigformulier (V54) ----
+// Elk formulier met een opslaan-knop krijgt een knop "Annuleren" ernaast
+// (tenzij er al een is). In een uitklapblok: wijzigingen terugdraaien en
+// dichtklappen. In een pop-up: sluiten. Anders: terug naar de vorige pagina.
+(function () {
+  var OPSLAAN = /opslaan|wijzigingen|bijwerken|toevoegen|aanmaken|boeken|bewaren|wijzigen/i;
+  function heeftAnnuleer(form) {
+    var els = form.querySelectorAll('a, button');
+    for (var i = 0; i < els.length; i++) if (/annuleren/i.test(els[i].textContent || '') || els[i].hasAttribute('data-annuleer')) return true;
+    return false;
+  }
+  function terug() {
+    try {
+      if (document.referrer && new URL(document.referrer).origin === location.origin && history.length > 1) return history.back();
+    } catch (e) { /* door naar de ouderpagina */ }
+    var delen = location.pathname.replace(/\/$/, '').split('/');
+    delen.pop();
+    location.href = delen.join('/') || '/';
+  }
+  function voegToe(form) {
+    if (form.dataset.geenAnnuleer !== undefined || form.method.toLowerCase() !== 'post' || heeftAnnuleer(form)) return;
+    var knoppen = form.querySelectorAll('button[type="submit"], button:not([type])');
+    var opslaan = null;
+    for (var i = 0; i < knoppen.length; i++) {
+      var k = knoppen[i];
+      if (k.hasAttribute('formaction') || /danger/.test(k.className)) continue;
+      if (OPSLAAN.test(k.textContent || '')) opslaan = k;
+    }
+    if (!opslaan) return;
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn ghost annuleer-knop' + (/\bblock\b/.test(opslaan.className) ? ' block' : '') + (/\bsm\b/.test(opslaan.className) ? ' sm' : '');
+    b.setAttribute('data-annuleer', '');
+    b.textContent = 'Annuleren';
+    opslaan.insertAdjacentElement('afterend', b);
+  }
+  function alles(root) { (root || document).querySelectorAll('form').forEach(voegToe); }
+  document.addEventListener('input', function (ev) { if (ev.target.form) ev.target.form.dataset.gewijzigd = '1'; });
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('[data-annuleer]');
+    if (!b || b.classList.contains('klantpopup-annuleer')) return;
+    ev.preventDefault();
+    var form = b.closest('form');
+    var dlg = b.closest('dialog');
+    if (dlg) return dlg.close();
+    var det = form && form.closest('details');
+    if (det) {
+      // Toegevoegde stops/regels zijn met reset niet terug te draaien: dan herladen.
+      if (form.dataset.gewijzigd && form.querySelector('.stop-rij, .opdracht-blok')) return location.reload();
+      form.reset();
+      delete form.dataset.gewijzigd;
+      det.open = false;
+      det.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    // Een aparte wijzigpagina (…/bewerken, …/nieuw): terug. Anders blijf je op
+    // de pagina en worden de wijzigingen weggegooid.
+    if (/\/(bewerken|nieuw)$/.test(location.pathname)) return terug();
+    location.reload();
+  });
+  alles();
+})();

@@ -521,7 +521,7 @@ function pagRit(gebruiker, rit, url, h) {
   // Status wijzigen (V42), bovenaan voor directie/planning.
   const statusKeuze =
     beheer && !rit.factuur_id
-      ? `<form method="post" action="/rit/${e(rit.id)}/status" class="rit-status-form">
+      ? `<form method="post" action="/rit/${e(rit.id)}/status" class="rit-status-form" data-geen-annuleer>
       <label class="sr-only" for="rit-status">Status</label>
       <select id="rit-status" name="status">${Object.entries(STATUS_LABEL)
         .map(([k, l]) => `<option value="${k}"${k === rit.status ? ' selected' : ''}>${e(l)}</option>`)
