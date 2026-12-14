@@ -961,7 +961,7 @@ export function pagChauffeurDashboard({
       }`
     : afgerond
       ? `Gestart om ${escapeHtml(werkdag.start_tijd || '—')}${werkdag.eind_tijd ? `, klaar om ${escapeHtml(werkdag.eind_tijd)}` : ''}`
-      : 'Kies in de ritregistratie de rit waarmee je gaat rijden.';
+      : 'Kies in de urenregistratie de rit waarmee je gaat rijden.';
   const actieKnop = bezig
     ? `<a class="btn hero-btn" href="/chauffeur/uren">${ICO.klok}Naar mijn rit</a>`
     : `<a class="btn hero-btn" href="/chauffeur/uren">${ICO.plus}Rit starten</a>`;
@@ -1036,7 +1036,7 @@ export function pagChauffeurDashboard({
     })),
   ].sort((x, y) => (x.datum < y.datum ? -1 : x.datum > y.datum ? 1 : 0));
   const lijstKaart = `<section class="card">
-  <div class="card-head"><h2>Open ritten</h2><a class="small" href="/chauffeur/uren">Ritregistratie</a></div>
+  <div class="card-head"><h2>Open ritten</h2><a class="small" href="/chauffeur/uren">Urenregistratie</a></div>
   <div class="rows">${
     regels
       .slice(0, 8)
@@ -1070,7 +1070,7 @@ export function pagChauffeurDashboard({
 <div class="pagehead">
   <div><h1>${begroeting}</h1><p>${escapeHtml(langeDatum(datumVandaag))} · week ${weekNummer(datumVandaag)}</p></div>
   <div class="actions">
-    <a class="btn primary" href="/chauffeur/uren">${ICO.klok}Ritregistratie</a>
+    <a class="btn primary" href="/chauffeur/uren">${ICO.klok}Urenregistratie</a>
   </div>
 </div>
 ${meldingenKaart}
@@ -1539,6 +1539,15 @@ function dagformPuntHtml(soort, opdracht, { datum = null, eindDag = 0 } = {}) {
 function ritOptieLabel(r) {
   return `Rit ${r.ritnummer}${r.klant_naam ? ` · ${r.klant_naam}` : ''}${r.naam ? ` · ${r.naam}` : ''}${r.status === 'afgerond' ? ' (afgerond)' : ''}`;
 }
+// Eén keuzelijst voor de kostenplaats: ritten, klanten of intern (V58).
+export function kostenplaatsOptiesHtml(opdracht, { ritten = [], klanten = [], ritLabel = ritOptieLabel } = {}) {
+  const huidig = opdracht.kostenplaats === 'intern' ? 'i' : opdracht.rit_id ? `r:${opdracht.rit_id}` : opdracht.klant_id ? `k:${opdracht.klant_id}` : '';
+  const sel = (w) => (w === huidig ? ' selected' : '');
+  return `<option value=""${sel('')}>— Kies rit, klant of intern —</option>
+    <optgroup label="Rit">${ritten.map((r) => `<option value="r:${escapeHtml(r.id)}"${sel(`r:${r.id}`)}>${escapeHtml(ritLabel(r))}</option>`).join('')}</optgroup>
+    <optgroup label="Klant">${klanten.map((k) => `<option value="k:${escapeHtml(k.id)}"${sel(`k:${k.id}`)}>${escapeHtml(k.naam)}</option>`).join('')}</optgroup>
+    <optgroup label="Intern"><option value="i"${sel('i')}>Intern (niet facturabel)</option></optgroup>`;
+}
 function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspraken = [], ritten = [], magTariefZien } = {}) {
   const dagregels = opdracht.dagregels || [];
   const gebruikRit = ritten.length || opdracht.rit_id;
@@ -1551,15 +1560,17 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
     <input type="hidden" name="opdracht_klant_id" value="${escapeHtml(opdracht.rit_id ? '' : opdracht.klant_id || '')}">
     <div class="dagform-opdrachtkop">
       <span class="dagform-nr groot opdracht-volgnummer">${index + 1}</span>
-      <span class="dagform-opdrachttitel">Rit</span>
+      <span class="dagform-opdrachttitel">${opdracht.kostenplaats === 'intern' ? 'Intern' : opdracht.rit_id || !opdracht.id ? 'Rit' : 'Klant'}</span>
       <button type="button" class="btn sm ghost danger opdracht-verwijderen-knop" title="Dit deel verwijderen">Verwijderen</button>
     </div>
     <div class="dagform-velden dv-klant">
-      <label class="v-breed">Rit
-        <select name="opdracht_rit_id">
-          <option value="">— ${!opdracht.rit_id && opdracht.klant_naam ? `Geen rit (${escapeHtml(opdracht.klant_naam)})` : 'Kies een rit'} —</option>
-          ${lijst.map((r) => optie(r.id, ritOptieLabel(r), opdracht.rit_id || '')).join('')}
+      <label class="v-breed">Kostenplaats (rit, klant of intern)
+        <select name="opdracht_kp">
+          ${kostenplaatsOptiesHtml(opdracht, { ritten: lijst, klanten })}
         </select>
+      </label>
+      <label class="v-breed">Omschrijving <span class="muted small">(bij klant en intern)</span>
+        <input type="text" name="opdracht_omschrijving" maxlength="200" value="${escapeHtml(opdracht.omschrijving || '')}">
       </label>
     </div>
     <div class="dagform-tijdlijn">
@@ -1677,7 +1688,7 @@ function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = 
   const dagregels = opdracht.dagregels || [];
   return `<details class="opdracht-samenvatting"${open ? ' open' : ''}>
     <summary>
-      <div class="os-titel">${opdracht.rit_nummer ? `Rit ${escapeHtml(String(opdracht.rit_nummer))} · ` : ''}${escapeHtml(opdracht.klant_naam || 'Geen opdrachtgever')}</div>
+      <div class="os-titel">${opdracht.rit_nummer ? `Rit ${escapeHtml(String(opdracht.rit_nummer))} · ` : ''}${escapeHtml(opdracht.kostenplaats === 'intern' ? 'Intern' : opdracht.klant_naam || 'Geen opdrachtgever')}${opdracht.omschrijving && !opdracht.rit_id ? ` · ${escapeHtml(opdracht.omschrijving)}` : ''}</div>
       <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${(() => {
         const tl2 = opdracht.eind_tijd ? opdrachtTijdlijn(opdracht, dagregels) : null;
         if (tl2 && tl2.eind === 1440) return '24:00';
@@ -1779,13 +1790,13 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
         : '';
       const afsluiten = bewerkbaar
         ? `<details class="uitklap">
-            <summary>${openOpdracht.rit_id ? 'Stoppen of rit afronden' : 'Opdracht afsluiten'}</summary>
+            <summary>${openOpdracht.rit_id ? 'Stoppen of rit afronden' : 'Uren stoppen'}</summary>
             <form method="post" action="${actiePrefix}/opdracht/afsluiten" class="form">
               <label>Eindplaats
                 <input type="text" data-locatie name="eind_plaats" placeholder="Waar stop je?">
               </label>
               <label>Kilometerstand bij einde
-                <input type="number" step="1" min="${openOpdracht.start_km || 0}" name="eind_km" required inputmode="numeric">
+                <input type="number" step="1" min="${openOpdracht.start_km || 0}" name="eind_km"${openOpdracht.rit_id ? ' required' : ''} inputmode="numeric">
               </label>
               ${
                 openOpdracht.rit_per_pallet
@@ -1804,7 +1815,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
                   <button type="submit" name="klaar" value="1" class="btn btn-start block" data-confirm="Rit afronden? Daarna kan er niet meer op worden gereden.">Rit afronden</button>
                 </div>
                 <p class="muted small" style="margin:0">Stoppen: de rit blijft open en je gaat er later mee verder. Afronden: de rit is klaar en gaat naar kantoor voor de factuur.</p>`
-                  : `<button type="submit" class="btn primary block" data-confirm="Deze opdracht afsluiten?">Opdracht afsluiten</button>`
+                  : `<button type="submit" class="btn primary block" data-confirm="Deze uren stoppen?">Uren stoppen</button>`
               }
             </form>
           </details>`
@@ -1816,10 +1827,11 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
             <a class="btn" href="/rit/${escapeHtml(openOpdracht.rit_id)}#kosten">${ICO.euro}Kosten boeken</a>
           </div>`
         : '';
+      const isIntern = openOpdracht.kostenplaats === 'intern';
       hoofdHtml = `<section class="card dagopdracht">
-        <div class="card-head"><div><div class="stop-label">${isRit ? 'Huidige rit' : 'Huidige opdracht'}</div><h2 style="margin:2px 0 0">${
-          isRit ? `<a href="/rit/${escapeHtml(openOpdracht.rit_id)}">Rit ${escapeHtml(String(openOpdracht.rit_nummer || ''))}</a>` : escapeHtml(openOpdracht.klant_naam || 'Geen opdrachtgever')
-        }</h2>${isRit ? `<div class="muted small">${escapeHtml([openOpdracht.klant_naam, openOpdracht.rit_naam].filter(Boolean).join(' · '))}</div>` : ''}</div>
+        <div class="card-head"><div><div class="stop-label">${isRit ? 'Huidige rit' : isIntern ? 'Interne uren' : 'Uren op klant'}</div><h2 style="margin:2px 0 0">${
+          isRit ? `<a href="/rit/${escapeHtml(openOpdracht.rit_id)}">Rit ${escapeHtml(String(openOpdracht.rit_nummer || ''))}</a>` : escapeHtml(isIntern ? 'Intern' : openOpdracht.klant_naam || 'Geen opdrachtgever')
+        }</h2>${isRit ? `<div class="muted small">${escapeHtml([openOpdracht.klant_naam, openOpdracht.rit_naam].filter(Boolean).join(' · '))}</div>` : openOpdracht.omschrijving ? `<div class="muted small">${escapeHtml(openOpdracht.omschrijving)}${isIntern ? ' · niet facturabel' : ''}</div>` : ''}</div>
           <span class="badge badge-onderweg">Bezig sinds ${escapeHtml(openOpdracht.start_tijd || '—')}</span></div>
         ${ritKnoppen}
         ${activiteitDatalistHtml()}
@@ -1923,7 +1935,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
 // ---- Urenregistratie: hoofdpagina (vandaag + 2 weken historie) ----
 // Kiezen met welke rit je gaat rijden (of verder gaat), met beginplaats en km.
 const RIT_STATUS_LABEL = { gepland: 'Nieuw', onderweg: 'Onderweg', afgerond: 'Afgerond', geannuleerd: 'Geannuleerd' };
-export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', standaardBeginplaats = '', actiePrefix = '/chauffeur/uren', nieuwNummer = '', andereChauffeur = 0 }) {
+export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', standaardBeginplaats = '', actiePrefix = '/chauffeur/uren', nieuwNummer = '', andereChauffeur = 0, ingebed = false }) {
   // Twee duidelijke keuzes: een nieuwe rit aanmaken (directie) of een bestaande rit kiezen.
   const tegels = magAanmaken
     ? `<div class="ritstart-keuze">
@@ -1933,18 +1945,18 @@ export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', 
     }</small></span></a>
   </div>`
     : '';
-  const kop = `<div class="card-head"><div><h2>Rit starten</h2><p class="muted small" style="margin:2px 0 0">${
+  const kop = ingebed ? '' : `<div class="card-head"><div><h2>Rit starten</h2><p class="muted small" style="margin:2px 0 0">${
     magAanmaken ? 'Maak een nieuwe rit aan of kies een bestaande rit.' : 'Kies de rit waarmee je nu gaat rijden.'
   }</p></div></div>`;
   const nieuwMelding = nieuwNummer ? `<div class="melding melding-succes">Rit ${escapeHtml(String(nieuwNummer))} is aangemaakt. Vul je beginplaats en kilometerstand in en start de rit.</div>` : '';
   if (!ritten.length) {
-    return `<section class="card ritkiezer" id="starten">${kop}${tegels}<div class="empty" id="bestaande-rit">Er staan geen open ritten.${
+    return `<section class="${ingebed ? '' : 'card '}ritkiezer"${ingebed ? '' : ' id="starten"'}>${kop}${tegels}<div class="empty" id="bestaande-rit">Er staan geen open ritten.${
       andereChauffeur ? ` ${andereChauffeur} open ${andereChauffeur === 1 ? 'rit staat' : 'ritten staan'} op naam van een andere chauffeur.` : ''
     }${magAanmaken ? ' Maak hierboven een nieuwe rit aan.' : ' Vraag kantoor om een rit aan te maken.'}</div></section>`;
   }
   const vrij = ritten.filter((r) => !r.rijdt_nu && !r.bezet_door);
   const keuzeId = vrij.some((r) => r.id === gekozen) ? gekozen : (vrij[0] || {}).id;
-  return `<form method="post" action="${actiePrefix}/rit/starten" class="card form ritkiezer vrij" id="starten">
+  return `<form method="post" action="${actiePrefix}/rit/starten" class="${ingebed ? '' : 'card '}form ritkiezer vrij"${ingebed ? '' : ' id="starten"'}>
   ${kop}${nieuwMelding}${tegels}
   <h3 class="ritkiezer-sub" id="bestaande-rit">${magAanmaken ? 'Bestaande rit' : 'Open ritten'}</h3>
   <div class="ritkeuze-lijst" role="radiogroup" aria-label="Rit">
@@ -1976,6 +1988,58 @@ export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', 
 </form>`;
 }
 
+// Uren starten (V58): eerst de kostenplaats kiezen. Rit = open ritten, Klant =
+// klant + omschrijving, Intern = omschrijving (niet facturabel). Tabs zonder JS.
+export function urenStartHtml({ ritStart, klanten = [], standaardBeginplaats = '', actiePrefix = '/chauffeur/uren', tab = 'rit' }) {
+  const t = ['rit', 'klant', 'intern'].includes(tab) ? tab : 'rit';
+  const plaatsKm = `<div class="dagform-velden dv-punt">
+      <label class="v-plaats">Beginplaats
+        <input type="text" data-locatie name="start_plaats" value="${escapeHtml(standaardBeginplaats || '')}" placeholder="Waar begin je?">
+      </label>
+      <label class="v-km2">Kilometerstand (optioneel)
+        <input type="number" step="1" min="0" name="start_km" inputmode="numeric">
+      </label>
+    </div>`;
+  const klantForm = `<form method="post" action="${actiePrefix}/starten" class="form kp-form">
+    <input type="hidden" name="kostenplaats" value="klant">
+    <p class="muted small" style="margin:0">Uren voor een klant zonder rit, bijvoorbeeld laad- of loswerk, wachten of werk op locatie. Deze uren worden gefactureerd.</p>
+    <label>Klant
+      <select name="klant_id" required>
+        <option value="">— Kies een klant —</option>
+        ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
+      </select>
+    </label>
+    <label>Omschrijving
+      <input type="text" name="omschrijving" required maxlength="200" placeholder="Wat ga je doen?">
+    </label>
+    ${plaatsKm}
+    <button type="submit" class="btn btn-start block">Uren starten op klant</button>
+  </form>`;
+  const internForm = `<form method="post" action="${actiePrefix}/starten" class="form kp-form">
+    <input type="hidden" name="kostenplaats" value="intern">
+    <p class="muted small" style="margin:0">Interne uren, bijvoorbeeld onderhoud, werkplaats, opleiding of kantoor. Deze uren zijn <b>niet facturabel</b>.</p>
+    <label>Omschrijving
+      <input type="text" name="omschrijving" required maxlength="200" placeholder="Wat ga je doen?">
+    </label>
+    ${plaatsKm}
+    <button type="submit" class="btn btn-start block">Interne uren starten</button>
+  </form>`;
+  return `<section class="card urenstart" id="starten">
+  <div class="card-head"><div><h2>Uren starten</h2><p class="muted small" style="margin:2px 0 0">Kies eerst waarop je uren komen: een rit, een klant of intern.</p></div></div>
+  <input type="radio" name="kp-tab" id="kp-rit" class="kp-radio"${t === 'rit' ? ' checked' : ''}>
+  <input type="radio" name="kp-tab" id="kp-klant" class="kp-radio"${t === 'klant' ? ' checked' : ''}>
+  <input type="radio" name="kp-tab" id="kp-intern" class="kp-radio"${t === 'intern' ? ' checked' : ''}>
+  <div class="kp-tabs">
+    <label for="kp-rit"><b>Rit</b><small>Open ritten</small></label>
+    <label for="kp-klant"><b>Klant</b><small>Uren op een klant</small></label>
+    <label for="kp-intern"><b>Intern</b><small>Niet facturabel</small></label>
+  </div>
+  <div class="kp-paneel kp-p-rit">${ritKiezerHtml({ ...ritStart, standaardBeginplaats, actiePrefix, ingebed: true })}</div>
+  <div class="kp-paneel kp-p-klant">${klantForm}</div>
+  <div class="kp-paneel kp-p-intern">${internForm}</div>
+</section>`;
+}
+
 export function pagUrenregistratie({
   ritStart = null,
   ritten = [],
@@ -1988,6 +2052,7 @@ export function pagUrenregistratie({
   actiePrefix = '/chauffeur/uren',
   fout,
   opgeslagen,
+  kpTab = 'rit',
 }) {
   const historieHtml = historie.length
     ? `<section class="card"><div class="rows">${historie
@@ -2004,8 +2069,8 @@ export function pagUrenregistratie({
     : `<div class="card"><div class="empty">Geen dagen in de afgelopen 2 weken.</div></div>`;
 
   return `
-<div class="pagehead"><div><h1>Ritregistratie</h1><p>${
-    vandaagOpdrachten.some((o) => o.status === 'bezig') ? 'Meld per stop je aankomst en vertrek. Scan je documenten en boek je kosten op de rit.' : 'Kies een rit om te starten of om mee verder te gaan.'
+<div class="pagehead"><div><h1>Urenregistratie</h1><p>${
+    vandaagOpdrachten.some((o) => o.status === 'bezig') ? 'Meld per stop je aankomst en vertrek. Scan je documenten en boek je kosten op de rit.' : 'Kies of je uren op een rit, een klant of intern komen.'
   }</p></div>${ritStart && ritStart.magAanmaken ? `<div class="actions"><a class="btn" href="/rit">${ICO.lijst}Alle ritten</a></div>` : ''}</div>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
 <div class="dagblok">
@@ -2018,7 +2083,7 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
     standaardBeginplaats,
     actiePrefix,
     opgeslagen,
-    ritKiezer: ritStart && !vandaagOpdrachten.some((o) => o.status === 'bezig') ? ritKiezerHtml({ ...ritStart, standaardBeginplaats, actiePrefix }) : '',
+    ritKiezer: ritStart && !vandaagOpdrachten.some((o) => o.status === 'bezig') ? urenStartHtml({ ritStart, klanten, standaardBeginplaats, actiePrefix, tab: kpTab }) : '',
     ritModus: !!ritStart,
   })}
 </div>
@@ -2044,7 +2109,7 @@ export function pagWerkdagDetail({
 }) {
   return `
 ${!bewerkbaar ? `<div class="melding">${escapeHtml(vergrendeldTekst)}</div>` : ''}
-<div class="pagehead"><div><h1>${werkdag ? escapeHtml(langeDatum(werkdag.datum)).replace(/^./, (c) => c.toUpperCase()) : 'Nieuwe dag'}</h1><p>Ritregistratie</p></div>
+<div class="pagehead"><div><h1>${werkdag ? escapeHtml(langeDatum(werkdag.datum)).replace(/^./, (c) => c.toUpperCase()) : 'Nieuwe dag'}</h1><p>Urenregistratie</p></div>
   <div class="actions">${
     werkdag && !isNieuw && bewerkbaar
       ? `<form method="post" action="${actiePrefix}/verwijderen" class="inline-form"><button class="btn sm ghost danger" data-confirm="De hele dag van ${escapeHtml(langeDatum(werkdag.datum))} verwijderen? Alle tijden, stops en kilometers van deze dag gaan weg; ritten worden opnieuw berekend.">${icoon('trash')}Dag verwijderen</button></form>`

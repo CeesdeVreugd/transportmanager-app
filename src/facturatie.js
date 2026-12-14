@@ -271,7 +271,7 @@ function opdrachtRegels(info, klant) {
   const gbVervoer = grootboekOpNummer('8000');
   const gbTol = grootboekOpNummer('8030');
   const traject = [info.start_plaats, info.eind_plaats].filter(Boolean);
-  const basis = `${info.chauffeur_naam || 'chauffeur'}${traject.length ? ` (${traject[0] === traject[1] ? traject[0] : traject.join(' → ')}${info.km ? `, ${Math.round(info.km)} km` : ''})` : ''}`;
+  const basis = `${info.omschrijving ? `${info.omschrijving} – ` : ''}${info.chauffeur_naam || 'chauffeur'}${traject.length ? ` (${traject[0] === traject[1] ? traject[0] : traject.join(' → ')}${info.km ? `, ${Math.round(info.km)} km` : ''})` : ''}`;
   const t = info.tarief;
   const uren = r2(info.uren);
   const km = r2(info.km);

@@ -348,7 +348,7 @@ function pagOverzicht(gebruiker, url) {
   );
   const prijs = magPrijsZien(gebruiker);
   const knopKolom = magKlaarzetten(gebruiker) && (tab === 'afgerond' || tab === 'alle');
-  return `<div class="pagehead"><div><h1>Ritten</h1><p>Alle geregistreerde ritten. Open ritten staan voor de chauffeurs klaar in de ritregistratie.</p></div>
+  return `<div class="pagehead"><div><h1>Ritten</h1><p>Alle geregistreerde ritten. Open ritten staan voor de chauffeurs klaar in de urenregistratie.</p></div>
   <div class="actions">${magBeheren(gebruiker) ? `<a class="btn primary" href="/rit/nieuw">${icoon('plus')}Nieuwe rit</a>` : ''}</div></div>
 ${flash(url)}
 <nav class="tabs subtabs">${TABS.map(([t, l]) => `<a href="/rit?tab=${t}${q ? `&q=${encodeURIComponent(q)}` : ''}" class="${t === tab ? 'active' : ''}">${l}${aantal[t] ? `<span class="tab-aantal">${aantal[t]}</span>` : ''}</a>`).join('')}</nav>
@@ -735,7 +735,7 @@ function pagRit(gebruiker, rit, url, h) {
   const stappen = [];
   if (['gepland', 'onderweg'].includes(rit.status) && (beheer || (kan(gebruiker, 'mijnwerk', BEWERKEN) && magRitZien(gebruiker, rit)))) {
     if (lopend) {
-      stappen.push(`<p class="muted" style="margin:0">Er wordt nog op deze rit gereden (${e(lopend.chauffeur_naam || 'chauffeur')} sinds ${e(lopend.start_tijd || '—')}). Stop of rond eerst af in de ritregistratie.</p>`);
+      stappen.push(`<p class="muted" style="margin:0">Er wordt nog op deze rit gereden (${e(lopend.chauffeur_naam || 'chauffeur')} sinds ${e(lopend.start_tijd || '—')}). Stop of rond eerst af in de urenregistratie.</p>`);
     } else {
       stappen.push(`<form method="post" action="/rit/${e(rit.id)}/afronden" class="form vrij">
         ${magKlaarzetten(gebruiker) ? '<label class="vinkje"><input type="checkbox" name="klaarzetten" value="1" checked> Direct klaarzetten voor facturatie</label>' : ''}
@@ -853,7 +853,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
   if (pathname !== '/rit' && !pathname.startsWith('/rit/')) return false;
   const toon = (titel, inhoud, status = 200, actief = 'ritten-overzicht') => h.stuurHtml(res, status, h.layout({ titel, actief, gebruiker, inhoud }));
   const geenToegang = () => toon('Geen toegang', '<div class="card"><h1>Geen toegang</h1><p class="muted">Je hebt hiervoor niet genoeg rechten.</p></div>', 403);
-  const nietGevonden = () => toon('Niet gevonden', '<div class="card"><h1>Rit niet gevonden</h1><p class="muted"><a href="/chauffeur/uren">Naar de ritregistratie</a></p></div>', 404);
+  const nietGevonden = () => toon('Niet gevonden', '<div class="card"><h1>Rit niet gevonden</h1><p class="muted"><a href="/chauffeur/uren">Naar de urenregistratie</a></p></div>', 404);
   const terug = (pad, { ok, fout } = {}) => h.redirect(res, `${pad}${ok ? `?ok=${encodeURIComponent(ok)}` : fout ? `?fout=${encodeURIComponent(fout)}` : ''}`);
 
   // ---- Overzicht ----
@@ -872,7 +872,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
         toon(
           'Nieuwe rit',
           `<div class="pagehead"><div><h1>Nieuwe rit</h1><p>${
-            startNa ? 'Er komt direct een ritnummer. Daarna start je de rit meteen.' : 'Er komt direct een ritnummer. Daarna kan de chauffeur de rit kiezen in de ritregistratie.'
+            startNa ? 'Er komt direct een ritnummer. Daarna start je de rit meteen.' : 'Er komt direct een ritnummer. Daarna kan de chauffeur de rit kiezen in de urenregistratie.'
           }</p></div></div>${ritFormulier({ startNa })}`
         ),
         true
@@ -1135,7 +1135,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     const mag = magBeheren(gebruiker) || kan(gebruiker, 'mijnwerk', BEWERKEN);
     if (!mag) return geenToegang(), true;
     if (db.prepare("SELECT 1 FROM opdrachten WHERE rit_id = ? AND status = 'bezig'").get(rit.id))
-      return terug(ritPad, { fout: 'Er wordt nog op deze rit gereden. Stop eerst in de ritregistratie.' }), true;
+      return terug(ritPad, { fout: 'Er wordt nog op deze rit gereden. Stop eerst in de urenregistratie.' }), true;
     const v = await h.leesFormulier(req);
     const n = db.prepare("UPDATE ritten SET status = 'afgerond', afgerond_op = datetime('now'), bijgewerkt_op = datetime('now') WHERE id = ? AND status IN ('gepland', 'onderweg')").run(rit.id).changes;
     h.herberekenRit(rit.id);

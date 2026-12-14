@@ -51,7 +51,7 @@ export function icoon(naam) {
   return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONEN[naam] || ''}</svg>`;
 }
 
-export const APP_VERSIE = '57.0.0';
+export const APP_VERSIE = '58.0.0';
 
 function kanModule(gebruiker, module) {
   return !!gebruiker && ((gebruiker.rechten || {})[module] || 0) >= 1;
@@ -64,7 +64,7 @@ function menuGroepen(gebruiker) {
   return [
     [null, [[mijnwerk ? '/chauffeur' : fin ? '/planner/dashboard' : '/rit', 'Dashboard', 'dashboard', mijnwerk ? 'dashboard' : 'bedrijfsdashboard', null]]],
     ['Mijn werk', [
-      ['/chauffeur/uren', 'Ritregistratie', 'route', 'urenregistratie', 'mijnwerk'],
+      ['/chauffeur/uren', 'Urenregistratie', 'route', 'urenregistratie', 'mijnwerk'],
       ['/chauffeur/weekoverzicht', 'Mijn weekoverzicht', 'kalender', 'weekoverzicht', 'mijnwerk'],
     ]],
     ['Planning', [
@@ -114,7 +114,7 @@ function initialen(naam) {
 // Onderbalk op de telefoon: Start + de eerste drie toegestane snelkoppelingen + Meer.
 function onderbalkHtml(gebruiker, actief) {
   const opties = [
-    ['/chauffeur/uren', 'Rit', 'route', ['urenregistratie'], 'mijnwerk'],
+    ['/chauffeur/uren', 'Uren', 'route', ['urenregistratie'], 'mijnwerk'],
     ['/rit', 'Ritten', 'truck', ['ritten-overzicht'], 'ritbeheer'],
     ['/facturatie', 'Facturatie', 'euro', ['facturatie', 'vrijgeven'], 'facturatie'],
     ['/planner/voertuigen', 'Wagenpark', 'truck', ['voertuigen'], 'wagenpark'],

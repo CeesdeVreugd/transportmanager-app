@@ -9,6 +9,7 @@ import db, { nieuweId } from './db.js';
 import { addDagen, weekBereikVanDatum } from './tijd.js';
 import { escapeHtml as e, layout } from './render.js';
 import { logActie } from './inloggen.js';
+import { kostenplaatsOptiesHtml } from './pages.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS uurkaarten (
@@ -36,11 +37,31 @@ export function isoWeek(datumIso) {
   return { jaar, week: 1 + Math.round((d - donderdagWeek1) / (7 * 86400000)) };
 }
 
-function volgendKaartnummer(jaar) {
-  const laatste = db.prepare("SELECT kaartnummer FROM uurkaarten WHERE kaartnummer LIKE ? ORDER BY kaartnummer DESC LIMIT 1").get(`${jaar}%`);
-  const n = laatste ? Number(String(laatste.kaartnummer).slice(4)) + 1 : 1;
-  return `${jaar}${String(n).padStart(4, '0')}`;
+// Kaartnummer (V58): doorlopend nummer van 4 cijfers, net als de ritnummers (1001, 1002, ...).
+function volgendKaartnummer() {
+  const m = db.prepare("SELECT MAX(CAST(kaartnummer AS INTEGER)) AS m FROM uurkaarten WHERE kaartnummer NOT GLOB '*[^0-9]*' AND length(kaartnummer) < 8").get().m;
+  return String(Math.max(1000, m || 0) + 1);
 }
+
+// Eenmalig (V58): bestaande kaarten (jaar + volgnummer, bijv. 20260001) opnieuw nummeren
+// op volgorde van de week (oudste week eerst, per week op naam), vanaf 1001.
+function nummerKaartenOpnieuw() {
+  const oud = db.prepare("SELECT COUNT(*) AS n FROM uurkaarten WHERE length(kaartnummer) >= 8").get().n;
+  if (!oud) return;
+  const kaarten = db.prepare('SELECT k.id FROM uurkaarten k LEFT JOIN gebruikers g ON g.id = k.gebruiker_id ORDER BY k.van, g.naam, k.id').all();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const tijdelijk = db.prepare("UPDATE uurkaarten SET kaartnummer = 'tmp-' || id WHERE id = ?");
+    for (const k of kaarten) tijdelijk.run(k.id);
+    const zet = db.prepare('UPDATE uurkaarten SET kaartnummer = ? WHERE id = ?');
+    kaarten.forEach((k, i) => zet.run(String(1001 + i), k.id));
+    db.exec('COMMIT');
+  } catch (fout) {
+    db.exec('ROLLBACK');
+    throw fout;
+  }
+}
+nummerKaartenOpnieuw();
 
 // Kaart voor deze medewerker en de week van `datum` (aanmaken als die er nog niet is).
 export function zorgVoorKaart(gebruikerId, datum) {
@@ -49,7 +70,7 @@ export function zorgVoorKaart(gebruikerId, datum) {
   if (bestaand) return bestaand;
   const { van, tot } = weekBereikVanDatum(datum);
   const id = nieuweId();
-  db.prepare('INSERT OR IGNORE INTO uurkaarten (id, kaartnummer, gebruiker_id, jaar, week, van, tot) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, volgendKaartnummer(jaar), gebruikerId, jaar, week, van, tot);
+  db.prepare('INSERT OR IGNORE INTO uurkaarten (id, kaartnummer, gebruiker_id, jaar, week, van, tot) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, volgendKaartnummer(), gebruikerId, jaar, week, van, tot);
   return db.prepare('SELECT * FROM uurkaarten WHERE gebruiker_id = ? AND jaar = ? AND week = ?').get(gebruikerId, jaar, week);
 }
 
@@ -65,14 +86,16 @@ function medewerkers() {
 
 // Deze week voor iedereen een kaart, en kaarten voor eerdere weken met geregistreerde dagen.
 export function maakUurkaartenAan(vandaag) {
-  for (const m of medewerkers()) zorgVoorKaart(m.id, vandaag);
+  // Eerst eerdere weken (oudste eerst), dan deze week: zo lopen de nummers op met de weken mee.
   const zonder = db
     .prepare(
-      `SELECT DISTINCT w.chauffeur_id, w.datum FROM werkdagen w
-       WHERE NOT EXISTS (SELECT 1 FROM uurkaarten k WHERE k.gebruiker_id = w.chauffeur_id AND w.datum BETWEEN k.van AND k.tot)`
+      `SELECT DISTINCT w.chauffeur_id, w.datum FROM werkdagen w LEFT JOIN gebruikers g ON g.id = w.chauffeur_id
+       WHERE w.datum <= ? AND NOT EXISTS (SELECT 1 FROM uurkaarten k WHERE k.gebruiker_id = w.chauffeur_id AND w.datum BETWEEN k.van AND k.tot)
+       ORDER BY w.datum, g.naam`
     )
-    .all();
+    .all(vandaag);
   for (const r of zonder) zorgVoorKaart(r.chauffeur_id, r.datum);
+  for (const m of medewerkers()) zorgVoorKaart(m.id, vandaag);
 }
 
 const fmtDatum = (iso) => (iso ? iso.split('-').reverse().join('-') : '—');
@@ -114,14 +137,14 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     maakUurkaartenAan(h.vandaagIso());
     const q = {};
     for (const k of ['kaart', 'jaar', 'maand', 'week', 'uren', 'init', 'voornaam', 'naam']) q[k] = String(url.searchParams.get(k) || '').trim().slice(0, 40);
-    const alle = db.prepare('SELECT k.*, g.naam FROM uurkaarten k LEFT JOIN gebruikers g ON g.id = k.gebruiker_id ORDER BY k.kaartnummer DESC LIMIT 2000').all();
+    const alle = db.prepare('SELECT k.*, g.naam FROM uurkaarten k LEFT JOIN gebruikers g ON g.id = k.gebruiker_id ORDER BY k.van DESC, CAST(k.kaartnummer AS INTEGER) DESC LIMIT 2000').all();
     const bevat = (waarde, filter) => !filter || String(waarde).toLowerCase().includes(filter.toLowerCase());
     const kaarten = [];
     for (const k of alle) {
       const n = naamDelen(k.naam);
       const regels = urenregels(k, h);
       const netto = regels.reduce((t, r) => t + (r.t.nettoMinuten || 0), 0);
-      const rij = { ...k, ...n, maand: maandVan(k.van), netto, zonderRit: regels.filter((r) => !r.o.rit_id).length };
+      const rij = { ...k, ...n, maand: maandVan(k.van), netto, zonderRit: regels.filter((r) => !r.o.kostenplaats).length };
       if (
         bevat(k.kaartnummer, q.kaart) && bevat(k.jaar, q.jaar) && bevat(rij.maand, q.maand) && bevat(k.week, q.week) &&
         bevat(urenDec(netto), q.uren) && bevat(n.init, q.init) && bevat(n.voornaam, q.voornaam) && bevat(n.achternaam, q.naam)
@@ -135,12 +158,12 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
       .map(
         (k) => `<tr class="klikbaar" data-href="/planner/uren/kaart/${e(k.id)}">
   <td><a href="/planner/uren/kaart/${e(k.id)}"><b>${e(k.kaartnummer)}</b></a></td><td class="num">${k.jaar}</td><td class="num">${k.maand}</td><td class="num">${k.week}</td>
-  <td class="num">${urenDec(k.netto)}${k.zonderRit ? ` <span class="badge b-warn" title="${k.zonderRit} regel(s) zonder ritnummer">!</span>` : ''}</td>
+  <td class="num">${urenDec(k.netto)}${k.zonderRit ? ` <span class="badge b-warn" title="${k.zonderRit} regel(s) zonder kostenplaats">!</span>` : ''}</td>
   <td>${e(k.init)}</td><td>${e(k.voornaam)}</td><td>${e(k.achternaam)}</td>
 </tr>`
       )
       .join('');
-    const inhoud = `<div class="pagehead"><div><h1>Urenbeheer</h1><p>Elke maandag om 00:00 krijgt iedere medewerker een uurkaart voor die week. De regels komen vanzelf uit de ritregistratie.</p></div></div>
+    const inhoud = `<div class="pagehead"><div><h1>Urenbeheer</h1><p>Elke maandag om 00:00 krijgt iedere medewerker een uurkaart voor die week. De regels komen vanzelf uit de urenregistratie.</p></div></div>
 <form id="uren-filter" method="get" action="/planner/uren" data-geen-annuleer></form>
 <section class="card flush uren-lijst"><div class="card-head uren-kopbalk"><h2>Uurkaarten</h2><div class="actions"><button form="uren-filter" class="btn sm">Filteren</button><a class="btn sm ghost" href="/planner/uren">Filter wissen</a></div></div>
 <div class="tablewrap"><table class="table uurkaarten">
@@ -168,22 +191,9 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     const o = db.prepare('SELECT o.*, w.chauffeur_id, w.datum FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.id = ?').get(m[3]);
     if (!o || o.chauffeur_id !== kaart.gebruiker_id || o.datum < kaart.van || o.datum > kaart.tot) return h.redirect(res, `${kaartPad}?fout=regel`), true;
     if (o.factuur_id || h.dagOpFactuur(o.werkdag_id)) return h.redirect(res, `${kaartPad}?fout=factuur`), true;
-    const nieuwRit = String(v.rit_id || '') || null;
-    let rit = null;
-    if (nieuwRit) {
-      rit = db.prepare("SELECT * FROM ritten WHERE id = ? AND status != 'geannuleerd'").get(nieuwRit);
-      if (!rit) return h.redirect(res, `${kaartPad}?fout=rit`), true;
-      if (rit.factuur_id) return h.redirect(res, `${kaartPad}?fout=ritfactuur`), true;
-    }
-    const oudRit = o.rit_id;
-    if (oudRit) {
-      const oud = db.prepare('SELECT factuur_id FROM ritten WHERE id = ?').get(oudRit);
-      if (oud && oud.factuur_id) return h.redirect(res, `${kaartPad}?fout=ritfactuur`), true;
-    }
-    db.prepare('UPDATE opdrachten SET rit_id = ?, klant_id = COALESCE(?, klant_id) WHERE id = ?').run(nieuwRit, rit ? rit.klant_id : null, o.id);
-    if (oudRit) h.herberekenRit(oudRit);
-    if (nieuwRit) h.herberekenRit(nieuwRit);
-    logActie(gebruiker, 'Ritnummer urenregel gewijzigd', 'uurkaart', kaart.id, `${kaart.kaartnummer}, ${o.datum}: ${oudRit || '—'} → ${rit ? rit.ritnummer : '—'}`);
+    const uit = h.wijzigKostenplaats(o.id, v.kp, { omschrijving: v.omschrijving });
+    if (uit.fout) return h.redirect(res, `${kaartPad}?fout=${uit.fout}`), true;
+    logActie(gebruiker, 'Kostenplaats urenregel gewijzigd', 'uurkaart', kaart.id, `${kaart.kaartnummer}, ${o.datum}: → ${uit.label}`);
     return h.redirect(res, `${kaartPad}?ok=1`), true;
   }
   if (methode !== 'GET' || m[3]) return false;
@@ -197,10 +207,9 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     )
     .all(kaart.gebruiker_id, kaart.van, kaart.tot);
   const magWijzigen = h.kan(gebruiker, 'chauffeurs', h.BEWERKEN);
-  const ritKeuze = (o) => {
-    const opties = ritten.map((r) => `<option value="${e(r.id)}"${r.id === o.rit_id ? ' selected' : ''}>${e(String(r.ritnummer))}${r.klant ? ` – ${e(r.klant)}` : ''}</option>`).join('');
-    return `<select name="rit_id" data-auto-submit-leeg aria-label="Ritnummer"><option value="">—</option>${opties}</select>`;
-  };
+  const klanten = db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all();
+  const ritKeuze = (o) =>
+    `<select name="kp" data-auto-submit-leeg aria-label="Kostenplaats">${kostenplaatsOptiesHtml(o, { ritten, klanten, ritLabel: (r) => `${r.ritnummer}${r.klant ? ` – ${r.klant}` : ''}` })}</select>`;
   let totaal = 0;
   let totaalKm = 0;
   const ritInfo = (id) => (id ? db.prepare('SELECT * FROM ritten WHERE id = ?').get(id) : null);
@@ -211,19 +220,25 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
       const opFactuur = o.factuur_id || h.dagOpFactuur(werkdag.id);
       const rit = ritInfo(o.rit_id);
       const eind = o.status === 'bezig' ? 'nu' : o.eind_tijd === '00:00' && o.start_tijd !== '00:00' ? '24:00' : o.eind_tijd || '—';
-      const uursoort = rit ? (rit.prijs_type === 'regie' ? 'Regie' : rit.prijs_type === 'groupage' ? 'Groupage' : 'Vaste prijs') : o.tarief_naam || '—';
-      const tariefFactuur = rit && rit.prijs_type === 'regie' && rit.uurtarief ? h.euro(rit.uurtarief) : '—';
-      const omschrijving = rit ? rit.naam || [rit.ophaal_adres, rit.aflever_adres].filter(Boolean).join(' → ') : [o.start_plaats, o.eind_plaats].filter(Boolean).join(' → ');
+      const intern = o.kostenplaats === 'intern';
+      const tarief = !rit && !intern && o.tariefafspraak_id ? db.prepare('SELECT naam, type, tarief_per_uur FROM tariefafspraken WHERE id = ?').get(o.tariefafspraak_id) : null;
+      const uursoort = rit
+        ? rit.prijs_type === 'regie' ? 'Regie' : rit.prijs_type === 'groupage' ? 'Groupage' : 'Vaste prijs'
+        : intern ? 'Intern' : o.kostenplaats === 'klant' ? (tarief ? tarief.naam : 'Uren klant') : '—';
+      const tariefFactuur = intern
+        ? '<span class="badge">niet facturabel</span>'
+        : rit && rit.prijs_type === 'regie' && rit.uurtarief ? h.euro(rit.uurtarief) : tarief && tarief.tarief_per_uur ? h.euro(tarief.tarief_per_uur) : '—';
+      const omschrijving = rit ? rit.naam || [rit.ophaal_adres, rit.aflever_adres].filter(Boolean).join(' → ') : o.omschrijving || [o.start_plaats, o.eind_plaats].filter(Boolean).join(' → ');
       return `<tr>
   <td class="col-rit">${
     magWijzigen && !opFactuur
       ? `<form method="post" action="${kaartPad}/regel/${e(o.id)}" class="rit-regel" data-geen-annuleer>${ritKeuze(o)}</form>`
       : rit
         ? `<a href="/rit/${e(rit.id)}">${e(String(rit.ritnummer))}</a>${opFactuur ? ' <span class="badge">gefactureerd</span>' : ''}`
-        : '—'
+        : intern ? 'Intern' : o.klant_naam ? e(o.klant_naam) : '—'
   }</td>
   <td class="nowrap"><a href="/planner/chauffeurs/${e(kaart.gebruiker_id)}/uren/${e(werkdag.id)}">${dagKort(werkdag.datum)} ${fmtDatum(werkdag.datum)}</a></td>
-  <td>${e(o.klant_naam || '—')}</td>
+  <td>${intern ? '—' : e(o.klant_naam || '—')}</td>
   <td>${e(omschrijving || '—')}</td>
   <td>${e(uursoort)}</td>
   <td class="nowrap">${e(o.start_tijd || '—')}–${e(eind)}</td>
@@ -237,7 +252,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     })
     .join('');
   const melding = url.searchParams.get('ok')
-    ? '<div class="flash ok">Ritnummer opgeslagen.</div>'
+    ? '<div class="flash ok">Kostenplaats opgeslagen.</div>'
     : url.searchParams.get('fout')
       ? `<div class="flash error">${e(
           {
@@ -246,6 +261,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
             factuur: 'Deze urenregel staat op een factuur en kan niet meer veranderen.',
             rit: 'Die rit bestaat niet (meer).',
             ritfactuur: 'Die rit staat al op een factuur; daar kan geen urenregel meer bij of af.',
+            klant: 'Die klant bestaat niet (meer).',
           }[url.searchParams.get('fout')] || 'Er ging iets mis.'
         )}</div>`
       : '';
@@ -263,13 +279,13 @@ ${melding}
     <div class="kv-rij kv-totaal"><span>Uren totaal</span><b>${urenDec(totaal)}</b></div>
     ${kv('Km totaal', totaalKm ? totaalKm.toLocaleString('nl-NL') : '—')}
   </section>
-  <section class="card"><div class="card-head"><h2>Persoon</h2><a class="btn sm" href="/planner/chauffeurs/${e(kaart.gebruiker_id)}/uren">Ritregistratie</a></div>
+  <section class="card"><div class="card-head"><h2>Persoon</h2><a class="btn sm" href="/planner/chauffeurs/${e(kaart.gebruiker_id)}/uren">Urenregistratie</a></div>
     ${kv('Naam', e(n.voornaam))}${kv('Achternaam', e(n.achternaam || '—'))}${kv('Initialen', e(n.init))}${kv('E-mail', e(persoon.email || '—'))}
   </section>
 </div>
-<section class="card flush"><div class="card-head uren-kopbalk"><h2>Urenregels</h2><span class="small" style="color:#C9D4FF">Ritnummer per regel aanpassen in de eerste kolom</span></div>
+<section class="card flush"><div class="card-head uren-kopbalk"><h2>Urenregels</h2><span class="small" style="color:#C9D4FF">Kostenplaats (rit, klant of intern) per regel aanpassen in de eerste kolom</span></div>
 <div class="tablewrap"><table class="table urenregels">
-<thead><tr><th>Ritnr</th><th>Datum</th><th>Klant</th><th>Omschrijving</th><th>Uursoort</th><th>Tijd</th><th class="num">Uren</th><th class="num">Tarief factuur</th><th class="num">Tarief kostprijs</th><th>Opmerking</th><th class="num">Km</th><th></th></tr></thead>
+<thead><tr><th>Kostenplaats</th><th>Datum</th><th>Klant</th><th>Omschrijving</th><th>Uursoort</th><th>Tijd</th><th class="num">Uren</th><th class="num">Tarief factuur</th><th class="num">Tarief kostprijs</th><th>Opmerking</th><th class="num">Km</th><th></th></tr></thead>
 <tbody>${rijen || '<tr><td colspan="12" class="empty">Nog geen uren in deze week.</td></tr>'}</tbody>
 ${regels.length ? `<tfoot><tr><td colspan="6"><b>Totaal</b></td><td class="num"><b>${urenDec(totaal)}</b></td><td colspan="3"></td><td class="num"><b>${totaalKm ? totaalKm.toLocaleString('nl-NL') : '—'}</b></td><td></td></tr></tfoot>` : ''}
 </table></div></section>`;

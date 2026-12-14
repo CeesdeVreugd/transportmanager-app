@@ -1159,7 +1159,7 @@ dl.kv dd { margin: 0; }
 /* ===== Ritregistratie (V14) ===== */
 .ritkiezer .card-head { align-items: flex-start; }
 .ritkeuze-lijst { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 14px; }
-.ritkeuze { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; transition: border-color .15s, background .15s; }
+.ritkeuze { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
 .ritkeuze:hover { border-color: #BCDDFF; }
 .ritkeuze:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
 .ritkeuze input[type="radio"] { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--basic); }
@@ -1509,3 +1509,22 @@ table.uurkaarten tfoot td, table.urenregels tfoot td { border-top: 2px solid var
 .kv-rij.kv-totaal b { color: var(--basic); font-size: 16px; }
 .rit-regel select { min-width: 170px; padding: 5px 8px; font-size: 13px; }
 table.urenregels td { vertical-align: middle; }
+
+/* Urenregistratie: kostenplaats kiezen (V58) */
+.urenstart .kp-radio { position: absolute; opacity: 0; pointer-events: none; }
+.urenstart .kp-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 16px; }
+.urenstart .kp-tabs label { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 8px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer; background: #fff; text-align: center; }
+.urenstart .kp-tabs label b { font-size: 16px; color: var(--ink, #0B1B4D); }
+.urenstart .kp-tabs label small { color: var(--muted); font-size: 12px; }
+.urenstart .kp-tabs label:hover { border-color: var(--basic); }
+#kp-rit:checked ~ .kp-tabs label[for="kp-rit"],
+#kp-klant:checked ~ .kp-tabs label[for="kp-klant"],
+#kp-intern:checked ~ .kp-tabs label[for="kp-intern"] { border-color: var(--basic); background: var(--basic); }
+#kp-rit:checked ~ .kp-tabs label[for="kp-rit"] *,
+#kp-klant:checked ~ .kp-tabs label[for="kp-klant"] *,
+#kp-intern:checked ~ .kp-tabs label[for="kp-intern"] * { color: #fff; }
+.urenstart .kp-radio:focus-visible + .kp-radio, .urenstart .kp-tabs label:focus-within { outline: 2px solid var(--basic); }
+.urenstart .kp-paneel { display: none; }
+#kp-rit:checked ~ .kp-p-rit, #kp-klant:checked ~ .kp-p-klant, #kp-intern:checked ~ .kp-p-intern { display: block; }
+.urenstart .kp-form { display: grid; gap: 12px; }
+.urenstart .ritkiezer { padding: 0; border: 0; box-shadow: none; background: none; }

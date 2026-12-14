@@ -14,7 +14,7 @@ export const BEHEER = 3;
 export const NIVEAU_NAMEN = { 0: 'Geen', 1: 'Lezen', 2: 'Bewerken', 3: 'Beheer' };
 
 export const MODULES = [
-  ['mijnwerk', 'Mijn werk (ritregistratie, meldingen)'],
+  ['mijnwerk', 'Mijn werk (urenregistratie, meldingen)'],
   ['ritbeheer', 'Ritten aanmaken, wijzigen & klaarzetten voor facturatie'],
   ['planning', 'Planning (vrijgeven voor facturatie)'],
   ['overzichten', 'Weekoverzicht & bedrijfsdashboard'],

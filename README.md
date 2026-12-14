@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 57 (57.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 58 (58.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V57.zip
-└── transportmanager-app-V57\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V58.zip
+└── transportmanager-app-V58\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -274,11 +274,28 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
 
+## Kostenplaats: rit, klant of intern (V58)
+
+- **Ritregistratie heet nu Urenregistratie** (menu, mobiele balk "Uren", titels).
+- Uren starten begint met de keuze **Rit / Klant / Intern** (tabs, zonder JS):
+  - Rit: de open ritten, zoals voorheen.
+  - Klant: klant kiezen + omschrijving; uren worden gefactureerd (verzamel-
+    factuur, omschrijving komt op de factuurregel).
+  - Intern: alleen omschrijving; **niet facturabel** (factuur_status `intern`,
+    valt buiten Vrijgeven, Facturatie en Weekoverzicht).
+  - Bij klant en intern is de kilometerstand optioneel (ook bij stoppen).
+- Kolommen `opdrachten.kostenplaats` en `opdrachten.omschrijving`; bestaande
+  regels krijgen rit of klant op basis van rit_id / klant_id.
+- Urenbeheer en Dag corrigeren: één keuzelijst "Kostenplaats" met de groepen
+  Rit, Klant en Intern, plus omschrijving. "!" in de lijst = regels zonder kostenplaats.
+- Kaartnummers: doorlopend 4 cijfers vanaf 1001, op volgorde van de week
+  (bestaande kaarten worden eenmalig hernummerd). Lijst staat op week, nieuwste boven.
+
 ## Urenbeheer met uurkaarten (V57)
 
 - Menu **Uren per chauffeur** heet nu **Urenbeheer** (ook het recht).
-- Per medewerker per week een **uurkaart** met kaartnummer (jaar + volgnummer,
-  bijv. 20260012), automatisch aangemaakt op maandag 00:00 (controle elk
+- Per medewerker per week een **uurkaart** met kaartnummer (vanaf V58
+  doorlopend 4 cijfers, bijv. 1004), automatisch aangemaakt op maandag 00:00 (controle elk
   kwartier; ook achteraf voor weken waarin al gewerkt is). Tabel `uurkaarten`,
   code in `src/urenbeheer.js`.
 - **/planner/uren**: lijst van alle uurkaarten (Kaartnr, Jaar, Maand, Week,
