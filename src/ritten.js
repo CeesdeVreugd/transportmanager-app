@@ -381,6 +381,7 @@ ${flash(url)}
 // ---- Formulier nieuwe rit / rit wijzigen ----
 function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
   const klanten = db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all();
+  const tarieven = db.prepare('SELECT * FROM tariefafspraken WHERE actief = 1 ORDER BY naam').all();
   const type = ['regie', 'groupage'].includes(rit.prijs_type) ? rit.prijs_type : 'vast';
   const regieSoortForm = REGIE_SOORTEN.some(([k]) => k === rit.regie_soort) ? rit.regie_soort : rit.prijs_type === 'regie' ? regieSoort(rit) : 'uur';
   const opt = (lijst, waarde, label) => lijst.map((x) => `<option value="${e(x.id)}"${x.id === waarde ? ' selected' : ''}>${e(label(x))}</option>`).join('');
@@ -402,7 +403,7 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
     <legend>2. Gegevens</legend>
     <div class="fgrid">
       <label class="f breed" data-alleen="vast regie">Klant
-        <select name="klant_id" required><option value="">— Kies klant —</option>${opt(klanten, rit.klant_id, (k) => k.naam)}</select>
+        <select name="klant_id" required data-tarief-klant><option value="">— Kies klant —</option>${opt(klanten, rit.klant_id, (k) => k.naam)}</select>
       </label>
       <label class="f breed">Omschrijving (bijv. lading of route)
         <input type="text" name="naam" value="${e(rit.naam || '')}" maxlength="200" placeholder="Bijv. 33 pallets Rotterdam – Milaan">
@@ -419,6 +420,19 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
 
   <fieldset class="prijskeuze" data-alleen="vast regie">
     <legend>3. Prijs</legend>
+    <div class="fgrid">
+      <label class="f breed tarief-keuze">Tariefafspraak (optioneel, vult de prijs in)
+        <select name="tariefafspraak_id" data-tarief-voor-klant data-tarief-optioneel data-tarief-vult-rit>
+          <option value="">— Zelf invullen —</option>${tarieven
+            .map(
+              (t) =>
+                `<option value="${e(t.id)}" data-klant="${e(t.klant_id || '')}" data-type="${e(t.type)}" data-vast="${t.tarief_vast ?? ''}" data-uur="${t.tarief_per_uur ?? ''}" data-km="${t.tarief_per_km ?? ''}" data-pallet="${t.tarief_per_pallet ?? ''}"${rit.tariefafspraak_id === t.id ? ' selected' : ''}>${e(t.naam)}</option>`
+            )
+            .join('')}
+        </select>
+        <span class="muted small" data-tarief-geen hidden>Geen tariefafspraak voor deze klant (Relaties → Tarieven).</span>
+      </label>
+    </div>
     <div class="fgrid" data-alleen="vast">
       <label class="f">Bedrag excl. btw (€)<input type="text" inputmode="decimal" name="klantprijs" value="${type === 'vast' ? bedrag(rit.klantprijs) : ''}" placeholder="0,00"></label>
     </div>
@@ -448,14 +462,19 @@ function leesRitFormulier(v) {
   const klant = prijs_type === 'groupage' ? { id: null } : db.prepare('SELECT * FROM klanten WHERE id = ?').get(String(v.klant_id || ''));
   if (!klant) return { fout: 'Kies een klant.' };
   const regie_soort = prijs_type === 'regie' ? (REGIE_SOORTEN.some(([k]) => k === v.regie_soort) ? v.regie_soort : 'uur') : null;
-  const klantprijs = getal(v.klantprijs);
+  let klantprijs = getal(v.klantprijs);
   let uurtarief = getal(v.uurtarief);
   let km_tarief = getal(v.km_tarief);
   let pallet_tarief = getal(v.pallet_tarief);
   const aantal_pallets = getal(v.aantal_pallets);
-  // Leeg tarief? Dan het tarief uit de tariefafspraak van de klant.
+  // Gekozen tariefafspraak (V68) of, bij een leeg tarief, die van de klant.
+  const gekozenTarief = klant.id && v.tariefafspraak_id
+    ? db.prepare('SELECT * FROM tariefafspraken WHERE id = ? AND actief = 1 AND (klant_id IS NULL OR klant_id = ?)').get(String(v.tariefafspraak_id), klant.id)
+    : null;
   const uitAfspraak = (kolom) =>
+    (gekozenTarief && Number(gekozenTarief[kolom]) > 0 ? gekozenTarief[kolom] : null) ||
     (db.prepare(`SELECT ${kolom} AS t FROM tariefafspraken WHERE klant_id = ? AND actief = 1 AND ${kolom} > 0 ORDER BY aangemaakt_op LIMIT 1`).get(klant.id) || {}).t || null;
+  if (prijs_type === 'vast' && !(klantprijs > 0) && gekozenTarief && Number(gekozenTarief.tarief_vast) > 0) klantprijs = Number(gekozenTarief.tarief_vast);
   if (prijs_type === 'vast' && !(klantprijs > 0)) return { fout: 'Vul het vaste bedrag in.' };
   if (regie_soort === 'uur' || regie_soort === 'uur_km') {
     if (!(uurtarief > 0)) uurtarief = uitAfspraak('tarief_per_uur');
@@ -491,6 +510,7 @@ function leesRitFormulier(v) {
       chauffeur_id: chauffeur ? chauffeur.id : null,
       voertuig_id: voertuig ? voertuig.id : null,
       opmerkingen: tekst(v.opmerkingen, 2000),
+      tariefafspraak_id: prijs_type !== 'groupage' && gekozenTarief ? gekozenTarief.id : null,
     },
   };
 }
@@ -916,6 +936,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       db.exec('ROLLBACK');
       throw err;
     }
+    db.prepare('UPDATE ritten SET tariefafspraak_id = ? WHERE id = ?').run(data.tariefafspraak_id, id);
     logActie(gebruiker, 'Rit aangemaakt', 'rit', id, `Rit ${ritnummer}`);
     // Vanuit de ritregistratie: meteen naar het startformulier met deze rit gekozen.
     if (v.start_na === '1' && kan(gebruiker, 'mijnwerk', BEWERKEN)) return h.redirect(res, `/chauffeur/uren?rit=${id}&nieuw=${ritnummer}#starten`), true;
@@ -968,6 +989,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     // De klant van de geregistreerde delen loopt mee.
     db.prepare('UPDATE opdrachten SET klant_id = ? WHERE rit_id = ?').run(data.klant_id, rit.id);
     h.herberekenRit(rit.id);
+    db.prepare('UPDATE ritten SET tariefafspraak_id = ? WHERE id = ?').run(data.tariefafspraak_id, rit.id);
     logActie(gebruiker, 'Rit gewijzigd', 'rit', rit.id, `Rit ${rit.ritnummer}`);
     return terug(ritPad, { ok: 'Opgeslagen.' }), true;
   }

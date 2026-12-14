@@ -1570,6 +1570,11 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
       <label class="v-breed">Omschrijving
         <input type="text" name="opdracht_omschrijving" maxlength="200" value="${escapeHtml(opdracht.omschrijving || '')}">
       </label>
+      ${
+        opdracht.kostenplaats === 'klant'
+          ? tariefKeuzeHtml('opdracht_tariefafspraak_id', tariefafspraken, opdracht.klant_id, opdracht.tariefafspraak_id || '')
+          : `<input type="hidden" name="opdracht_tariefafspraak_id" value="">`
+      }
     </div>
     <div class="kp-uren-grid">
       <label>Van<input type="time" name="opdracht_start_tijd" value="${escapeHtml(opdracht.start_tijd || '')}" required></label>
@@ -1589,6 +1594,7 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
     <input type="hidden" name="opdracht_klant_id" value="${escapeHtml(opdracht.rit_id ? '' : opdracht.klant_id || '')}">
     <input type="hidden" name="opdracht_pauze" value="${Number(opdracht.pauze_minuten) || ''}">
     <input type="hidden" name="opdracht_opmerking" value="${escapeHtml(opdracht.opmerking || '')}">
+    <input type="hidden" name="opdracht_tariefafspraak_id" value="${escapeHtml(opdracht.tariefafspraak_id || '')}">
     <div class="dagform-opdrachtkop">
       <span class="dagform-nr groot opdracht-volgnummer">${index + 1}</span>
       <span class="dagform-opdrachttitel">${opdracht.kostenplaats === 'intern' ? 'Intern' : opdracht.rit_id || !opdracht.id ? 'Rit' : 'Klant'}</span>
@@ -1640,7 +1646,7 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
           ${tariefafspraken.map((t) => optie(t.id, t.naam, opdracht.tariefafspraak_id || '')).join('')}
         </select>
       </label>`
-          : ''
+          : `<input type="hidden" name="opdracht_tariefafspraak_id" value="${escapeHtml(opdracht.tariefafspraak_id || '')}">`
       }
     </div>
     <div class="dagform-tijdlijn">
@@ -1718,6 +1724,19 @@ ${
 
 // Alleen-lezen weergave van een afgeronde opdracht (gebruikt in het live
 // "vandaag"-blok voor al afgesloten opdrachten eerder op de dag).
+// Tarief kiezen bij uren op een klant (V68): de tariefafspraken van de klant
+// (en algemene). app.js toont alleen die van de gekozen klant.
+export function tariefKeuzeHtml(naam, tariefafspraken, klantId, gekozen) {
+  const opties = tariefafspraken
+    .map((t) => `<option value="${escapeHtml(t.id)}" data-klant="${escapeHtml(t.klant_id || '')}"${t.id === gekozen ? ' selected' : ''}${klantId && t.klant_id && t.klant_id !== klantId ? ' hidden disabled' : ''}>${escapeHtml(t.naam)}</option>`)
+    .join('');
+  return `<label class="tarief-keuze">Tarief
+      <select name="${naam}" data-tarief-voor-klant>
+        <option value="">— Kies tarief —</option>${opties}
+      </select>
+      <span class="muted small" data-tarief-geen hidden>Geen tariefafspraak voor deze klant (Relaties → Tarieven).</span>
+    </label>`;
+}
 // Knop(pen) om een afgesloten dag weer open te zetten (V64).
 function heropenKnoppenHtml(werkdag, opdrachten, actie) {
   if (!werkdag || werkdag.status !== 'afgerond') return '';
@@ -2052,7 +2071,7 @@ export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', 
 
 // Uren starten (V58): eerst de kostenplaats kiezen. Rit = open ritten, Klant =
 // klant + omschrijving, Intern = omschrijving (niet facturabel). Tabs zonder JS.
-export function urenStartHtml({ ritStart, klanten = [], standaardBeginplaats = '', actiePrefix = '/chauffeur/uren', tab = 'rit' }) {
+export function urenStartHtml({ ritStart, klanten = [], tariefafspraken = [], standaardBeginplaats = '', actiePrefix = '/chauffeur/uren', tab = 'rit' }) {
   const t = ['rit', 'klant', 'intern'].includes(tab) ? tab : 'rit';
   const vandaag = huidigeDatumIso();
   // Klant en intern (V61): gewoon van, tot, pauze, omschrijving en opmerking.
@@ -2072,11 +2091,12 @@ export function urenStartHtml({ ritStart, klanten = [], standaardBeginplaats = '
     <input type="hidden" name="kostenplaats" value="klant">
     <p class="muted small" style="margin:0">Uren voor een klant zonder rit, bijvoorbeeld laad- of loswerk, wachten of werk op locatie. Deze uren worden gefactureerd.</p>
     <label>Klant
-      <select name="klant_id" required>
+      <select name="klant_id" required data-tarief-klant>
         <option value="">— Kies een klant —</option>
         ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
       </select>
     </label>
+    ${tariefKeuzeHtml('tariefafspraak_id', tariefafspraken, '', '')}
     ${urenVelden}
     <button type="submit" class="btn btn-start block">Uren boeken op klant</button>
   </form>`;
@@ -2116,6 +2136,7 @@ export function pagUrenregistratie({
   opgeslagen,
   kpTab = 'rit',
   geboekt = '',
+  tariefafspraken = [],
 }) {
   const historieHtml = historie.length
     ? `<section class="card"><div class="rows">${historie
@@ -2144,10 +2165,11 @@ ${geboekt ? `<div class="melding melding-succes">Uren geboekt: ${escapeHtml(gebo
     magTariefZien: false,
     klanten,
     ritten,
+    tariefafspraken,
     standaardBeginplaats,
     actiePrefix,
     opgeslagen,
-    ritKiezer: ritStart && !vandaagOpdrachten.some((o) => o.status === 'bezig') ? urenStartHtml({ ritStart, klanten, standaardBeginplaats, actiePrefix, tab: kpTab }) : '',
+    ritKiezer: ritStart && !vandaagOpdrachten.some((o) => o.status === 'bezig') ? urenStartHtml({ ritStart, klanten, tariefafspraken, standaardBeginplaats, actiePrefix, tab: kpTab }) : '',
     ritModus: !!ritStart,
   })}
 </div>

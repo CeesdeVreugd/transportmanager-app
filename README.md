@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 67 (67.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 68 (68.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V67.zip
-└── transportmanager-app-V67\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V68.zip
+└── transportmanager-app-V68\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,19 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Tarief kiezen bij klanturen en regieritten (V68)
+
+- Uren op een klant: keuzelijst **Tarief** met de tariefafspraken van de gekozen
+  klant (en algemene). Eén tarief = automatisch; meer = verplicht kiezen
+  (server: fout 'tarief'). Ook bij Dag corrigeren (alle blokken sturen
+  opdracht_tariefafspraak_id mee, zodat de volgorde klopt) en bij het wijzigen
+  van de kostenplaats in Urenbeheer (tarief van die klant of automatisch).
+- Nieuwe rit / rit wijzigen: **Tariefafspraak (optioneel)** bij Prijs; kiezen
+  zet vast/regie, de regiesoort en vult de prijzen in (aan te passen). Wordt
+  bewaard in `ritten.tariefafspraak_id`.
+- app.js: filterTarieven() (select[data-tarief-klant] / opdracht_kp →
+  select[data-tarief-voor-klant]); data-tarief-vult-rit vult het ritformulier.
 
 ## Al gefactureerd zetten vanuit Vrijgeven (V67)
 

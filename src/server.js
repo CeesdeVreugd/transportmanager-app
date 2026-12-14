@@ -818,6 +818,8 @@ function wijzigKostenplaats(opdrachtId, waarde, { omschrijving } = {}) {
     if (oud && oud.factuur_id) return { fout: 'ritfactuur' };
   }
   const klantId = rit ? rit.klant_id || null : klant ? klant.id : kp.kostenplaats === 'intern' ? null : o.klant_id;
+  const tariefNieuw = kp.kostenplaats === 'klant' ? geldigTariefVoorKlant(o.tariefafspraak_id, klantId) || bepaalAutomatischeTariefafspraak(klantId) : null;
+  db.prepare('UPDATE opdrachten SET tariefafspraak_id = ? WHERE id = ?').run(tariefNieuw, o.id);
   db.prepare('UPDATE opdrachten SET kostenplaats = ?, rit_id = ?, klant_id = ?, omschrijving = COALESCE(?, omschrijving) WHERE id = ?').run(
     kp.kostenplaats,
     rit ? rit.id : null,
@@ -871,7 +873,17 @@ function boekEenvoudigeUren(chauffeurId, v, { kantoor = false } = {}) {
       "UPDATE werkdagen SET start_tijd = CASE WHEN start_tijd IS NULL OR start_tijd > ? THEN ? ELSE start_tijd END, eind_tijd = CASE WHEN status = 'afgerond' AND ? = 0 AND (eind_tijd IS NULL OR eind_tijd < ?) THEN ? ELSE eind_tijd END WHERE id = ?"
     ).run(van, van, eindDag, tot, tot, werkdag.id);
   }
-  const id = maakOpdrachtAan(werkdag.id, { klant_id: klant ? klant.id : null });
+  // Tarief (V68): gekozen tariefafspraak van deze klant; anders automatisch.
+  let tariefId = null;
+  if (klant) {
+    tariefId = geldigTariefVoorKlant(String(v.tariefafspraak_id || ''), klant.id);
+    if (!tariefId) {
+      const n = db.prepare('SELECT COUNT(*) AS n FROM tariefafspraken WHERE actief = 1 AND klant_id = ?').get(klant.id).n;
+      if (n > 1) return { fout: 'tarief' };
+      tariefId = bepaalAutomatischeTariefafspraak(klant.id);
+    }
+  }
+  const id = maakOpdrachtAan(werkdag.id, { klant_id: klant ? klant.id : null, tariefafspraak_id: tariefId });
   db.prepare("UPDATE opdrachten SET kostenplaats = ?, omschrijving = ?, opmerking = ?, start_tijd = ?, eind_tijd = ?, eind_dag = ?, pauze_minuten = ?, start_km = NULL, status = 'afgerond' WHERE id = ?").run(
     kostenplaats, omschrijving, opmerking, van, tot, eindDag, pauze || null, id
   );
@@ -1224,7 +1236,7 @@ function verzamelOpdrachtenUitFormulier(v, { magTarief }) {
       omschrijving: omschrijvingen.length ? String(omschrijvingen[i] || '').trim().slice(0, 200) || null : undefined,
       pauze_minuten: pauzes.length ? Math.max(0, Math.min(1440, Math.round(Number(String(pauzes[i] || '0').replace(',', '.')) || 0))) || null : undefined,
       opmerking: opmerkingen.length ? String(opmerkingen[i] || '').trim().slice(0, 500) || null : undefined,
-      tariefafspraak_id: magTarief ? tariefIds[i] || null : null,
+      tariefafspraak_id: tariefIds.length === klantIds.length ? tariefIds[i] || null : undefined,
       start_tijd: startTijden[i] || null,
       start_plaats: (startPlaatsen[i] || '').trim() || null,
       start_km: startKms[i] !== undefined && startKms[i] !== '' ? Number(startKms[i]) : null,
@@ -1265,6 +1277,16 @@ function geldigeRitVoorKoppeling(ritId, huidigRitId = null) {
   return rit;
 }
 
+// Tariefafspraak die bij een klant mag (V68): van die klant of algemeen, en actief.
+function actieveTarieven() {
+  return db.prepare('SELECT t.id, t.naam, t.klant_id, t.type FROM tariefafspraken t WHERE t.actief = 1 ORDER BY t.naam').all();
+}
+function geldigTariefVoorKlant(tariefId, klantId) {
+  if (!tariefId || !klantId) return null;
+  const t = db.prepare('SELECT id FROM tariefafspraken WHERE id = ? AND actief = 1 AND (klant_id IS NULL OR klant_id = ?)').get(tariefId, klantId);
+  return t ? t.id : null;
+}
+
 function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
   const bestaand = db.prepare('SELECT id, rit_id FROM opdrachten WHERE werkdag_id = ?').all(werkdagId);
   const bestaandeIds = bestaand.map((r) => r.id);
@@ -1284,12 +1306,16 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
         geraakteRitten.add(rit.id);
       }
     }
+    // Tarief: kantoor altijd; bij uren op een klant ook de chauffeur (V68).
+    const isKlantUren = !o.rit_id && (o.kostenplaats === 'klant' || (o.kostenplaats === undefined && o.klant_id));
+    const tariefZet = o.tariefafspraak_id !== undefined && !o.rit_id && (magTarief || isKlantUren);
+    if (tariefZet) o.tariefafspraak_id = geldigTariefVoorKlant(o.tariefafspraak_id, o.klant_id) || (isKlantUren ? bepaalAutomatischeTariefafspraak(o.klant_id) : null);
     let opdrachtId = o.id && bestaandeIds.includes(o.id) ? o.id : null;
     if (opdrachtId) {
       behoudenIds.add(opdrachtId);
       db.prepare(
         `UPDATE opdrachten SET volgorde = ?, klant_id = ?, start_tijd = ?, start_plaats = ?, start_km = ?, eind_tijd = ?, eind_plaats = ?, eind_km = ?${
-          magTarief ? ', tariefafspraak_id = ?' : ''
+          tariefZet ? ', tariefafspraak_id = ?' : ''
         }${o.rit_id !== undefined ? ', rit_id = ?' : ''} WHERE id = ?`
       ).run(
         ...[
@@ -1301,7 +1327,7 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
           o.eind_tijd,
           o.eind_plaats,
           o.eind_km,
-          ...(magTarief ? [o.tariefafspraak_id] : []),
+          ...(tariefZet ? [o.tariefafspraak_id] : []),
           ...(o.rit_id !== undefined ? [o.rit_id] : []),
           opdrachtId,
         ]
@@ -1326,7 +1352,7 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
         werkdagId,
         i + 1,
         o.klant_id,
-        magTarief && !o.rit_id ? o.tariefafspraak_id : null,
+        tariefZet ? o.tariefafspraak_id : !o.rit_id && isKlantUren ? bepaalAutomatischeTariefafspraak(o.klant_id) : null,
         o.start_tijd,
         o.start_plaats,
         o.start_km,
@@ -3252,7 +3278,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Urenbeheer',
             actief: 'chauffeurs',
             gebruiker,
-            inhoud: chauffeurKiezerHtml(chauffeurId) + heropenMeldingHtml(url) + pagUrenregistratie({ ritten: rittenKeuze(),
+            inhoud: chauffeurKiezerHtml(chauffeurId) + heropenMeldingHtml(url) + pagUrenregistratie({ ritten: rittenKeuze(), tariefafspraken: actieveTarieven(),
               vandaagWerkdag: werkdag,
               vandaagOpdrachten: opdrachten,
               vandaagTotalen: totalen,
@@ -4117,6 +4143,7 @@ const server = http.createServer(async (req, res) => {
           pauze: 'De pauze is langer dan de gewerkte tijd.',
           datum: 'Deze datum kun je niet (meer) invullen.',
           overlap: 'Deze tijden overlappen met een rit of andere uren op die dag.',
+          tarief: 'Kies het tarief voor deze uren.',
         };
         return stuurHtml(
           res,
@@ -4125,7 +4152,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Urenregistratie',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: heropenMeldingHtml(url) + rijtijdBannerHtml(werkdag, opdrachten) + pagUrenregistratie({ ritten: rittenKeuze(),
+            inhoud: heropenMeldingHtml(url) + rijtijdBannerHtml(werkdag, opdrachten) + pagUrenregistratie({ ritten: rittenKeuze(), tariefafspraken: actieveTarieven(),
               vandaagWerkdag: werkdag,
               vandaagOpdrachten: opdrachten,
               vandaagTotalen: totalen,
@@ -4477,7 +4504,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Urenregistratie',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: heropenMeldingHtml(url) + pagWerkdagDetail({ ritten: rittenKeuze(),
+            inhoud: heropenMeldingHtml(url) + pagWerkdagDetail({ ritten: rittenKeuze(), tariefafspraken: actieveTarieven(),
               werkdag,
               opdrachten,
               totalen,

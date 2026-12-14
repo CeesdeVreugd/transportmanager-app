@@ -883,6 +883,8 @@ voegKolomToeIndienNodig('opdrachten', 'kostenplaats', 'TEXT');
 voegKolomToeIndienNodig('opdrachten', 'omschrijving', 'TEXT');
 // Klant/intern-uren zonder stops (V61): vaste pauze in minuten en een opmerking.
 voegKolomToeIndienNodig('opdrachten', 'pauze_minuten', 'INTEGER');
+// Gekozen tariefafspraak bij een rit (V68), ter info.
+voegKolomToeIndienNodig('ritten', 'tariefafspraak_id', 'TEXT');
 voegKolomToeIndienNodig('opdrachten', 'opmerking', 'TEXT');
 db.exec("UPDATE opdrachten SET kostenplaats = CASE WHEN rit_id IS NOT NULL THEN 'rit' WHEN klant_id IS NOT NULL THEN 'klant' ELSE NULL END WHERE kostenplaats IS NULL");
 // Regie-soorten (V19): per uur, per uur + km, per km of per pallet.

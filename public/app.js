@@ -1736,3 +1736,63 @@ document.addEventListener('click', function (ev) {
   });
   rijen.forEach(function (tr) { tbody.appendChild(tr); });
 });
+
+// ---- Tarief bij uren op een klant (V68) ----
+// Alleen de tariefafspraken van de gekozen klant (en algemene) tonen; bij
+// precies één wordt hij meteen gekozen.
+function filterTarieven(bron) {
+  var houder = bron.closest('.opdracht-blok') || bron.closest('form');
+  if (!houder) return;
+  var tarief = houder.querySelector('select[data-tarief-voor-klant]');
+  if (!tarief) return;
+  var klant = bron.value || '';
+  if (bron.name === 'opdracht_kp') klant = klant.indexOf('k:') === 0 ? klant.slice(2) : '';
+  var zichtbaar = [];
+  Array.prototype.forEach.call(tarief.options, function (o) {
+    if (!o.value) return;
+    var k = o.getAttribute('data-klant') || '';
+    var past = !!klant && (!k || k === klant);
+    o.hidden = !past;
+    o.disabled = !past;
+    if (past) zichtbaar.push(o);
+  });
+  var gekozen = tarief.selectedOptions[0];
+  if (gekozen && gekozen.disabled) tarief.value = '';
+  var optioneel = tarief.hasAttribute('data-tarief-optioneel');
+  if (!optioneel && !tarief.value && zichtbaar.length === 1) tarief.value = zichtbaar[0].value;
+  tarief.required = !optioneel && zichtbaar.length > 1;
+  var geen = houder.querySelector('[data-tarief-geen]');
+  if (geen) geen.hidden = !klant || zichtbaar.length > 0;
+  tarief.disabled = !optioneel && (!klant || zichtbaar.length === 0);
+}
+// Ritformulier: gekozen tariefafspraak vult soort en prijzen in (V68).
+document.addEventListener('change', function (ev) {
+  var sel = ev.target;
+  if (!sel || !sel.matches || !sel.matches('select[data-tarief-vult-rit]')) return;
+  var o = sel.selectedOptions[0];
+  var form = sel.closest('form');
+  if (!o || !o.value || !form) return;
+  var nl = function (w) { return w === '' || w == null ? '' : String(Number(w).toFixed(2)).replace('.', ','); };
+  var zet = function (naam, w) { var i = form.querySelector('[name="' + naam + '"]'); if (i && w !== '') i.value = w; };
+  var kies = function (naam, waarde) {
+    var r = form.querySelector('input[name="' + naam + '"][value="' + waarde + '"]');
+    if (r && !r.checked) { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }
+  };
+  var type = o.getAttribute('data-type');
+  var soort = { per_uur: 'uur', per_uur_en_km: 'uur_km', per_km: 'km', per_pallet: 'pallet' }[type];
+  if (type === 'vast_per_rit') {
+    kies('prijs_type', 'vast');
+    zet('klantprijs', nl(o.getAttribute('data-vast')));
+  } else if (soort) {
+    kies('prijs_type', 'regie');
+    kies('regie_soort', soort);
+    zet('uurtarief', nl(o.getAttribute('data-uur')));
+    zet('km_tarief', nl(o.getAttribute('data-km')));
+    zet('pallet_tarief', nl(o.getAttribute('data-pallet')));
+  }
+});
+document.addEventListener('change', function (ev) {
+  var t = ev.target;
+  if (t && t.matches && t.matches('select[data-tarief-klant], select[name="opdracht_kp"]')) filterTarieven(t);
+});
+document.querySelectorAll('select[data-tarief-klant], .opdracht-blok select[name="opdracht_kp"]').forEach(filterTarieven);
