@@ -1488,3 +1488,4 @@ details[data-kosten-boeken] > summary svg { width: 16px; height: 16px; vertical-
 .stoplijst .dagwissel a:hover b { background: rgba(255,255,255,.28); }
 .annuleer-knop { margin-left: 8px; }
 .annuleer-knop.block { margin: 8px 0 0; width: 100%; justify-content: center; }
+.dag-verwijderen { display: flex; justify-content: flex-end; margin: 4px 0 16px; }

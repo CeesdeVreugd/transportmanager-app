@@ -707,7 +707,13 @@ function berekenOpdrachtTotalen(opdracht, dagregels) {
     if (opdracht.eind_tijd) {
       const tl = opdrachtTijdlijn(opdracht, dagregels);
       diensttijdMinuten = tl.start != null && tl.eind != null ? Math.max(0, tl.eind - tl.start) : minutenTussen(opdracht.start_tijd, opdracht.eind_tijd);
-    } else diensttijdMinuten = minutenTussen(opdracht.start_tijd, huidigeTijd());
+    } else {
+      // Loopt nog: ook dagen meetellen als de dag al eerder begon (V56).
+      const dagen = opdracht.werkdag_datum ? Math.max(0, Math.round((new Date(`${vandaagIso()}T12:00:00Z`) - new Date(`${opdracht.werkdag_datum}T12:00:00Z`)) / 86400000)) : 0;
+      const nu = tijdNaarMinuten(huidigeTijd());
+      const st = tijdNaarMinuten(opdracht.start_tijd);
+      diensttijdMinuten = dagen > 0 && nu != null && st != null ? Math.max(0, dagen * 1440 + nu - st) : minutenTussen(opdracht.start_tijd, huidigeTijd());
+    }
   }
   let pauzeMinuten = 0;
   const tlP = opdracht && opdracht.start_tijd ? opdrachtTijdlijn(opdracht, dagregels) : null;

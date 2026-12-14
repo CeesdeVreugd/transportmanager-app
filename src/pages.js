@@ -1362,6 +1362,9 @@ function dagLabel(datum, dag) {
 }
 const LANGE_DAGEN = ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
 const LANGE_MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+function huidigeDatumIso() {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Amsterdam' }).format(new Date());
+}
 function langeDag(datum, plus = 0) {
   if (!datum) return plus > 0 ? `dag +${plus}` : '';
   const d = new Date(`${datum}T12:00:00Z`);
@@ -1736,7 +1739,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
 
     const dagKop = `<div class="dagkop">
       <div>
-        <div class="hero-label"><span class="hero-dot aan"></span>Vandaag</div>
+        <div class="hero-label"><span class="hero-dot aan"></span>${werkdag.datum && werkdag.datum !== huidigeDatumIso() ? `Nog open sinds ${escapeHtml(langeDatum(werkdag.datum))}` : 'Vandaag'}</div>
         <div class="dagkop-titel">Dag bezig sinds ${escapeHtml(werkdag.start_tijd || '—')}</div>
         ${opdrachtgevers ? `<div class="dagkop-sub">${escapeHtml(opdrachtgevers)}</div>` : ''}
       </div>
@@ -1874,7 +1877,11 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
         </details>`
       : '';
 
-    return `${dagKop}${opgeslagenMelding}${hoofdHtml}${eerder}${ritnummerForm}`;
+    // V56: ook een lopende dag kan weg (bijv. per ongeluk gestart of vergeten).
+    const verwijderen = bewerkbaar
+      ? `<div class="dag-verwijderen"><form method="post" action="${actiePrefix}/verwijderen" data-geen-annuleer><button class="btn sm ghost danger" data-confirm="Deze dag${werkdag.datum ? ` (${escapeHtml(langeDatum(werkdag.datum))})` : ''} helemaal verwijderen, ook wat nu loopt? Tijden, stops en kilometers gaan weg.">${'Dag verwijderen'}</button></form></div>`
+      : '';
+    return `${dagKop}${opgeslagenMelding}${hoofdHtml}${eerder}${ritnummerForm}${verwijderen}`;
   }
 
   // Dag is niet (meer) live - vandaag maar afgerond, of een historische dag:
