@@ -1132,6 +1132,11 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
 // Werkt een bestaande dag (alle opdracht-blokken + hun stops) in één keer bij.
 function slaVolledigeDagOp(werkdagId, v, { magTarief }) {
   vervangOpdrachten(werkdagId, verzamelOpdrachtenUitFormulier(v, { magTarief }), { magTarief });
+  // Datum van de dag corrigeren (V43): niet in de toekomst. Een chauffeur alleen
+  // binnen zijn correctietermijn; kantoor (magTarief) altijd.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v.datum || '') && v.datum <= vandaagIso() && (magTarief || chauffeurMagDatumInvoeren(v.datum))) {
+    db.prepare('UPDATE werkdagen SET datum = ? WHERE id = ?').run(v.datum, werkdagId);
+  }
   if (v.liters_verbruikt !== undefined) {
     db.prepare('UPDATE werkdagen SET liters_verbruikt = ? WHERE id = ?').run(
       v.liters_verbruikt !== '' ? Number(v.liters_verbruikt) : null,

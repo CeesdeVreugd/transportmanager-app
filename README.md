@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 42 (42.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 43 (43.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V42.zip
-└── transportmanager-app-V42\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V43.zip
+└── transportmanager-app-V43\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,16 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Dag corrigeren over middernacht (V43)
+
+- In **Dag corrigeren** staat bij het einde van elke rit/opdracht **Eind op:
+  Zelfde dag / Volgende dag**. Ligt de eindtijd vóór de begintijd, dan springt
+  het vanzelf op Volgende dag; kies je toch Zelfde dag, dan meldt het formulier
+  dat. In het overzicht staat "(+1 dag)" achter de eindtijd.
+- De **datum** van de dag (de dag waarop begonnen is) is nu ook aan te passen
+  in Dag corrigeren (chauffeur binnen zijn correctietermijn, kantoor altijd;
+  niet in de toekomst).
 
 ## Rijtijden, rit vastzetten, status wijzigen (V42)
 

@@ -1514,3 +1514,32 @@ document.addEventListener('click', async (e) => {
     location.href = '/' + viewer + '?' + p.toString();
   });
 })();
+
+// ---- Eind op volgende dag (V43): rit over middernacht in Dag corrigeren ----
+// Ligt de eindtijd vóór de begintijd, dan staat "Eind op" vanzelf op
+// "Volgende dag". Kies je toch "Zelfde dag", dan meldt het formulier dat.
+(function () {
+  function blok(el) { return el.closest('.opdracht-blok') || el.closest('.dagform-opdracht'); }
+  function controleer(b, auto) {
+    if (!b) return;
+    var start = b.querySelector('[name="opdracht_start_tijd"]');
+    var eind = b.querySelector('[name="opdracht_eind_tijd"]');
+    var dag = b.querySelector('[data-eind-dag]');
+    if (!start || !eind || !dag) return;
+    if (auto && start.value && eind.value) dag.value = eind.value < start.value ? '1' : '0';
+    var fout = '';
+    if (start.value && eind.value) {
+      if (dag.value === '0' && eind.value < start.value) fout = 'De eindtijd ligt vóór de begintijd. Kies bij "Eind op" voor "Volgende dag".';
+      if (dag.value === '1' && eind.value >= start.value) fout = 'Langer dan 24 uur achter elkaar kan niet. Kies "Zelfde dag" of pas de tijden aan.';
+    }
+    eind.setCustomValidity(fout);
+    dag.setCustomValidity(fout);
+  }
+  document.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (!t || !t.name) return;
+    if (t.name === 'opdracht_start_tijd' || t.name === 'opdracht_eind_tijd') controleer(blok(t), true);
+    else if (t.hasAttribute && t.hasAttribute('data-eind-dag')) controleer(blok(t), false);
+  });
+  document.querySelectorAll('[data-eind-dag]').forEach(function (d) { controleer(blok(d), false); });
+})();

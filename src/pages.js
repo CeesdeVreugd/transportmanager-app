@@ -1381,7 +1381,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
     </li>`);
   });
   if (opdracht.status === 'afgerond') {
-    const eindMeta = [opdracht.eind_tijd ? `Aankomst ${escapeHtml(opdracht.eind_tijd)}` : '', kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
+    const eindMeta = [opdracht.eind_tijd ? `Aankomst ${escapeHtml(opdracht.eind_tijd)}${opdracht.start_tijd && opdracht.eind_tijd < opdracht.start_tijd ? ' (volgende dag)' : ''}` : '', kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
     items.push(`<li class="stop stop-eind klaar">
       <div class="stop-ico">${DAG_ICO.eind}</div>
       <div class="stop-inhoud"><div class="stop-label">Einde opdracht</div>
@@ -1451,7 +1451,17 @@ function dagformPuntHtml(soort, opdracht) {
       </label>
       <label class="v-tijd">${begin ? 'Begintijd' : 'Eindtijd'}
         <input type="time" name="${p}_tijd" value="${escapeHtml((begin ? opdracht.start_tijd : opdracht.eind_tijd) || '')}">
-      </label>
+      </label>${
+        begin
+          ? ''
+          : `
+      <label class="v-dag">Eind op
+        <select name="opdracht_eind_dag" data-eind-dag>
+          <option value="0">Zelfde dag</option>
+          <option value="1"${opdracht.start_tijd && opdracht.eind_tijd && opdracht.eind_tijd < opdracht.start_tijd ? ' selected' : ''}>Volgende dag</option>
+        </select>
+      </label>`
+      }
       <label class="v-km">Km-stand
         <input type="number" step="1" min="0" inputmode="numeric" name="${p}_km" value="${(begin ? opdracht.start_km : opdracht.eind_km) != null ? (begin ? opdracht.start_km : opdracht.eind_km) : ''}">
       </label>
@@ -1561,7 +1571,11 @@ function volledigeDagFormHtml({ werkdag, opdrachten = [], klanten = [], tariefaf
         ? `<div class="dagform-velden dv-klant"><label class="v-breed">Datum
       <input type="date" name="datum" required>
     </label></div>`
-        : ''
+        : werkdag && werkdag.datum
+          ? `<div class="dagform-velden dv-klant"><label class="v-breed">Datum (dag waarop begonnen is)
+      <input type="date" name="datum" value="${escapeHtml(werkdag.datum)}" required>
+    </label></div>`
+          : ''
     }
 
     ${opdrachtenEditorHtml(opdrachten, { klanten, tariefafspraken, ritten, magTariefZien })}
@@ -1600,7 +1614,7 @@ function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = 
   return `<details class="opdracht-samenvatting"${open ? ' open' : ''}>
     <summary>
       <div class="os-titel">${opdracht.rit_nummer ? `Rit ${escapeHtml(String(opdracht.rit_nummer))} · ` : ''}${escapeHtml(opdracht.klant_naam || 'Geen opdrachtgever')}</div>
-      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${escapeHtml(opdracht.eind_tijd || '—')} · ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '— km'} · ${formatMinuten(totalen.nettoMinuten)} netto · ${dagregels.length} ${dagregels.length === 1 ? 'stop' : 'stops'}</div>
+      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${escapeHtml(opdracht.eind_tijd || '—')}${opdracht.start_tijd && opdracht.eind_tijd && opdracht.eind_tijd < opdracht.start_tijd ? ' (+1 dag)' : ''} · ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '— km'} · ${formatMinuten(totalen.nettoMinuten)} netto · ${dagregels.length} ${dagregels.length === 1 ? 'stop' : 'stops'}</div>
     </summary>
     ${dagOverzichtHtml(opdracht, dagregels, { bewerkbaar, actiePrefix })}
   </details>`;

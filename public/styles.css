@@ -1455,3 +1455,7 @@ table.xls col.xls-rijnr { width: 44px; }
 .rit-status-form select { width: auto; min-width: 140px; padding: 6px 10px; }
 .ritkeuze-bezet { opacity: .55; cursor: not-allowed; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Eind op volgende dag (V43) */
+.dagform-punt-eind .dv-punt > .v-tijd, .dagform-punt-eind .dv-punt > .v-dag { grid-column: span 1; }
+@media (max-width: 600px) { .dagform-punt-eind .dv-punt > .v-dag { grid-column: span 1; } }
