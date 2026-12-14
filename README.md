@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 58 (58.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 59 (59.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V58.zip
-└── transportmanager-app-V58\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V59.zip
+└── transportmanager-app-V59\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,23 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## XML (UBL) volledig volgens SI-UBL 2.0 (V59)
+
+- Getoetst met de officiële validatie (UBL 2.1-schema, EN16931 en SI-UBL 2.0 /
+  NLCIUS van peppolautoriteit-nl): factuur, creditnota, korting, btw verlegd,
+  0%, gemengde tarieven en buitenlandse klant geven geen fouten of waarschuwingen.
+- Adres op één regel wordt in de XML gesplitst in straat, postcode en plaats;
+  landcode altijd geldig (ook bij "Duitsland" e.d.); afgeraden velden
+  (rekeningnaam, BIC, vrijstellingscode) weg.
+- Nederlandse klant zonder KvK-nummer: de XML is dan ongeldig (BR-NL-10).
+  Definitief maken vraagt er nu om; bij bestaande facturen staat een melding
+  bij de XML-knop.
+- De XML wordt bij downloaden, XML-export en doorsturen opnieuw opgebouwd, zodat
+  later ingevulde klantgegevens (KvK) er ook in komen. Bedragen blijven gelijk.
+- Let op: het importscherm voor verkoopfacturen in Reeleezee leest geen UBL
+  (alleen Reeleezee Saldo Basic/Detail, Taxonomy en een Exact-csv). UBL is in
+  Reeleezee voor inkoopfacturen.
 
 ## Kostenplaats: rit, klant of intern (V58)
 

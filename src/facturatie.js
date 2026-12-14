@@ -29,7 +29,7 @@ import { stuurPushNaarGebruiker } from './push.js';
 import { verstuurMailMetBijlagen, mailIngesteld, zakelijkeMailHtml } from './mail.js';
 import { TALEN, taalCode, tekst, datumT } from './talen.js';
 import { regieSoort, DOC_SOORTEN } from './ritten.js';
-import { maakFactuurPdf, maakFactuurUbl, berekenTotalen, BTW, euro, rond } from './factuurdocument.js';
+import { maakFactuurPdf, maakFactuurUbl, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
 import branding from './branding.js';
 
@@ -59,19 +59,7 @@ function bedrijf() {
 // Adres in één regel (zoals Google het geeft: "De Vlasman 6, 6669 ND Dodewaard")
 // terwijl postcode en plaats leeg zijn: die eruit halen, zodat de factuur en de
 // controle vóór versturen ze wel zien.
-export function adresAangevuld(k) {
-  if (!k || !k.adres || (k.postcode && k.plaats)) return k;
-  const delen = String(k.adres).split(/\s*[,\n]\s*/).filter(Boolean);
-  for (let i = delen.length - 1; i > 0; i--) {
-    const m = /^(\d{4}\s?[A-Z]{2}|\d{4,5}|[A-Z]{1,2}\d[\dA-Z]?\s?\d[A-Z]{2})\s+(.+)$/i.exec(delen[i]);
-    if (m) {
-      return { ...k, adres: delen.slice(0, i).join(', '), postcode: k.postcode || m[1].toUpperCase().replace(/^(\d{4})([A-Z]{2})$/, '$1 $2'), plaats: k.plaats || m[2] };
-    }
-  }
-  // Alleen "straat, plaats" zonder postcode: plaats wel overnemen.
-  if (!k.plaats && delen.length > 1 && !/\d/.test(delen[delen.length - 1])) return { ...k, adres: delen.slice(0, -1).join(', '), plaats: delen[delen.length - 1] };
-  return k;
-}
+export { adresAangevuld };
 function goedkeurderIds() {
   const ids = String(inst('goedkeurders') || '')
     .split(',')
@@ -184,6 +172,39 @@ function klantVoorFactuur(f) {
     }
   }
   return adresAangevuld(db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id)) || { naam: 'Onbekende klant' };
+}
+
+// XML (UBL) van een definitieve factuur, opnieuw opgebouwd (V58). Gegevens die
+// in de vastgelegde klantgegevens ontbreken (KvK, btw, adres) worden aangevuld
+// met de huidige klantgegevens, zodat een later ingevuld KvK-nummer ook in de
+// XML van een bestaande factuur komt. Bedragen en regels blijven die van de factuur.
+function actueleUbl(f) {
+  if (!f || !f.nummer || !f.pdf_bestand) return f && f.ubl_bestand ? fs.readFileSync(bestandPadVoor(f.ubl_bestand)) : null;
+  const vast = klantVoorFactuur(f) || {};
+  const nu = db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id) || {};
+  const klant = { ...vast };
+  for (const k of ['kvk_nummer', 'btw_nummer', 'factuur_email', 'email', 'land']) if (!klant[k] && nu[k]) klant[k] = nu[k];
+  if (!klant.adres && !klant.postcode && !klant.plaats) Object.assign(klant, { adres: nu.adres, postcode: nu.postcode, plaats: nu.plaats });
+  const creditVan = f.credit_van_id ? haalFactuur(f.credit_van_id) : null;
+  const pdf = fs.readFileSync(bestandPadVoor(f.pdf_bestand));
+  const xml = Buffer.from(maakFactuurUbl({ f, klant, bedrijf: bedrijf(), regels: haalRegels(f.id), pdf, creditVanNummer: creditVan?.nummer || null }));
+  if (f.ubl_bestand) {
+    try {
+      fs.writeFileSync(bestandPadVoor(f.ubl_bestand), xml, { mode: 0o600 });
+    } catch {
+      /* alleen bijwerken als het kan */
+    }
+  }
+  return xml;
+}
+
+// Melding bij de XML-knop als Reeleezee de XML zal weigeren (V58).
+function xmlWaarschuwing(f) {
+  const vast = klantVoorFactuur(f) || {};
+  const nu = db.prepare('SELECT kvk_nummer, land FROM klanten WHERE id = ?').get(f.klant_id) || {};
+  const kvk = String(vast.kvk_nummer || nu.kvk_nummer || '').replace(/\D/g, '');
+  if (landCode(vast.land || nu.land) !== 'NL' || kvk) return '';
+  return `<div class="flash error" style="margin:10px 0 0">De XML mist het KvK-nummer van de klant. Reeleezee leest hem dan niet in (regel BR-NL-10). Vul het KvK-nummer in bij <a href="/planner/klanten/${e(f.klant_id)}">de klant</a> en download de XML daarna opnieuw.</div>`;
 }
 
 // ---------------------------------------------------------------- bronnen → regels
@@ -615,6 +636,7 @@ function ontbrekendeGegevens(f, klant) {
   if (!klant || !klant.naam) mist.push('klant');
   if (klant && !splitsAdressen(klant.factuur_email || klant.email).length) mist.push('e-mailadres van de klant (Klanten → factuurgegevens)');
   if (klant && (!klant.adres || !klant.plaats || (!klant.postcode && (klant.land || 'NL') === 'NL'))) mist.push('adres van de klant (straat, postcode, plaats)');
+  if (klant && landCode(klant.land) === 'NL' && !String(klant.kvk_nummer || '').replace(/\D/g, '')) mist.push('KvK-nummer van de klant (verplicht in de XML, anders leest Reeleezee hem niet in)');
   if (klant && regels.some((r) => r.btw_code === 'verlegd') && !klant.btw_nummer) mist.push('btw-nummer van de klant (verplicht bij btw verlegd)');
   const zonderPrijs = regels.filter((r) => !Number(r.prijs) || !Number(r.aantal)).length;
   if (zonderPrijs) mist.push(`prijs of aantal bij ${zonderPrijs} regel(s) (nu € 0)`);
@@ -801,7 +823,7 @@ async function verstuurBinnenClaim(f, gebruiker) {
   const def = maakDefinitief(f, gebruiker);
   const klant = klantVoorFactuur(def);
   const pdf = fs.readFileSync(bestandPadVoor(def.pdf_bestand));
-  const ubl = fs.readFileSync(bestandPadVoor(def.ubl_bestand));
+  const ubl = actueleUbl(def);
   const bijlagen = [
     { naam: `${def.nummer}.pdf`, type: 'application/pdf', data: pdf },
     { naam: `${def.nummer}.xml`, type: 'application/xml', data: ubl },
@@ -859,7 +881,7 @@ async function stuurNaarReeleezee(f, gebruiker) {
     tekst: `${credit ? 'Creditfactuur' : 'Factuur'} ${f.nummer} aan ${klant.naam}, ${euro(f.bedrag_incl)}.`,
     bijlagen: [
       { naam: `${f.nummer}.pdf`, type: 'application/pdf', data: fs.readFileSync(bestandPadVoor(f.pdf_bestand)) },
-      { naam: `${f.nummer}.xml`, type: 'application/xml', data: fs.readFileSync(bestandPadVoor(f.ubl_bestand)) },
+      { naam: `${f.nummer}.xml`, type: 'application/xml', data: actueleUbl(f) },
     ],
   });
   if (res.ok) {
@@ -1184,7 +1206,7 @@ function pagFactuur(f, gebruiker, url) {
   return `<div class="crumbs"><a href="/facturatie">Facturatie</a> / ${e(factuurTitel(f))}</div>
 <div class="pagehead"><div><h1>${e(factuurTitel(f))} ${statusBadge(f)}</h1>
   <p>${e(klant.naam || '')}${f.factuurdatum ? ` · ${datumNl(f.factuurdatum)}` : ''}${f.vervaldatum && f.soort === 'factuur' ? ` · vervalt ${datumNl(f.vervaldatum)}` : ''}${creditVan ? ` · credit op <a href="/facturatie/${e(creditVan.id)}">${e(creditVan.nummer)}</a>` : ''}</p></div>
-  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl" download>${icoon('download')}XML (UBL)</a>` : ''}</div></div>
+  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl" download>${icoon('download')}XML (UBL)</a>` : ''}</div></div>${f.ubl_bestand ? xmlWaarschuwing(f) : ''}
 ${flash(url)}
 ${f.verzendfout && f.status === 'definitief' ? `<div class="flash error">Versturen mislukt: ${e(f.verzendfout)}</div>` : ''}
 ${f.nummer && ['verstuurd', 'betaald'].includes(f.status) && !f.reeleezee_op && splitsAdressen(inst('reeleezee_inbox')).length ? '<div class="flash info">Deze factuur is nog niet in de Reeleezee-inbox aangekomen. Gebruik "Naar Reeleezee sturen".</div>' : ''}
@@ -1480,11 +1502,11 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   if (pathname === '/facturatie/xml-export' && methode === 'GET') {
     const van = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('van') || '') ? url.searchParams.get('van') : '0000-01-01';
     const tot = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('tot') || '') ? url.searchParams.get('tot') : '9999-12-31';
-    const rijen = db.prepare('SELECT nummer, ubl_bestand FROM facturen WHERE nummer IS NOT NULL AND ubl_bestand IS NOT NULL AND factuurdatum BETWEEN ? AND ? ORDER BY nummer').all(van, tot);
+    const rijen = db.prepare('SELECT * FROM facturen WHERE nummer IS NOT NULL AND ubl_bestand IS NOT NULL AND factuurdatum BETWEEN ? AND ? ORDER BY nummer').all(van, tot);
     const bestanden = [];
     for (const r of rijen) {
       try {
-        bestanden.push({ naam: `${r.nummer}.xml`, data: fs.readFileSync(bestandPadVoor(r.ubl_bestand)) });
+        bestanden.push({ naam: `${r.nummer}.xml`, data: actueleUbl(r) });
       } catch {
         /* bestand ontbreekt: overslaan */
       }
@@ -1654,7 +1676,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       'Content-Disposition': `attachment; filename="${f.nummer}.xml"`,
       'Cache-Control': 'private, no-store',
     });
-    res.end(fs.readFileSync(bestandPadVoor(f.ubl_bestand)));
+    res.end(actueleUbl(f));
     return true;
   }
 

@@ -548,13 +548,35 @@ function x(s) {
 const bedragXml = (n) => rond(n).toFixed(2);
 const EENHEID_UBL = { uur: 'HUR', uren: 'HUR', km: 'KMT', rit: 'C62', pallet: 'C62', st: 'C62', stuks: 'C62' };
 
-function adresXml(a) {
+// Adres in één regel ("De Vlasman 6, 6669 ND Dodewaard") met lege postcode/plaats:
+// postcode en plaats eruit halen (ook gebruikt door facturatie.js).
+export function adresAangevuld(k) {
+  if (!k || !k.adres || (k.postcode && k.plaats)) return k;
+  const delen = String(k.adres).split(/\s*[,\n]\s*/).filter(Boolean);
+  for (let i = delen.length - 1; i > 0; i--) {
+    const m = /^(\d{4}\s?[A-Z]{2}|\d{4,5}|[A-Z]{1,2}\d[\dA-Z]?\s?\d[A-Z]{2})\s+(.+)$/i.exec(delen[i]);
+    if (m) {
+      return { ...k, adres: delen.slice(0, i).join(', '), postcode: k.postcode || m[1].toUpperCase().replace(/^(\d{4})([A-Z]{2})$/, '$1 $2'), plaats: k.plaats || m[2] };
+    }
+  }
+  if (!k.plaats && delen.length > 1 && !/\d/.test(delen[delen.length - 1])) return { ...k, adres: delen.slice(0, -1).join(', '), plaats: delen[delen.length - 1] };
+  return k;
+}
+// Landcode (ISO 3166, 2 letters). Ook "Nederland", "Duitsland" e.d. worden omgezet.
+const LANDNAMEN = { nederland: 'NL', holland: 'NL', belgie: 'BE', 'belgië': 'BE', duitsland: 'DE', deutschland: 'DE', frankrijk: 'FR', luxemburg: 'LU', polen: 'PL', italie: 'IT', 'italië': 'IT', spanje: 'ES', oostenrijk: 'AT', zwitserland: 'CH', denemarken: 'DK', 'verenigd koninkrijk': 'GB', engeland: 'GB', tsjechie: 'CZ', 'tsjechië': 'CZ' };
+export function landCode(land) {
+  const l = String(land || '').trim();
+  if (/^[A-Za-z]{2}$/.test(l)) return l.toUpperCase().replace('UK', 'GB');
+  return LANDNAMEN[l.toLowerCase()] || 'NL';
+}
+function adresXml(a0) {
+  const a = adresAangevuld(a0) || {};
   const straat = String(a.adres || '').split(/\r?\n/)[0] || '';
   return `<cac:PostalAddress>
       ${straat ? `<cbc:StreetName>${x(straat)}</cbc:StreetName>` : ''}
       ${a.plaats ? `<cbc:CityName>${x(a.plaats)}</cbc:CityName>` : ''}
       ${a.postcode ? `<cbc:PostalZone>${x(a.postcode)}</cbc:PostalZone>` : ''}
-      <cac:Country><cbc:IdentificationCode>${x((a.land || 'NL').toUpperCase().slice(0, 2))}</cbc:IdentificationCode></cac:Country>
+      <cac:Country><cbc:IdentificationCode>${landCode(a.land)}</cbc:IdentificationCode></cac:Country>
     </cac:PostalAddress>`;
 }
 
@@ -607,7 +629,7 @@ export function maakFactuurUbl({ f, klant, bedrijf, regels, pdf, creditVanNummer
       <cac:TaxCategory>
         <cbc:ID>${BTW[b.code].ubl}</cbc:ID>
         <cbc:Percent>${b.pct}</cbc:Percent>
-        ${b.code === 'verlegd' ? '<cbc:TaxExemptionReasonCode>VATEX-EU-AE</cbc:TaxExemptionReasonCode><cbc:TaxExemptionReason>Btw verlegd</cbc:TaxExemptionReason>' : ''}
+        ${b.code === 'verlegd' ? '<cbc:TaxExemptionReason>Btw verlegd</cbc:TaxExemptionReason>' : ''}
         ${b.code === 'vrij' ? '<cbc:TaxExemptionReason>Vrijgesteld van btw</cbc:TaxExemptionReason>' : ''}
         <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>
       </cac:TaxCategory>
@@ -670,8 +692,6 @@ export function maakFactuurUbl({ f, klant, bedrijf, regels, pdf, creditVanNummer
     <cbc:PaymentID>${x(f.nummer)}</cbc:PaymentID>
     <cac:PayeeFinancialAccount>
       <cbc:ID>${x(String(bedrijf.iban).replace(/\s/g, ''))}</cbc:ID>
-      <cbc:Name>${x(bedrijf.naam)}</cbc:Name>
-      ${bedrijf.bic ? `<cac:FinancialInstitutionBranch><cbc:ID>${x(bedrijf.bic)}</cbc:ID></cac:FinancialInstitutionBranch>` : ''}
     </cac:PayeeFinancialAccount>
   </cac:PaymentMeans>
   <cac:PaymentTerms><cbc:Note>Betaling binnen ${Number(f.betaaltermijn) || 30} dagen</cbc:Note></cac:PaymentTerms>`
