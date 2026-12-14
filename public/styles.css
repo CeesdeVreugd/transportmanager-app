@@ -1472,3 +1472,14 @@ details.kosten-kaart[open] > summary { margin-bottom: 12px; }
 .kosten-plus { width: 34px; height: 34px; padding: 0; justify-content: center; border-radius: 10px; }
 .kosten-plus svg { width: 18px; height: 18px; margin: 0; }
 details[data-kosten-boeken] > summary svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
+
+/* Uren per chauffeur (V46) */
+.chauffeur-kiezer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin-bottom: 16px; }
+.chauffeur-kiezer-naam { flex: 1 1 220px; min-width: 0; }
+.chauffeur-kiezer-naam h2 { margin: 2px 0 0; font-size: 22px; color: var(--basic); }
+.chauffeur-kiezer .f { flex: 0 1 280px; margin: 0; }
+
+/* Dagwissel in het verloop (V47): blauwe balk bij middernacht */
+.stoplijst .dagwissel { list-style: none; margin: 6px 0; padding: 7px 14px; background: var(--basic); color: #fff; border-radius: 10px; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+.stoplijst .dagwissel::before, .stoplijst .dagwissel::after { display: none !important; }
+.stoplijst .dagwissel span::before { content: '☾ '; font-weight: 400; }

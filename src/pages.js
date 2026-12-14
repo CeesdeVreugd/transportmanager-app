@@ -1360,6 +1360,19 @@ function dagLabel(datum, dag) {
   d.setUTCDate(d.getUTCDate() + dag);
   return ` (${KORTE_DAGEN[d.getUTCDay()]} ${d.getUTCDate()} ${KORTE_MAANDEN[d.getUTCMonth()]})`;
 }
+const LANGE_DAGEN = ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
+const LANGE_MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+function langeDag(datum, plus = 0) {
+  if (!datum) return plus > 0 ? `dag +${plus}` : '';
+  const d = new Date(`${datum}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + plus);
+  return `${LANGE_DAGEN[d.getUTCDay()]} ${d.getUTCDate()} ${LANGE_MAANDEN[d.getUTCMonth()]}`;
+}
+// Blauwe balk tussen twee dagen in het verloop (V47).
+function dagwisselHtml(tekst) {
+  const t = String(tekst);
+  return `<li class="dagwissel" role="separator"><span>${escapeHtml(t.charAt(0).toUpperCase() + t.slice(1))}</span></li>`;
+}
 function dagOptiesHtml(datum, gekozen, max = 3) {
   let h = '';
   for (let i = 0; i < max; i++) {
@@ -1379,6 +1392,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
   const tl = opdrachtTijdlijn(opdracht, dagregels);
   const datum = opdracht.werkdag_datum || null;
   const items = [];
+  if (opdracht.start_tijd === '00:00' && opdracht.rit_id && datum) items.push(dagwisselHtml(`00:00 · vervolg van ${langeDag(datum, -1)}`));
   const startMeta = [opdracht.start_tijd ? `Vertrek ${escapeHtml(opdracht.start_tijd)}` : '', kmFmt(opdracht.start_km)].filter(Boolean).join(' · ');
   items.push(`<li class="stop stop-start">
     <div class="stop-ico">${DAG_ICO.start}</div>
@@ -1386,12 +1400,18 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
       <div class="stop-titel">${escapeHtml(opdracht.start_plaats || 'Beginplaats')}</div>
       ${startMeta ? `<div class="stop-meta">${startMeta}</div>` : ''}</div>
   </li>`);
+  let huidigeDag = 0;
   dagregels.forEach((d, i) => {
+    const sd = tl.stops[i] && tl.stops[i].aankomst != null ? Math.floor(tl.stops[i].aankomst / 1440) : huidigeDag;
+    if (sd > huidigeDag) {
+      items.push(dagwisselHtml(`Middernacht · ${langeDag(datum, sd)}`));
+      huidigeDag = sd;
+    }
     const type = activiteitType(d.activiteit);
     const open = !d.tijd_vertrek && opdracht.status !== 'afgerond';
     const meta = [
       d.tijd_aankomst ? `Aankomst ${escapeHtml(d.tijd_aankomst)}${dagLabel(datum, tl.stops[i] && tl.stops[i].aankomst != null ? Math.floor(tl.stops[i].aankomst / 1440) : 0)}` : '',
-      d.tijd_vertrek ? `Vertrek ${escapeHtml(d.tijd_vertrek)}${tl.stops[i] && tl.stops[i].vertrek != null && Math.floor(tl.stops[i].vertrek / 1440) !== Math.floor((tl.stops[i].aankomst ?? -1) / 1440) ? dagLabel(datum, Math.floor(tl.stops[i].vertrek / 1440)) : ''}` : open ? '<b>nu hier</b>' : '',
+      d.tijd_vertrek === '00:00' && tl.stops[i] && tl.stops[i].vertrek === 1440 ? 'Tot middernacht (24:00)' : d.tijd_vertrek ? `Vertrek ${escapeHtml(d.tijd_vertrek)}${tl.stops[i] && tl.stops[i].vertrek != null && Math.floor(tl.stops[i].vertrek / 1440) !== Math.floor((tl.stops[i].aankomst ?? -1) / 1440) ? dagLabel(datum, Math.floor(tl.stops[i].vertrek / 1440)) : ''}` : open ? '<b>nu hier</b>' : '',
       kmFmt(d.km_stand),
     ]
       .filter(Boolean)
@@ -1406,14 +1426,16 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
       </div>
     </li>`);
   });
+  if (opdracht.status === 'afgerond' && tl.eind != null && tl.eind !== 1440 && (tl.eindDag || 0) > huidigeDag) items.push(dagwisselHtml(`Middernacht · ${langeDag(datum, tl.eindDag)}`));
   if (opdracht.status === 'afgerond') {
-    const eindMeta = [opdracht.eind_tijd ? `Aankomst ${escapeHtml(opdracht.eind_tijd)}${dagLabel(datum, tl.eindDag || 0)}` : '', kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
+    const eindMeta = [opdracht.eind_tijd ? (tl.eind === 1440 ? 'Tot middernacht (24:00)' : `Aankomst ${escapeHtml(opdracht.eind_tijd)}${dagLabel(datum, tl.eindDag || 0)}`) : '', kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
     items.push(`<li class="stop stop-eind klaar">
       <div class="stop-ico">${DAG_ICO.eind}</div>
       <div class="stop-inhoud"><div class="stop-label">Einde opdracht</div>
         <div class="stop-titel">${escapeHtml(opdracht.eind_plaats || 'Eindplaats')}</div>
         ${eindMeta ? `<div class="stop-meta">${eindMeta}</div>` : ''}</div>
     </li>`);
+    if (tl.eind === 1440) items.push(dagwisselHtml(`Verder op ${langeDag(datum, 1)}`));
   }
   return `<ol class="stoplijst dagstops">${items.join('')}</ol>`;
 }
@@ -1640,9 +1662,11 @@ function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = 
   return `<details class="opdracht-samenvatting"${open ? ' open' : ''}>
     <summary>
       <div class="os-titel">${opdracht.rit_nummer ? `Rit ${escapeHtml(String(opdracht.rit_nummer))} · ` : ''}${escapeHtml(opdracht.klant_naam || 'Geen opdrachtgever')}</div>
-      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${escapeHtml(opdracht.eind_tijd || '—')}${(() => {
-        const ed = opdracht.eind_tijd ? opdrachtTijdlijn(opdracht, dagregels).eindDag : 0;
-        return ed ? ` (+${ed} ${ed === 1 ? 'dag' : 'dagen'})` : '';
+      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${(() => {
+        const tl2 = opdracht.eind_tijd ? opdrachtTijdlijn(opdracht, dagregels) : null;
+        if (tl2 && tl2.eind === 1440) return '24:00';
+        const ed = tl2 ? tl2.eindDag : 0;
+        return `${escapeHtml(opdracht.eind_tijd || '—')}${ed ? ` (+${ed} ${ed === 1 ? 'dag' : 'dagen'})` : ''}`;
       })()} · ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '— km'} · ${formatMinuten(totalen.nettoMinuten)} netto · ${dagregels.length} ${dagregels.length === 1 ? 'stop' : 'stops'}</div>
     </summary>
     ${dagOverzichtHtml(opdracht, dagregels, { bewerkbaar, actiePrefix })}
@@ -1851,7 +1875,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
   const dagKopAf = `<div class="dagkop">
       <div>
         <div class="hero-label"><span class="hero-dot klaar"></span>${vandaag ? 'Vandaag · afgerond' : escapeHtml(langeDatum(werkdag.datum))}</div>
-        <div class="dagkop-titel">${vandaag ? 'Dag afgerond' : werkdag.status === 'bezig' ? 'Dag niet afgesloten' : 'Gewerkte dag'}${werkdag.start_tijd ? ` <span class="dagkop-tijd">${escapeHtml(werkdag.start_tijd)}${werkdag.eind_tijd ? '–' + escapeHtml(werkdag.eind_tijd) : ''}</span>` : ''}</div>
+        <div class="dagkop-titel">${vandaag ? 'Dag afgerond' : werkdag.status === 'bezig' ? 'Dag niet afgesloten' : 'Gewerkte dag'}${werkdag.start_tijd ? ` <span class="dagkop-tijd">${escapeHtml(werkdag.start_tijd)}${werkdag.eind_tijd ? '–' + escapeHtml(werkdag.eind_tijd === '00:00' && werkdag.start_tijd !== '00:00' ? '24:00' : werkdag.eind_tijd) : ''}</span>` : ''}</div>
         ${opdrachtgevers ? `<div class="dagkop-sub">${escapeHtml(opdrachtgevers)}</div>` : ''}
       </div>
       <div class="dagkop-cijfers">

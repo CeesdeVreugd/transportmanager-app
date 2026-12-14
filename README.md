@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 45 (45.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 47 (47.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V45.zip
-└── transportmanager-app-V45\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V47.zip
+└── transportmanager-app-V47\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,35 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Rit over middernacht wordt in dagen gesplitst (V47)
+
+- Een afgerond deel dat over middernacht loopt, wordt automatisch gesplitst:
+  op de eigen dag tot 24:00, en vanaf 00:00 een nieuw deel (zelfde rit en
+  klant) op de volgende dag. Die dag wordt zo nodig aangemaakt. Stops na
+  middernacht gaan mee; een stop die over middernacht loopt (bijv. pauze
+  22:30–00:30) wordt in tweeën gesplitst. De km-stand om middernacht is de
+  laatst bekende stand vóór middernacht.
+- Gebeurt bij stoppen door de chauffeur, bij Dag corrigeren, bij Rijden
+  stoppen door kantoor, en bij het opstarten van de app voor bestaande
+  registraties (niet als de dag al op een factuur staat). Meerdere nachten
+  achter elkaar worden ook gesplitst.
+- Op de rit en de factuur verandert niets: de uren van beide dagen tellen samen.
+  Op de rit staan beide dagen als aparte regels (17:00–24:00 en 00:00–03:00).
+- In het verloop van de dag staat bij middernacht een blauwe balk: "Verder op
+  maandag 21 december" aan het eind van de eerste dag, "00:00 · Vervolg van …"
+  bovenaan de tweede dag, en "Middernacht · …" tussen stops van een rit die nog loopt.
+
+## Uren per chauffeur (V46)
+
+- Menu Relaties → Chauffeurs is weg (chauffeurs maak je aan bij Beheer →
+  Gebruikers). Nieuw onder **Overzichten & financiën → Uren per chauffeur**
+  (/planner/uren): lijst van chauffeurs met uren deze week, laatste dag en
+  "rijdt nu", plus een keuzelijst. Op de urenpagina en een dag staat bovenaan
+  "Uren van [naam]" met de keuzelijst om te wisselen.
+- Op een rit gaan de datum en de chauffeursnaam bij Registratie naar deze
+  pagina (ook bij je eigen dag als je het recht Uren per chauffeur hebt).
+- Recht "chauffeurs" heet nu "Uren per chauffeur" en staat onder Overzichten & financiën.
 
 ## Datum per stop, + bij kosten (V45)
 

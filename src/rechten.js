@@ -21,7 +21,7 @@ export const MODULES = [
   ['facturatie', 'Facturatie (verkoopfacturen & grootboek)'],
   ['wagenpark', 'Wagenpark (voertuigen & incidenten)'],
   ['relaties', 'Relaties (klanten & tarieven)'],
-  ['chauffeurs', 'Chauffeurs & uren'],
+  ['chauffeurs', 'Uren per chauffeur'],
   ['beheer', 'Beheer (gebruikers, rechten & back-ups)'],
 ];
 export const MODULE_SLEUTELS = MODULES.map(([m]) => m);
@@ -31,9 +31,9 @@ export const MODULE_LABELS = Object.fromEntries(MODULES);
 export const MODULE_GROEPEN = [
   ['Mijn werk', ['mijnwerk']],
   ['Planning', ['ritbeheer', 'planning']],
-  ['Overzichten & financiën', ['overzichten', 'facturatie']],
+  ['Overzichten & financiën', ['overzichten', 'facturatie', 'chauffeurs']],
   ['Wagenpark', ['wagenpark']],
-  ['Relaties', ['relaties', 'chauffeurs']],
+  ['Relaties', ['relaties']],
   ['Systeem', ['beheer']],
 ];
 
@@ -115,7 +115,7 @@ export function vereisteVoorPad(pathname, methode) {
   else if (pathname.startsWith('/beheer') || pathname.startsWith('/planner/backups')) module = 'beheer';
   else if (/^\/planner\/(voertuigen|incidenten)(\/|$)/.test(pathname)) module = 'wagenpark';
   else if (/^\/planner\/(klanten|tarieven)(\/|$)/.test(pathname)) module = 'relaties';
-  else if (/^\/planner\/chauffeurs(\/|$)/.test(pathname)) module = 'chauffeurs';
+  else if (/^\/planner\/(chauffeurs|uren)(\/|$)/.test(pathname)) module = 'chauffeurs';
   else if (/^\/planner\/(dashboard|week-uitdraai|financieel|dagstaat)(\/|$|\.)/.test(pathname)) module = 'overzichten';
   else if (pathname === '/planner' || pathname.startsWith('/planner/')) module = 'planning';
   // Vrijgeven voor facturatie: planning óf facturatie — de route controleert dat zelf.

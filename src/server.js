@@ -627,6 +627,77 @@ function isPauzeActiviteit(activiteit) {
 // Totalen voor één opdracht: kilometers, totale diensttijd (start- tot
 // eindtijd, of tot nu als de opdracht nog bezig is) en netto gewerkte tijd
 // (diensttijd min alle stops met activiteit "pauze").
+// ---- Over middernacht splitsen (V47) ----
+// Een afgerond deel dat over middernacht loopt wordt opgesplitst: tot 00:00
+// op de eigen dag, en vanaf 00:00 een nieuw deel (zelfde rit/klant) op de
+// werkdag van de volgende dag (die wordt zo nodig aangemaakt). Stops na
+// middernacht gaan mee; een stop die over middernacht loopt wordt gesplitst.
+// De km-stand om middernacht = de laatst bekende stand vóór middernacht.
+function splitsOverMiddernacht(opdrachtId) {
+  const o = db.prepare('SELECT o.*, w.chauffeur_id, w.datum, w.status AS werkdag_status FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.id = ?').get(opdrachtId);
+  if (!o || o.status !== 'afgerond' || !o.start_tijd || !o.eind_tijd || o.factuur_id || o.gefactureerd) return 0;
+  if (dagOpFactuur(o.werkdag_id)) return 0;
+  const regels = haalDagregelsVoorOpdracht(o.id);
+  const tl = opdrachtTijdlijn(o, regels);
+  if (tl.start == null || tl.eind == null || tl.eind <= 1440 || tl.start >= 1440) return 0;
+  const hhmm = (m) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const grens = 1440;
+  // Km en plaats om middernacht: laatste bekende vóór de grens.
+  let kmGrens = o.start_km;
+  let plaatsGrens = o.start_plaats;
+  regels.forEach((d, i) => {
+    const t = tl.stops[i];
+    if (t && (t.aankomst ?? t.vertrek) != null && (t.aankomst ?? t.vertrek) < grens) {
+      if (d.km_stand != null) kmGrens = d.km_stand;
+      if (d.plaats) plaatsGrens = d.plaats;
+    }
+  });
+  const volgendeDatum = addDagen(o.datum, 1);
+  let wd = db.prepare('SELECT * FROM werkdagen WHERE chauffeur_id = ? AND datum = ? ORDER BY aangemaakt_op LIMIT 1').get(o.chauffeur_id, volgendeDatum);
+  if (!wd) {
+    const id = nieuweId();
+    db.prepare("INSERT INTO werkdagen (id, chauffeur_id, datum, start_tijd, eind_tijd, status) VALUES (?, ?, ?, '00:00', ?, ?)").run(
+      id, o.chauffeur_id, volgendeDatum, o.eind_tijd, 'afgerond'
+    );
+    wd = db.prepare('SELECT * FROM werkdagen WHERE id = ?').get(id);
+  } else if (!wd.start_tijd || wd.start_tijd > '00:00') db.prepare("UPDATE werkdagen SET start_tijd = '00:00' WHERE id = ?").run(wd.id);
+  const nieuwId = nieuweId();
+  db.prepare(
+    `INSERT INTO opdrachten (id, werkdag_id, volgorde, klant_id, tariefafspraak_id, start_tijd, start_plaats, start_km, eind_tijd, eind_plaats, eind_km, status, rit_id, factuur_status, eind_dag)
+     VALUES (?, ?, 0, ?, ?, '00:00', ?, ?, ?, ?, ?, 'afgerond', ?, ?, ?)`
+  ).run(nieuwId, wd.id, o.klant_id, o.tariefafspraak_id, plaatsGrens, kmGrens, o.eind_tijd, o.eind_plaats, o.eind_km, o.rit_id, o.factuur_status || 'open', tl.eindDag > 1 ? tl.eindDag - 1 : 0);
+  // Stops verdelen.
+  regels.forEach((d, i) => {
+    const t = tl.stops[i] || {};
+    const a = t.aankomst;
+    const v = t.vertrek;
+    const begin = a ?? v;
+    if (begin == null) return;
+    if (begin >= grens) {
+      db.prepare('UPDATE dagregels SET opdracht_id = ?, werkdag_id = ?, dag = ? WHERE id = ?').run(nieuwId, wd.id, Math.floor(begin / 1440) - 1 || null, d.id);
+    } else if (v != null && v > grens) {
+      // Stop loopt over middernacht: tot 00:00 hier, vanaf 00:00 in het nieuwe deel.
+      db.prepare("UPDATE dagregels SET tijd_vertrek = '00:00' WHERE id = ?").run(d.id);
+      db.prepare(
+        `INSERT INTO dagregels (id, werkdag_id, opdracht_id, volgorde, plaats, activiteit, tijd_aankomst, tijd_vertrek, km_stand, dag)
+         VALUES (?, ?, ?, 0, ?, ?, '00:00', ?, ?, NULL)`
+      ).run(nieuweId(), wd.id, nieuwId, d.plaats, d.activiteit, hhmm(v), d.km_stand);
+    }
+  });
+  // Volgorde van de stops in het nieuwe deel netjes maken.
+  db.prepare('SELECT id FROM dagregels WHERE opdracht_id = ? ORDER BY volgorde, tijd_aankomst').all(nieuwId).forEach((r, i) => db.prepare('UPDATE dagregels SET volgorde = ? WHERE id = ?').run(i + 1, r.id));
+  // Oorspronkelijk deel eindigt om 00:00.
+  db.prepare("UPDATE opdrachten SET eind_tijd = '00:00', eind_dag = 1, eind_plaats = ?, eind_km = ? WHERE id = ?").run(plaatsGrens, kmGrens, o.id);
+  db.prepare("UPDATE werkdagen SET eind_tijd = '00:00' WHERE id = ? AND (eind_tijd IS NULL OR eind_tijd < start_tijd OR status = 'afgerond')").run(o.werkdag_id);
+  if (wd.eind_tijd == null || wd.eind_tijd < o.eind_tijd) db.prepare('UPDATE werkdagen SET eind_tijd = ? WHERE id = ?').run(o.eind_tijd, wd.id);
+  if (o.rit_id) herberekenRit(o.rit_id);
+  // Meer dan één nacht: het nieuwe deel zelf ook weer splitsen.
+  return 1 + splitsOverMiddernacht(nieuwId);
+}
+function splitsWerkdagOverMiddernacht(werkdagId) {
+  for (const r of db.prepare("SELECT id FROM opdrachten WHERE werkdag_id = ? AND status = 'afgerond'").all(werkdagId)) splitsOverMiddernacht(r.id);
+}
+
 function berekenOpdrachtTotalen(opdracht, dagregels) {
   const kmTotaal =
     opdracht && opdracht.start_km != null && opdracht.eind_km != null ? Math.max(0, opdracht.eind_km - opdracht.start_km) : null;
@@ -1144,6 +1215,7 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
 // Werkt een bestaande dag (alle opdracht-blokken + hun stops) in één keer bij.
 function slaVolledigeDagOp(werkdagId, v, { magTarief }) {
   vervangOpdrachten(werkdagId, verzamelOpdrachtenUitFormulier(v, { magTarief }), { magTarief });
+  splitsWerkdagOverMiddernacht(werkdagId);
   // Datum van de dag corrigeren (V43): niet in de toekomst. Een chauffeur alleen
   // binnen zijn correctietermijn; kantoor (magTarief) altijd.
   if (/^\d{4}-\d{2}-\d{2}$/.test(v.datum || '') && v.datum <= vandaagIso() && (magTarief || chauffeurMagDatumInvoeren(v.datum))) {
@@ -1184,6 +1256,28 @@ function maakWerkdagCompleetAan(chauffeurId, v, { magTarief }) {
 // ---- In-app meldingen: nieuwe of gewijzigde routes. Naast de in-app rij
 // gaat er, als push is ingesteld, ook direct een pushmelding uit. ----
 // ---- Chauffeur-beginscherm: speelse begroetingen (Betuws) per dagdeel/situatie ----
+// Chauffeurs voor "Uren per chauffeur": rol chauffeur of iemand met geregistreerde dagen.
+function urenChauffeurs() {
+  return db
+    .prepare(
+      `SELECT g.id, g.naam FROM gebruikers g WHERE g.verwijderd = 0
+       AND (g.rol = 'chauffeur' OR EXISTS (SELECT 1 FROM werkdagen w WHERE w.chauffeur_id = g.id)) ORDER BY g.naam`
+    )
+    .all();
+}
+// Kop met chauffeursnaam en een keuzelijst om naar een andere chauffeur te gaan.
+function chauffeurKiezerHtml(chauffeurId) {
+  const lijst = urenChauffeurs();
+  const huidig = lijst.find((c) => c.id === chauffeurId);
+  return `<form method="get" action="/planner/uren" class="chauffeur-kiezer card">
+  ${huidig ? `<div class="chauffeur-kiezer-naam"><span class="muted small">Uren van</span><h2>${escapeHtml(huidig.naam)}</h2></div>` : ''}
+  <label class="f">Chauffeur<select name="chauffeur" data-auto-submit>
+    ${huidig ? '' : '<option value="">— Kies een chauffeur —</option>'}${lijst.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === chauffeurId ? ' selected' : ''}>${escapeHtml(c.naam)}</option>`).join('')}
+  </select></label>
+  <button class="btn sm">Tonen</button>
+</form>`;
+}
+
 function formatMinutenKort(minuten) {
   const m = Math.max(0, Math.round(minuten || 0));
   const uren = Math.floor(m / 60);
@@ -2066,6 +2160,7 @@ const server = http.createServer(async (req, res) => {
         layout,
         ritSegmenten,
         herberekenRit,
+        splitsOverMiddernacht,
         kostprijzen: () => {
           const i = haalInstellingen();
           return { perUur: berekenKostprijsPerUur(i) || 0, perKm: berekenKostprijsPerKm(i) || 0 };
@@ -2816,9 +2911,28 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, `/planner/klanten/${tariefVerwijderMatch[1]}`);
       }
 
-      if (pathname === '/planner/chauffeurs' && methode === 'GET') {
-        const chauffeurs = db.prepare("SELECT * FROM gebruikers WHERE rol = 'chauffeur' AND verwijderd = 0 ORDER BY naam").all();
-        return stuurHtml(res, 200, layout({ titel: 'Chauffeurs', actief: 'chauffeurs', gebruiker, inhoud: pagChauffeurs({ chauffeurs }) }));
+      // V46: chauffeurs aanmaken gaat via Beheer → Gebruikers; de uren staan onder
+      // Overzichten & financiën → Uren per chauffeur.
+      if (pathname === '/planner/chauffeurs' && methode === 'GET') return redirect(res, '/planner/uren');
+      if (pathname === '/planner/uren' && methode === 'GET') {
+        const lijst = urenChauffeurs();
+        const gekozen = url.searchParams.get('chauffeur');
+        if (gekozen && lijst.some((c) => c.id === gekozen)) return redirect(res, `/planner/chauffeurs/${encodeURIComponent(gekozen)}/uren`);
+        const week = weekBereikVanDatum(vandaagIso());
+        const rijen = lijst
+          .map((c) => {
+            const dagen = db.prepare('SELECT * FROM werkdagen WHERE chauffeur_id = ? AND datum BETWEEN ? AND ?').all(c.id, week.van, week.tot);
+            let min = 0;
+            for (const w of dagen) min += berekenWerkdagTotalen(w, haalOpdrachtenMetDetails(w.id)).nettoMinuten;
+            const laatste = db.prepare('SELECT MAX(datum) AS d FROM werkdagen WHERE chauffeur_id = ?').get(c.id).d;
+            const rijdt = db.prepare("SELECT r.ritnummer FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id LEFT JOIN ritten r ON r.id = o.rit_id WHERE w.chauffeur_id = ? AND o.status = 'bezig' LIMIT 1").get(c.id);
+            return `<tr><td><a href="/planner/chauffeurs/${escapeHtml(c.id)}/uren"><b>${escapeHtml(c.naam)}</b></a></td><td>${rijdt ? `<span class="badge badge-onderweg">rijdt nu${rijdt.ritnummer ? ` · rit ${rijdt.ritnummer}` : ''}</span>` : ''}</td><td class="num">${formatMinutenKort(min)}</td><td>${laatste ? escapeHtml(laatste.split('-').reverse().join('-')) : '—'}</td><td><a class="btn sm" href="/planner/chauffeurs/${escapeHtml(c.id)}/uren">Uren bekijken</a></td></tr>`;
+          })
+          .join('');
+        const inhoud = `<div class="pagehead"><div><h1>Uren per chauffeur</h1><p>Kies een chauffeur om zijn ritregistratie te bekijken of te corrigeren. Chauffeurs maak je aan bij Beheer → Gebruikers.</p></div></div>
+${chauffeurKiezerHtml(null)}
+<section class="card"><div class="tablewrap"><table class="table"><thead><tr><th>Chauffeur</th><th></th><th class="num">Gewerkt deze week</th><th>Laatste dag</th><th></th></tr></thead><tbody>${rijen || '<tr><td colspan="5" class="empty">Nog geen chauffeurs.</td></tr>'}</tbody></table></div></section>`;
+        return stuurHtml(res, 200, layout({ titel: 'Uren per chauffeur', actief: 'chauffeurs', gebruiker, inhoud }));
       }
 
       if (methode === 'POST' && pathname === '/planner/chauffeurs/nieuw') {
@@ -2906,10 +3020,10 @@ const server = http.createServer(async (req, res) => {
           res,
           200,
           layout({
-            titel: 'Ritregistratie',
+            titel: 'Uren per chauffeur',
             actief: 'chauffeurs',
             gebruiker,
-            inhoud: pagUrenregistratie({ ritten: rittenKeuze(),
+            inhoud: chauffeurKiezerHtml(chauffeurId) + pagUrenregistratie({ ritten: rittenKeuze(),
               vandaagWerkdag: werkdag,
               vandaagOpdrachten: opdrachten,
               vandaagTotalen: totalen,
@@ -3000,10 +3114,10 @@ const server = http.createServer(async (req, res) => {
           res,
           200,
           layout({
-            titel: 'Ritregistratie',
+            titel: 'Uren per chauffeur',
             actief: 'chauffeurs',
             gebruiker,
-            inhoud: pagWerkdagDetail({ ritten: rittenKeuze(),
+            inhoud: chauffeurKiezerHtml(chauffeurId) + pagWerkdagDetail({ ritten: rittenKeuze(),
               werkdag,
               opdrachten,
               totalen,
@@ -3845,10 +3959,13 @@ const server = http.createServer(async (req, res) => {
             const eindTijd = huidigeTijd();
             const openRegel = haalOpenDagregel(openOpdracht.id);
             if (openRegel) db.prepare('UPDATE dagregels SET tijd_vertrek = ? WHERE id = ?').run(eindTijd, openRegel.id);
-            db.prepare("UPDATE opdrachten SET eind_km = ?, eind_tijd = ?, eind_plaats = ?, status = 'afgerond' WHERE id = ?").run(
+            // Op welke dag eindigt dit deel (t.o.v. de werkdag)? Vandaag min werkdag-datum.
+            const eindDag = Math.max(0, Math.round((new Date(`${vandaagIso()}T12:00:00Z`) - new Date(`${werkdag.datum}T12:00:00Z`)) / 86400000));
+            db.prepare("UPDATE opdrachten SET eind_km = ?, eind_tijd = ?, eind_plaats = ?, eind_dag = ?, status = 'afgerond' WHERE id = ?").run(
               Number(v.eind_km),
               eindTijd,
               (v.eind_plaats || '').trim() || null,
+              eindDag,
               openOpdracht.id
             );
             // Niets meer open op deze dag? Dan is de dag ook klaar.
@@ -3858,6 +3975,8 @@ const server = http.createServer(async (req, res) => {
                 "UPDATE werkdagen SET eind_tijd = ?, status = 'afgerond', liters_verbruikt = CASE WHEN ? IS NULL THEN liters_verbruikt ELSE COALESCE(liters_verbruikt, 0) + ? END WHERE id = ?"
               ).run(eindTijd, liters, liters, werkdag.id);
             }
+            // Over middernacht gereden? Dan opsplitsen in twee dagen (V47).
+            splitsOverMiddernacht(openOpdracht.id);
             if (openOpdracht.rit_id) {
               const pallets = Number(String(v.aantal_pallets ?? '').replace(',', '.'));
               if (v.aantal_pallets !== undefined && v.aantal_pallets !== '' && Number.isFinite(pallets) && pallets >= 0 && pallets <= 100000) {
@@ -4244,6 +4363,15 @@ function controleerRijtijden() {
   }
 }
 setInterval(controleerRijtijden, 2 * 60 * 1000).unref();
+
+// V47: bestaande afgeronde delen over middernacht eenmalig (bij elke start, idempotent) splitsen.
+try {
+  let n = 0;
+  for (const r of db.prepare("SELECT id FROM opdrachten WHERE status = 'afgerond' AND start_tijd IS NOT NULL AND eind_tijd IS NOT NULL AND factuur_id IS NULL AND gefactureerd = 0").all()) n += splitsOverMiddernacht(r.id);
+  if (n) console.log(`[middernacht] ${n} deel/delen over middernacht gesplitst`);
+} catch (fout) {
+  console.error('[middernacht]', fout?.message || fout);
+}
 setTimeout(controleerRijtijden, 15 * 1000).unref();
 
 // Melding bovenaan Mijn dag / Ritregistratie als er een rijtijdgrens is bereikt.

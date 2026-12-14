@@ -614,19 +614,21 @@ function pagRit(gebruiker, rit, url, h) {
       : '';
 
   // Registratie
+  // V46: kantoor komt altijd op Uren per chauffeur (met de naam bovenaan),
+  // ook bij een eigen dag; een chauffeur zonder dat recht op zijn eigen dag.
   const dagLink = (x) =>
-    x.chauffeur_id === gebruiker.id
-      ? `/chauffeur/uren/${e(x.werkdag_id)}`
-      : kan(gebruiker, 'chauffeurs', LEZEN)
-        ? `/planner/chauffeurs/${e(x.chauffeur_id)}/uren/${e(x.werkdag_id)}`
+    kan(gebruiker, 'chauffeurs', LEZEN)
+      ? `/planner/chauffeurs/${e(x.chauffeur_id)}/uren/${e(x.werkdag_id)}`
+      : x.chauffeur_id === gebruiker.id
+        ? `/chauffeur/uren/${e(x.werkdag_id)}`
         : '';
   const registratie = `<section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Registratie</h2><span class="muted small">${urenTekst(opbrengst.uren)} · ${kmTekst(opbrengst.km)}</span></div>${
     segmenten.length
       ? `<div class="tablewrap"><table class="table"><thead><tr><th>Datum</th><th>Chauffeur</th><th>Tijd</th><th>Traject</th><th class="num">Km</th><th class="num">Uren</th><th>Stops</th></tr></thead><tbody>${segmenten
           .map((x) => {
             const link = dagLink(x);
-            return `<tr><td>${link ? `<a href="${link}">${datumNl(x.datum)}</a>` : datumNl(x.datum)}</td><td>${e(x.chauffeur_naam || '')}</td>
-          <td>${e(x.start_tijd || '—')}–${x.status === 'bezig' ? '<span class="badge badge-onderweg">nu</span>' : e(x.eind_tijd || '—')}</td>
+            return `<tr><td>${link ? `<a href="${link}">${datumNl(x.datum)}</a>` : datumNl(x.datum)}</td><td>${link ? `<a href="${link}">${e(x.chauffeur_naam || '')}</a>` : e(x.chauffeur_naam || '')}</td>
+          <td>${e(x.start_tijd || '—')}–${x.status === 'bezig' ? '<span class="badge badge-onderweg">nu</span>' : e(x.eind_tijd === '00:00' && x.start_tijd !== '00:00' ? '24:00' : x.eind_tijd || '—')}</td>
           <td>${e([x.start_plaats, x.eind_plaats].filter(Boolean).join(' → ') || '—')}</td>
           <td class="num">${x.totalen.kmTotaal != null ? Math.round(x.km) : '—'}</td><td class="num">${urenTekst(x.uren)}</td><td>${x.dagregels.length}</td></tr>`;
           })
@@ -1159,6 +1161,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     db.prepare("UPDATE opdrachten SET eind_tijd = ?, eind_km = ?, status = 'afgerond' WHERE id = ?").run(tijd, km, o.id);
     if (!db.prepare("SELECT 1 FROM opdrachten WHERE werkdag_id = ? AND status = 'bezig'").get(o.werkdag_id))
       db.prepare("UPDATE werkdagen SET eind_tijd = ?, status = 'afgerond' WHERE id = ? AND status = 'bezig'").run(tijd, o.werkdag_id);
+    if (h.splitsOverMiddernacht) h.splitsOverMiddernacht(o.id);
     h.herberekenRit(rit.id);
     logActie(gebruiker, 'Rijden gestopt door kantoor', 'rit', rit.id, `Rit ${rit.ritnummer}, ${tijd}, ${km} km`);
     return terug(ritPad, { ok: 'Het deel is gestopt.' }), true;

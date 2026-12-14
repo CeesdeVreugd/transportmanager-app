@@ -1606,3 +1606,9 @@ document.addEventListener('click', function (ev) {
     if (bedrag) setTimeout(function () { bedrag.focus(); bedrag.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 50);
   }
 });
+
+// Keuzelijst die bij wijzigen meteen het formulier verstuurt (bijv. chauffeur kiezen).
+document.addEventListener('change', function (ev) {
+  var t = ev.target;
+  if (t && t.hasAttribute && t.hasAttribute('data-auto-submit') && t.form && t.value) t.form.submit();
+});
