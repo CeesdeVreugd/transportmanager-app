@@ -759,6 +759,10 @@ function opdrachtFactuurInfo(opdrachtId) {
     klant_naam: o.klant_naam,
     chauffeur_naam: o.chauffeur_naam,
     omschrijving: o.omschrijving || '',
+    start_tijd: o.start_tijd,
+    eind_tijd: o.eind_tijd,
+    eind_dag: o.eind_dag,
+    pauze: tot.pauzeMinuten || 0,
     start_plaats: o.start_plaats,
     eind_plaats: o.eind_plaats,
     uren: tot.nettoMinuten / 60,
@@ -874,15 +878,8 @@ function boekEenvoudigeUren(chauffeurId, v, { kantoor = false } = {}) {
     ).run(van, van, eindDag, tot, tot, werkdag.id);
   }
   // Tarief (V68): gekozen tariefafspraak van deze klant; anders automatisch.
-  let tariefId = null;
-  if (klant) {
-    tariefId = geldigTariefVoorKlant(String(v.tariefafspraak_id || ''), klant.id);
-    if (!tariefId) {
-      const n = db.prepare("SELECT COUNT(*) AS n FROM tariefafspraken WHERE actief = 1 AND klant_id = ? AND COALESCE(werktype, 'klant') = 'klant'").get(klant.id).n;
-      if (n > 1) return { fout: 'tarief' };
-      tariefId = bepaalAutomatischeTariefafspraak(klant.id);
-    }
-  }
+  // Het tarief kiest kantoor (V71); personeel niet. Eén tarief "Uren op klant" = automatisch.
+  const tariefId = klant ? (kantoor ? geldigTariefVoorKlant(String(v.tariefafspraak_id || ''), klant.id) : null) || bepaalAutomatischeTariefafspraak(klant.id) : null;
   const id = maakOpdrachtAan(werkdag.id, { klant_id: klant ? klant.id : null, tariefafspraak_id: tariefId });
   db.prepare("UPDATE opdrachten SET kostenplaats = ?, omschrijving = ?, opmerking = ?, start_tijd = ?, eind_tijd = ?, eind_dag = ?, pauze_minuten = ?, start_km = NULL, status = 'afgerond' WHERE id = ?").run(
     kostenplaats, omschrijving, opmerking, van, tot, eindDag, pauze || null, id
@@ -1308,8 +1305,8 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
     }
     // Tarief: kantoor altijd; bij uren op een klant ook de chauffeur (V68).
     const isKlantUren = !o.rit_id && (o.kostenplaats === 'klant' || (o.kostenplaats === undefined && o.klant_id));
-    const tariefZet = o.tariefafspraak_id !== undefined && !o.rit_id && (magTarief || isKlantUren);
-    if (tariefZet) o.tariefafspraak_id = geldigTariefVoorKlant(o.tariefafspraak_id, o.klant_id) || (isKlantUren ? bepaalAutomatischeTariefafspraak(o.klant_id) : null);
+    const tariefZet = o.tariefafspraak_id !== undefined && !o.rit_id && magTarief;
+    if (tariefZet && isKlantUren) o.tariefafspraak_id = geldigTariefVoorKlant(o.tariefafspraak_id, o.klant_id) || bepaalAutomatischeTariefafspraak(o.klant_id);
     let opdrachtId = o.id && bestaandeIds.includes(o.id) ? o.id : null;
     if (opdrachtId) {
       behoudenIds.add(opdrachtId);
@@ -3215,7 +3212,7 @@ const server = http.createServer(async (req, res) => {
       if (
         await behandelUrenbeheer(req, res, url, gebruiker, {
           stuurHtml, redirect, leesFormulier, kan, BEWERKEN, vandaagIso, haalOpdrachtenMetDetails, berekenOpdrachtTotalen, herberekenRit, dagOpFactuur,
-          kostprijsPerUur: berekenKostprijsPerUur(), wijzigKostenplaats, euro: (b) => `€ ${Number(b || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          kostprijsPerUur: berekenKostprijsPerUur(), wijzigKostenplaats, geldigTariefVoorKlant, actieveTarieven, euro: (b) => `€ ${Number(b || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         })
       )
         return;

@@ -178,12 +178,24 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
   }
 
   // ---- Eén kaart ----
-  const m = pathname.match(/^\/planner\/uren\/kaart\/([^/]+)(\/regel\/([^/]+))?$/);
+  const m = pathname.match(/^\/planner\/uren\/kaart\/([^/]+)(\/regel\/([^/]+)(\/tarief)?)?$/);
   if (!m) return false;
   const kaart = db.prepare('SELECT k.*, g.naam FROM uurkaarten k LEFT JOIN gebruikers g ON g.id = k.gebruiker_id WHERE k.id = ?').get(m[1]);
   if (!kaart) return h.stuurHtml(res, 404, 'Uurkaart niet gevonden.'), true;
   const kaartPad = `/planner/uren/kaart/${kaart.id}`;
 
+  // Tarief van een urenregel op een klant (V71): alleen kantoor.
+  if (m[3] && m[4] && methode === 'POST') {
+    if (!h.kan(gebruiker, 'chauffeurs', h.BEWERKEN)) return h.redirect(res, `${kaartPad}?fout=recht`), true;
+    const v = await h.leesFormulier(req);
+    const o = db.prepare('SELECT o.*, w.chauffeur_id, w.datum FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.id = ?').get(m[3]);
+    if (!o || o.chauffeur_id !== kaart.gebruiker_id || o.datum < kaart.van || o.datum > kaart.tot || o.rit_id) return h.redirect(res, `${kaartPad}?fout=regel`), true;
+    if (o.factuur_id || h.dagOpFactuur(o.werkdag_id)) return h.redirect(res, `${kaartPad}?fout=factuur`), true;
+    const tarief = h.geldigTariefVoorKlant(String(v.tarief || ''), o.klant_id);
+    db.prepare('UPDATE opdrachten SET tariefafspraak_id = ? WHERE id = ?').run(tarief, o.id);
+    logActie(gebruiker, 'Tarief urenregel gewijzigd', 'uurkaart', kaart.id, `${kaart.kaartnummer}, ${o.datum}`);
+    return h.redirect(res, `${kaartPad}?ok=tarief`), true;
+  }
   // Ritnummer van een urenregel wijzigen.
   if (m[3] && methode === 'POST') {
     if (!h.kan(gebruiker, 'chauffeurs', h.BEWERKEN)) return h.redirect(res, `${kaartPad}?fout=recht`), true;
@@ -208,6 +220,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     .all(kaart.gebruiker_id, kaart.van, kaart.tot);
   const magWijzigen = h.kan(gebruiker, 'chauffeurs', h.BEWERKEN);
   const klanten = db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all();
+  const tarieven = h.actieveTarieven();
   const ritKeuze = (o) =>
     `<select name="kp" data-auto-submit-leeg aria-label="Kostenplaats">${kostenplaatsOptiesHtml(o, { ritten, klanten, ritLabel: (r) => `${r.ritnummer}${r.klant ? ` – ${r.klant}` : ''}` })}</select>`;
   let totaal = 0;
@@ -240,7 +253,14 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
   <td class="nowrap"><a href="/planner/chauffeurs/${e(kaart.gebruiker_id)}/uren/${e(werkdag.id)}">${dagKort(werkdag.datum)} ${fmtDatum(werkdag.datum)}</a></td>
   <td>${intern ? '—' : e(o.klant_naam || '—')}</td>
   <td>${e(omschrijving || '—')}</td>
-  <td>${e(uursoort)}</td>
+  <td>${
+    magWijzigen && !opFactuur && !rit && o.kostenplaats === 'klant'
+      ? `<form method="post" action="${kaartPad}/regel/${e(o.id)}/tarief" class="rit-regel" data-geen-annuleer><select name="tarief" data-auto-submit-leeg aria-label="Tarief"><option value="">— Kies tarief —</option>${tarieven
+          .filter((t) => (!t.klant_id || t.klant_id === o.klant_id) && (!t.werktype || t.werktype === 'klant' || t.id === o.tariefafspraak_id))
+          .map((t) => `<option value="${e(t.id)}"${t.id === o.tariefafspraak_id ? ' selected' : ''}>${e(t.naam)}</option>`)
+          .join('')}</select></form>`
+      : e(uursoort)
+  }</td>
   <td class="nowrap">${e(o.start_tijd || '—')}–${e(eind)}</td>
   <td class="num"><b>${urenDec(t.nettoMinuten || 0)}</b></td>
   <td class="num nowrap">${tariefFactuur}</td>
@@ -252,7 +272,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     })
     .join('');
   const melding = url.searchParams.get('ok')
-    ? '<div class="flash ok">Kostenplaats opgeslagen.</div>'
+    ? `<div class="flash ok">${url.searchParams.get('ok') === 'tarief' ? 'Tarief opgeslagen.' : 'Kostenplaats opgeslagen.'}</div>`
     : url.searchParams.get('fout')
       ? `<div class="flash error">${e(
           {

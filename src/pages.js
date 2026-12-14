@@ -1589,9 +1589,9 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
         <input type="text" name="opdracht_omschrijving" maxlength="200" value="${escapeHtml(opdracht.omschrijving || '')}">
       </label>
       ${
-        opdracht.kostenplaats === 'klant'
+        opdracht.kostenplaats === 'klant' && magTariefZien
           ? tariefKeuzeHtml('opdracht_tariefafspraak_id', tariefafspraken, opdracht.klant_id, opdracht.tariefafspraak_id || '')
-          : `<input type="hidden" name="opdracht_tariefafspraak_id" value="">`
+          : `<input type="hidden" name="opdracht_tariefafspraak_id" value="${escapeHtml(opdracht.tariefafspraak_id || '')}">`
       }
     </div>
     <div class="kp-uren-grid">
@@ -2115,7 +2115,6 @@ export function urenStartHtml({ ritStart, klanten = [], tariefafspraken = [], st
         ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
       </select>
     </label>
-    ${tariefKeuzeHtml('tariefafspraak_id', tariefafspraken, '', '')}
     ${urenVelden}
     <button type="submit" class="btn btn-start block">Uren boeken op klant</button>
   </form>`;

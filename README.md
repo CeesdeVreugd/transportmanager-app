@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 69 (69.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 72 (72.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V69.zip
-└── transportmanager-app-V69\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V72.zip
+└── transportmanager-app-V72\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,30 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Datum, tijden en pauze op de factuurregel (V72)
+
+- Uren op een klant: "Uren 01-09-2026 08:00–12:00, pauze 30 min – <omschrijving> – <chauffeur>".
+- Regierit per dag: "Rit 1008 – <naam> – 10-12-2026 13:31–15:15, pauze 15 min (route)".
+  Pauze-woord in de taal van de klant (pauze/Pause/break/pause). Over middernacht: "(+1)".
+- Geldt voor nieuw gemaakte facturen; bestaande concepten blijven zoals ze zijn.
+
+## Tarief alleen door kantoor (V71)
+
+- Urenregistratie (personeel): geen tariefkeuze meer. Bij boeken op een klant
+  wordt automatisch het enige actieve tarief met werktype "Uren op klant"
+  gebruikt; anders blijft het leeg (zichtbaar als "geen tarief" bij Vrijgeven).
+- Dag corrigeren: tariefkeuze alleen voor kantoor; een chauffeur wijzigt het
+  tarief niet.
+- Urenbeheer (kantoor): per uurregel op een klant een keuzelijst Tarief
+  (POST /planner/uren/kaart/:id/regel/:opdracht/tarief).
+
+## Vrijgeven: standaard vanaf oudste open regel (V70)
+
+- /facturatie/vrijgeven begint standaard bij de oudste rit of uurregel die nog
+  open of vrijgegeven staat (i.p.v. altijd 62 dagen terug), zodat de melding
+  op Facturen en de lijst hetzelfde aantal tonen.
+- De melding op Facturen telt nu met dezelfde voorwaarden als de lijst.
 
 ## Tariefafspraken wijzigen en werktype (V69)
 

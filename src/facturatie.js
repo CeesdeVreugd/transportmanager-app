@@ -217,6 +217,16 @@ function xmlWaarschuwing(f) {
   return `<div class="flash info" style="margin:10px 0 0">Let op: de e-factuur (UBL) mist het KvK-nummer van de klant; pakketten die e-facturen inlezen weigeren hem dan (regel BR-NL-10). De XML voor Reeleezee heeft dit niet nodig. Vul het KvK-nummer in bij <a href="/planner/klanten/${e(f.klant_id)}">de klant</a> en download de XML daarna opnieuw.</div>`;
 }
 
+// Datum, van–tot en pauze voor een uurregel op de factuur (V72).
+const PAUZE_WOORD = { nl: 'pauze', de: 'Pause', en: 'break', fr: 'pause' };
+function tijdenTekst(d, taal = 'nl') {
+  if (!d || !d.start_tijd) return '';
+  const tot = d.eind_tijd === '00:00' && d.start_tijd !== '00:00' ? '24:00' : d.eind_tijd || '';
+  const pauze = Math.round(Number(d.pauze) || 0);
+  const pw = PAUZE_WOORD[taal] || PAUZE_WOORD.nl;
+  return `${d.start_tijd}${tot ? `–${tot}` : ''}${Number(d.eind_dag) > 0 && tot !== '24:00' ? ' (+1)' : ''}${pauze ? `, ${pw} ${pauze} min` : ''}`;
+}
+
 // ---------------------------------------------------------------- bronnen → regels
 // "Industrieweg 24A, 2921 LB Krimpen aan den IJssel" → "Krimpen aan den IJssel".
 // "Dodewaard, Dodewaard" → "Dodewaard" (Google geeft bij een plaatsnaam soms de plaats twee keer).
@@ -264,7 +274,8 @@ function geregistreerdeRitRegels(rit, klant, h) {
   const regels = [];
   for (const d of delen) {
     const route = [d.start_plaats, d.eind_plaats].filter(Boolean).join(' – ');
-    const dag = `${titel} – ${datumT(d.datum, taal)}${route ? ` (${route})` : ''}`;
+    const tijden = tijdenTekst({ ...d, pauze: d.totalen ? d.totalen.pauzeMinuten : 0 }, taal);
+    const dag = `${titel} – ${datumT(d.datum, taal)}${tijden ? ` ${tijden}` : ''}${route ? ` (${route})` : ''}`;
     if (metUren) regels.push(regel(d.datum, regels.length ? dag : metAdressen(dag), d.uren, 'uur', rit.uurtarief || 0, gbUren));
     if (metKm && (d.km || !metUren)) {
       const oms = metUren ? `${titel} – ${t.kilometers} ${datumT(d.datum, taal)}` : dag;
@@ -302,7 +313,8 @@ function opdrachtRegels(info, klant) {
   const gbVervoer = grootboekOpNummer('8000');
   const gbTol = grootboekOpNummer('8030');
   const traject = [info.start_plaats, info.eind_plaats].filter(Boolean);
-  const basis = `${info.omschrijving ? `${info.omschrijving} – ` : ''}${info.chauffeur_naam || 'chauffeur'}${traject.length ? ` (${traject[0] === traject[1] ? traject[0] : traject.join(' → ')}${info.km ? `, ${Math.round(info.km)} km` : ''})` : ''}`;
+  const wanneer = [datumNl(info.datum), tijdenTekst(info)].filter(Boolean).join(' ');
+  const basis = `${wanneer ? `${wanneer} – ` : ''}${info.omschrijving ? `${info.omschrijving} – ` : ''}${info.chauffeur_naam || 'chauffeur'}${traject.length ? ` (${traject[0] === traject[1] ? traject[0] : traject.join(' → ')}${info.km ? `, ${Math.round(info.km)} km` : ''})` : ''}`;
   const t = info.tarief;
   const uren = r2(info.uren);
   const km = r2(info.km);
@@ -1056,7 +1068,7 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
 ${tabs('facturen', gebruiker)}
 ${flash(url)}
 ${(() => {
-  const n = db.prepare("SELECT COUNT(*) AS n FROM opdrachten WHERE factuur_status = 'open' AND status = 'afgerond' AND rit_id IS NULL AND klant_id IS NOT NULL AND factuur_id IS NULL AND COALESCE(kostenplaats, 'klant') = 'klant'").get().n;
+  const n = db.prepare("SELECT COUNT(*) AS n FROM opdrachten WHERE factuur_status = 'open' AND status = 'afgerond' AND rit_id IS NULL AND factuur_id IS NULL").get().n;
   return n ? `<div class="flash info" style="margin-bottom:14px">${n} urenregel${n === 1 ? '' : 's'} op klanten ${n === 1 ? 'wacht' : 'wachten'} op vrijgeven. <a href="/facturatie/vrijgeven">Naar Uren &amp; ritten vrijgeven →</a></div>` : '';
 })()}
 <div class="grid g4 kpis">
@@ -1257,7 +1269,18 @@ ${regelsHtml}
 // ---- Vrijgeven ----
 function pagVrijgeven(gebruiker, url, h) {
   const vandaag = huidigeDatum();
-  const van = url.searchParams.get('van') || plusDagen(vandaag, -62);
+  // Standaard vanaf de oudste regel die nog openstaat (V70), zodat niets buiten beeld valt.
+  const oudste = db
+    .prepare(
+      `SELECT MIN(d) AS d FROM (
+         SELECT MIN(r.datum) AS d FROM ritten r WHERE r.factuur_status IN ('open', 'vrijgegeven') AND r.status = 'afgerond' AND r.factuur_id IS NULL AND COALESCE(r.prijs_type, '') != 'groupage'
+         UNION ALL
+         SELECT MIN(w.datum) FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id
+         WHERE o.factuur_status IN ('open', 'vrijgegeven') AND o.status = 'afgerond' AND o.rit_id IS NULL AND o.factuur_id IS NULL)`
+    )
+    .get().d;
+  const standaardVan = plusDagen(vandaag, -62);
+  const van = url.searchParams.get('van') || (oudste && oudste < standaardVan ? oudste : standaardVan);
   const tot = url.searchParams.get('tot') || vandaag;
   const klantId = url.searchParams.get('klant') || '';
   const magSchrijven = kan(gebruiker, 'planning', BEWERKEN) || kan(gebruiker, 'facturatie', BEWERKEN);
