@@ -546,6 +546,7 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
 </div>`;
 }
 
+export const WERKTYPE_LABEL = { rit_regie: 'Rit regie', rit_vast: 'Rit vast', klant: 'Uren op klant' };
 const TARIEF_TYPE_LABEL = {
   vast_per_rit: 'Vast per rit',
   per_uur: 'Per uur',
@@ -554,6 +555,19 @@ const TARIEF_TYPE_LABEL = {
   per_pallet: 'Per pallet/colli',
 };
 
+// Velden van een tariefafspraak (nieuw en wijzigen, V69).
+function tariefVeldenHtml(t = {}) {
+  const w = (n) => (t[n] === null || t[n] === undefined ? '' : t[n]);
+  return `<div class="fgrid">
+      <label class="f">Naam van de afspraak<input type="text" name="naam" required value="${escapeHtml(t.naam || '')}" placeholder="Bijv. Standaard, Spoedrit, Palletvervoer"></label>
+      <label class="f">Werktype<select name="werktype" required>${Object.entries(WERKTYPE_LABEL).map(([k, l]) => `<option value="${k}"${(t.werktype || 'rit_regie') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Type<select name="type" data-tarief-type>${Object.entries(TARIEF_TYPE_LABEL).map(([k, l]) => `<option value="${k}"${t.type === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f" data-tarief-veld="vast_per_rit">Vast bedrag per rit (€)<input type="number" step="0.01" min="0" name="tarief_vast" value="${w('tarief_vast')}"></label>
+      <label class="f" data-tarief-veld="per_uur,per_uur_en_km">Tarief per uur (€)<input type="number" step="0.01" min="0" name="tarief_per_uur" value="${w('tarief_per_uur')}"></label>
+      <label class="f" data-tarief-veld="per_km,per_uur_en_km">Tarief per km (€)<input type="number" step="0.01" min="0" name="tarief_per_km" value="${w('tarief_per_km')}"></label>
+      <label class="f" data-tarief-veld="per_pallet">Tarief per pallet/colli (€)<input type="number" step="0.01" min="0" name="tarief_per_pallet" value="${w('tarief_per_pallet')}"></label>
+    </div>`;
+}
 export function tariefLabel(t) {
   const delen = [];
   if (t.type === 'vast_per_rit') delen.push(formatEuro(t.tarief_vast) + ' per rit');
@@ -589,17 +603,28 @@ export function pagKlantDetail({ klant, tariefafspraken, contactpersonen = [], f
         .map(
           (t) => `<tr>
       <td>${escapeHtml(t.naam)}</td>
+      <td>${WERKTYPE_LABEL[t.werktype] || '—'}</td>
       <td>${TARIEF_TYPE_LABEL[t.type] || t.type}</td>
       <td>${escapeHtml(tariefLabel(t).split(' — ')[1] || '')}</td>
       <td>${t.actief ? 'Actief' : 'Inactief'}</td>
-      <td>${
+      <td class="nowrap">${
         bewerkbaar
-          ? `<form method="post" action="/planner/klanten/${klant.id}/tarieven/${t.id}/verwijderen" class="inline-form" data-confirm="Tariefafspraak verwijderen?">
+          ? `<button type="button" class="btn sm" data-tarief-wijzig="${escapeHtml(t.id)}">Wijzigen</button>
+        <form method="post" action="/planner/klanten/${klant.id}/tarieven/${t.id}/verwijderen" class="inline-form" data-confirm="Tariefafspraak verwijderen?">
           <button type="submit" class="btn sm ghost danger">Verwijderen</button>
         </form>`
           : ''
       }</td>
-    </tr>`
+    </tr>${
+      bewerkbaar
+        ? `<tr class="tarief-wijzig-rij" id="tarief-wijzig-${escapeHtml(t.id)}" hidden><td colspan="6">
+      <form method="post" action="/planner/klanten/${klant.id}/tarieven/${t.id}/bewerken" class="form vrij" data-tarief-formulier>
+        ${tariefVeldenHtml(t)}
+        <label class="vinkje"><input type="checkbox" name="actief" value="1"${t.actief ? ' checked' : ''}> Actief</label>
+        <div class="knoppenrij"><button type="submit" class="btn primary sm">Opslaan</button></div>
+      </form></td></tr>`
+        : ''
+    }`
         )
         .join('')
     : `<tr><td colspan="5" class="leeg">Nog geen tariefafspraken.</td></tr>`;
@@ -711,20 +736,13 @@ ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
   ${
     bewerkbaar
       ? `<form method="post" action="/planner/klanten/${klant.id}/tarieven/nieuw" class="form vrij" data-tarief-formulier>
-    <div class="fgrid">
-      <label class="f">Naam van de afspraak<input type="text" name="naam" required placeholder="Bijv. Standaard, Spoedrit, Palletvervoer"></label>
-      <label class="f">Type<select name="type" data-tarief-type>${Object.entries(TARIEF_TYPE_LABEL).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
-      <label class="f" data-tarief-veld="vast_per_rit">Vast bedrag per rit (€)<input type="number" step="0.01" min="0" name="tarief_vast"></label>
-      <label class="f" data-tarief-veld="per_uur,per_uur_en_km">Tarief per uur (€)<input type="number" step="0.01" min="0" name="tarief_per_uur"></label>
-      <label class="f" data-tarief-veld="per_km,per_uur_en_km">Tarief per km (€)<input type="number" step="0.01" min="0" name="tarief_per_km"></label>
-      <label class="f" data-tarief-veld="per_pallet">Tarief per pallet/colli (€)<input type="number" step="0.01" min="0" name="tarief_per_pallet"></label>
-    </div>
+    ${tariefVeldenHtml({})}
     <div class="knoppenrij" style="margin-top:10px"><button type="submit" class="btn">Tariefafspraak toevoegen</button></div>
   </form>`
       : ''
   }
   <div class="tablewrap" style="margin-top:14px"><table class="table">
-    <thead><tr><th>Naam</th><th>Type</th><th>Tarief</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Naam</th><th>Werktype</th><th>Type</th><th>Tarief</th><th>Status</th><th></th></tr></thead>
     <tbody>${tariefRijen}</tbody>
   </table></div>
 </section>
@@ -1728,6 +1746,7 @@ ${
 // (en algemene). app.js toont alleen die van de gekozen klant.
 export function tariefKeuzeHtml(naam, tariefafspraken, klantId, gekozen) {
   const opties = tariefafspraken
+    .filter((t) => !t.werktype || t.werktype === 'klant' || t.id === gekozen)
     .map((t) => `<option value="${escapeHtml(t.id)}" data-klant="${escapeHtml(t.klant_id || '')}"${t.id === gekozen ? ' selected' : ''}${klantId && t.klant_id && t.klant_id !== klantId ? ' hidden disabled' : ''}>${escapeHtml(t.naam)}</option>`)
     .join('');
   return `<label class="tarief-keuze">Tarief

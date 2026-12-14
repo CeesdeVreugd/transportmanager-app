@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V68: tarief kiezen bij klanturen en regieritten"
+set "OMSCHRIJVING=Transport Manager V69: tariefafspraken wijzigen, werktype (rit regie/rit vast/klant)"
 
 echo.
 echo ============================================

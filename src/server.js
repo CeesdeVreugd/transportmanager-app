@@ -878,7 +878,7 @@ function boekEenvoudigeUren(chauffeurId, v, { kantoor = false } = {}) {
   if (klant) {
     tariefId = geldigTariefVoorKlant(String(v.tariefafspraak_id || ''), klant.id);
     if (!tariefId) {
-      const n = db.prepare('SELECT COUNT(*) AS n FROM tariefafspraken WHERE actief = 1 AND klant_id = ?').get(klant.id).n;
+      const n = db.prepare("SELECT COUNT(*) AS n FROM tariefafspraken WHERE actief = 1 AND klant_id = ? AND COALESCE(werktype, 'klant') = 'klant'").get(klant.id).n;
       if (n > 1) return { fout: 'tarief' };
       tariefId = bepaalAutomatischeTariefafspraak(klant.id);
     }
@@ -1143,7 +1143,7 @@ function werkDagregelBij(id, { plaats, activiteit, tijd_aankomst, tijd_vertrek, 
 // het aandachtspunt hiervoor op het dashboard).
 function bepaalAutomatischeTariefafspraak(klantId) {
   if (!klantId) return null;
-  const afspraken = db.prepare('SELECT id FROM tariefafspraken WHERE klant_id = ? AND actief = 1').all(klantId);
+  const afspraken = db.prepare("SELECT id FROM tariefafspraken WHERE klant_id = ? AND actief = 1 AND COALESCE(werktype, 'klant') = 'klant'").all(klantId);
   return afspraken.length === 1 ? afspraken[0].id : null;
 }
 
@@ -1279,11 +1279,11 @@ function geldigeRitVoorKoppeling(ritId, huidigRitId = null) {
 
 // Tariefafspraak die bij een klant mag (V68): van die klant of algemeen, en actief.
 function actieveTarieven() {
-  return db.prepare('SELECT t.id, t.naam, t.klant_id, t.type FROM tariefafspraken t WHERE t.actief = 1 ORDER BY t.naam').all();
+  return db.prepare('SELECT t.id, t.naam, t.klant_id, t.type, t.werktype FROM tariefafspraken t WHERE t.actief = 1 ORDER BY t.naam').all();
 }
 function geldigTariefVoorKlant(tariefId, klantId) {
   if (!tariefId || !klantId) return null;
-  const t = db.prepare('SELECT id FROM tariefafspraken WHERE id = ? AND actief = 1 AND (klant_id IS NULL OR klant_id = ?)').get(tariefId, klantId);
+  const t = db.prepare("SELECT id FROM tariefafspraken WHERE id = ? AND actief = 1 AND (klant_id IS NULL OR klant_id = ?) AND COALESCE(werktype, 'klant') = 'klant'").get(tariefId, klantId);
   return t ? t.id : null;
 }
 
@@ -3156,9 +3156,10 @@ const server = http.createServer(async (req, res) => {
             layout({ titel: klant.naam, actief: 'klanten', gebruiker, inhoud: pagKlantDetail({ klant, tariefafspraken, fout: 'Vul een naam en een geldig type in.' }) })
           );
         }
+        const werktype = ['rit_regie', 'rit_vast', 'klant'].includes(v.werktype) ? v.werktype : v.type === 'vast_per_rit' ? 'rit_vast' : 'rit_regie';
         db.prepare(
-          `INSERT INTO tariefafspraken (id, klant_id, naam, type, tarief_vast, tarief_per_uur, tarief_per_km, tarief_per_pallet)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO tariefafspraken (id, klant_id, naam, type, tarief_vast, tarief_per_uur, tarief_per_km, tarief_per_pallet, werktype)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           nieuweId(),
           klantId,
@@ -3167,9 +3168,38 @@ const server = http.createServer(async (req, res) => {
           v.tarief_vast ? Number(v.tarief_vast) : null,
           v.tarief_per_uur ? Number(v.tarief_per_uur) : null,
           v.tarief_per_km ? Number(v.tarief_per_km) : null,
-          v.tarief_per_pallet ? Number(v.tarief_per_pallet) : null
+          v.tarief_per_pallet ? Number(v.tarief_per_pallet) : null,
+          werktype
         );
         return redirect(res, `/planner/klanten/${klantId}`);
+      }
+
+      // Tariefafspraak wijzigen (V69): naam, werktype, type, bedragen, actief.
+      const tariefBewerkMatch = pathname.match(/^\/planner\/klanten\/([^/]+)\/tarieven\/([^/]+)\/bewerken$/);
+      if (tariefBewerkMatch && methode === 'POST') {
+        const [, klantId, tariefId] = tariefBewerkMatch;
+        const t = db.prepare('SELECT * FROM tariefafspraken WHERE id = ? AND klant_id = ?').get(tariefId, klantId);
+        if (!t) return redirect(res, `/planner/klanten/${klantId}`);
+        const v = await leesFormulier(req);
+        const geldigeTypes = ['vast_per_rit', 'per_uur', 'per_km', 'per_uur_en_km', 'per_pallet'];
+        if (!String(v.naam || '').trim() || !geldigeTypes.includes(v.type)) return redirect(res, `/planner/klanten/${klantId}?fout=tarief`);
+        const werktype = ['rit_regie', 'rit_vast', 'klant'].includes(v.werktype) ? v.werktype : t.werktype;
+        const n = (w) => (w === undefined || w === '' || !Number.isFinite(Number(w)) ? null : Number(w));
+        db.prepare(
+          'UPDATE tariefafspraken SET naam = ?, werktype = ?, type = ?, tarief_vast = ?, tarief_per_uur = ?, tarief_per_km = ?, tarief_per_pallet = ?, actief = ? WHERE id = ?'
+        ).run(
+          String(v.naam).trim().slice(0, 120),
+          werktype,
+          v.type,
+          v.type === 'vast_per_rit' ? n(v.tarief_vast) : null,
+          ['per_uur', 'per_uur_en_km'].includes(v.type) ? n(v.tarief_per_uur) : null,
+          ['per_km', 'per_uur_en_km'].includes(v.type) ? n(v.tarief_per_km) : null,
+          v.type === 'per_pallet' ? n(v.tarief_per_pallet) : null,
+          v.actief === '1' ? 1 : 0,
+          t.id
+        );
+        logActie(gebruiker, 'Tariefafspraak gewijzigd', 'klant', klantId, String(v.naam).trim());
+        return redirect(res, `/planner/klanten/${klantId}#tarieven`);
       }
 
       const tariefVerwijderMatch = pathname.match(/^\/planner\/klanten\/([^/]+)\/tarieven\/([^/]+)\/verwijderen$/);

@@ -885,6 +885,9 @@ voegKolomToeIndienNodig('opdrachten', 'omschrijving', 'TEXT');
 voegKolomToeIndienNodig('opdrachten', 'pauze_minuten', 'INTEGER');
 // Gekozen tariefafspraak bij een rit (V68), ter info.
 voegKolomToeIndienNodig('ritten', 'tariefafspraak_id', 'TEXT');
+// Werktype per tariefafspraak (V69): rit_regie, rit_vast of klant (uren op klant).
+voegKolomToeIndienNodig('tariefafspraken', 'werktype', 'TEXT');
+db.exec("UPDATE tariefafspraken SET werktype = CASE WHEN type = 'vast_per_rit' THEN 'rit_vast' ELSE 'rit_regie' END WHERE werktype IS NULL");
 voegKolomToeIndienNodig('opdrachten', 'opmerking', 'TEXT');
 db.exec("UPDATE opdrachten SET kostenplaats = CASE WHEN rit_id IS NOT NULL THEN 'rit' WHEN klant_id IS NOT NULL THEN 'klant' ELSE NULL END WHERE kostenplaats IS NULL");
 // Regie-soorten (V19): per uur, per uur + km, per km of per pallet.

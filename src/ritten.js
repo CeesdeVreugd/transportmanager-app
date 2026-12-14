@@ -381,7 +381,7 @@ ${flash(url)}
 // ---- Formulier nieuwe rit / rit wijzigen ----
 function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
   const klanten = db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all();
-  const tarieven = db.prepare('SELECT * FROM tariefafspraken WHERE actief = 1 ORDER BY naam').all();
+  const tarieven = db.prepare("SELECT * FROM tariefafspraken WHERE actief = 1 AND COALESCE(werktype, '') != 'klant' ORDER BY naam").all();
   const type = ['regie', 'groupage'].includes(rit.prijs_type) ? rit.prijs_type : 'vast';
   const regieSoortForm = REGIE_SOORTEN.some(([k]) => k === rit.regie_soort) ? rit.regie_soort : rit.prijs_type === 'regie' ? regieSoort(rit) : 'uur';
   const opt = (lijst, waarde, label) => lijst.map((x) => `<option value="${e(x.id)}"${x.id === waarde ? ' selected' : ''}>${e(label(x))}</option>`).join('');
@@ -426,7 +426,7 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
           <option value="">— Zelf invullen —</option>${tarieven
             .map(
               (t) =>
-                `<option value="${e(t.id)}" data-klant="${e(t.klant_id || '')}" data-type="${e(t.type)}" data-vast="${t.tarief_vast ?? ''}" data-uur="${t.tarief_per_uur ?? ''}" data-km="${t.tarief_per_km ?? ''}" data-pallet="${t.tarief_per_pallet ?? ''}"${rit.tariefafspraak_id === t.id ? ' selected' : ''}>${e(t.naam)}</option>`
+                `<option value="${e(t.id)}" data-klant="${e(t.klant_id || '')}" data-werktype="${e(t.werktype || '')}" data-type="${e(t.type)}" data-vast="${t.tarief_vast ?? ''}" data-uur="${t.tarief_per_uur ?? ''}" data-km="${t.tarief_per_km ?? ''}" data-pallet="${t.tarief_per_pallet ?? ''}"${rit.tariefafspraak_id === t.id ? ' selected' : ''}>${e(t.naam)}</option>`
             )
             .join('')}
         </select>
@@ -473,7 +473,7 @@ function leesRitFormulier(v) {
     : null;
   const uitAfspraak = (kolom) =>
     (gekozenTarief && Number(gekozenTarief[kolom]) > 0 ? gekozenTarief[kolom] : null) ||
-    (db.prepare(`SELECT ${kolom} AS t FROM tariefafspraken WHERE klant_id = ? AND actief = 1 AND ${kolom} > 0 ORDER BY aangemaakt_op LIMIT 1`).get(klant.id) || {}).t || null;
+    (db.prepare(`SELECT ${kolom} AS t FROM tariefafspraken WHERE klant_id = ? AND actief = 1 AND ${kolom} > 0 AND COALESCE(werktype, 'rit_regie') = ? ORDER BY aangemaakt_op LIMIT 1`).get(klant.id, prijs_type === 'vast' ? 'rit_vast' : 'rit_regie') || {}).t || null;
   if (prijs_type === 'vast' && !(klantprijs > 0) && gekozenTarief && Number(gekozenTarief.tarief_vast) > 0) klantprijs = Number(gekozenTarief.tarief_vast);
   if (prijs_type === 'vast' && !(klantprijs > 0)) return { fout: 'Vul het vaste bedrag in.' };
   if (regie_soort === 'uur' || regie_soort === 'uur_km') {

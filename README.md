@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 68 (68.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 69 (69.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V68.zip
-└── transportmanager-app-V68\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V69.zip
+└── transportmanager-app-V69\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,16 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Tariefafspraken wijzigen en werktype (V69)
+
+- Bij een relatie: knop **Wijzigen** per tariefafspraak (naam, werktype, type,
+  bedragen, actief). POST /planner/klanten/:id/tarieven/:tid/bewerken.
+- Nieuw veld **Werktype** (`tariefafspraken.werktype`): Rit regie, Rit vast of
+  Uren op klant. Bestaande afspraken: vast per rit → Rit vast, rest → Rit regie.
+- Gebruik: uren op klant tonen alleen werktype "Uren op klant"; nieuwe rit toont
+  bij Regie alleen "Rit regie" en bij Vast alleen "Rit vast". Automatisch tarief
+  bij klanturen alleen uit werktype "Uren op klant".
 
 ## Tarief kiezen bij klanturen en regieritten (V68)
 

@@ -155,8 +155,9 @@ document.addEventListener('DOMContentLoaded', initRitPrijsCalculator);
 // Tariefafspraak-formulier: toon alleen de tariefvelden die bij het gekozen
 // type horen (bijv. alleen 'per uur' bij type "per_uur").
 function initTariefFormulier() {
-  const form = document.querySelector('[data-tarief-formulier]');
-  if (!form) return;
+  document.querySelectorAll('[data-tarief-formulier]').forEach(initEenTariefFormulier);
+}
+function initEenTariefFormulier(form) {
   const typeSelect = form.querySelector('[data-tarief-type]');
   const velden = Array.from(form.querySelectorAll('[data-tarief-veld]'));
 
@@ -1748,10 +1749,16 @@ function filterTarieven(bron) {
   var klant = bron.value || '';
   if (bron.name === 'opdracht_kp') klant = klant.indexOf('k:') === 0 ? klant.slice(2) : '';
   var zichtbaar = [];
+  var gewenst = '';
+  if (tarief.hasAttribute('data-tarief-vult-rit')) {
+    var pt = houder.querySelector('input[name="prijs_type"]:checked');
+    gewenst = pt ? (pt.value === 'vast' ? 'rit_vast' : pt.value === 'regie' ? 'rit_regie' : 'geen') : '';
+  }
   Array.prototype.forEach.call(tarief.options, function (o) {
     if (!o.value) return;
     var k = o.getAttribute('data-klant') || '';
-    var past = !!klant && (!k || k === klant);
+    var wt = o.getAttribute('data-werktype') || '';
+    var past = !!klant && (!k || k === klant) && (!gewenst || !wt || wt === gewenst);
     o.hidden = !past;
     o.disabled = !past;
     if (past) zichtbaar.push(o);
@@ -1796,3 +1803,19 @@ document.addEventListener('change', function (ev) {
   if (t && t.matches && t.matches('select[data-tarief-klant], select[name="opdracht_kp"]')) filterTarieven(t);
 });
 document.querySelectorAll('select[data-tarief-klant], .opdracht-blok select[name="opdracht_kp"]').forEach(filterTarieven);
+
+// Tariefafspraak wijzigen (V69): formulierregel onder de tariefregel tonen/verbergen.
+document.addEventListener('click', function (ev) {
+  var k = ev.target.closest && ev.target.closest('[data-tarief-wijzig]');
+  if (!k) return;
+  var rij = document.getElementById('tarief-wijzig-' + k.getAttribute('data-tarief-wijzig'));
+  if (rij) rij.hidden = !rij.hidden;
+});
+// Ritformulier (V69): tarieflijst volgt Regie/Vast via het werktype.
+document.addEventListener('change', function (ev) {
+  var t = ev.target;
+  if (!t || t.name !== 'prijs_type') return;
+  var form = t.closest('form');
+  var klant = form && form.querySelector('select[data-tarief-klant]');
+  if (klant) filterTarieven(klant);
+});
