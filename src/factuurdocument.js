@@ -713,3 +713,179 @@ export function maakFactuurUbl({ f, klant, bedrijf, regels, pdf, creditVanNummer
 </${Doc}>
 `.replace(/\n\s*\n/g, '\n');
 }
+
+// ---------------------------------------------------------------- Reeleezee-XML (V60)
+// Verkoopfactuur in precies de opbouw die Reeleezee zelf exporteert (UBL 2.0,
+// Nederlandse variant "NL" 1.9), zodat het bestand in Reeleezee kan worden
+// gesleept. Opbouw nagebouwd op een export uit Reeleezee (factuur 20260109);
+// alleen de digitale handtekening van Reeleezee zelf zit er niet in.
+const RLZ_BTW = {
+  hoog: { id: 'H', naam: 'NL, Hoog Tarief' },
+  laag: { id: 'L', naam: 'NL, Laag Tarief' },
+  nul: { id: 'N', naam: 'NL, Nul Tarief' },
+  verlegd: { id: 'V', naam: 'NL, Verlegd' },
+  vrij: { id: 'E', naam: 'NL, Vrijgesteld' },
+};
+const LANDLIJST = 'listID="ISO3166-1" listAgencyID="6" listAgencyName="United Nations Economic Commission for Europe" listName="Country" listVersionID="0.3" listURI="http://docs.oasis-open.org/ubl/os-UBL-2.0-update/cl/gc/default/CountryIdentificationCode-2.0.gc" listSchemeURI="urn:oasis:names:specification:ubl:codelist:gc:CountryIdentificationCode"';
+const rlzGetal = (n) => String(Number((Number(n) || 0).toFixed(2)));
+// "Meester J. van Dolderenstraat 23" → straat + huisnummer.
+export function straatEnNummer(adres) {
+  const regel = String(adres || '').split(/\r?\n/)[0].split(',')[0].trim();
+  const m = /^(.*?\D)\s*(\d+\s*[a-zA-Z]?(?:[-\s/]\s*\w+)?)$/.exec(regel);
+  return m ? { straat: m[1].trim(), nummer: m[2].replace(/\s+/g, ' ').trim() } : { straat: regel, nummer: '' };
+}
+function rlzAdres(a0, tag) {
+  const a = adresAangevuld(a0) || {};
+  const { straat, nummer } = straatEnNummer(a.adres);
+  return `<cac:${tag}>
+				${straat ? `<cbc:StreetName>${x(straat)}</cbc:StreetName>` : ''}
+				${nummer ? `<cbc:BuildingNumber>${x(nummer)}</cbc:BuildingNumber>` : ''}
+				${a.plaats ? `<cbc:CityName>${x(a.plaats)}</cbc:CityName>` : ''}
+				${a.postcode ? `<cbc:PostalZone>${x(a.postcode)}</cbc:PostalZone>` : ''}
+				<cac:Country>
+					<cbc:IdentificationCode ${LANDLIJST}>${landCode(a.land)}</cbc:IdentificationCode>
+				</cac:Country>
+			</cac:${tag}>`;
+}
+function rlzBtwCategorie(code, pct, metId) {
+  const b = RLZ_BTW[code] || RLZ_BTW.hoog;
+  return `<cac:TaxCategory>
+					${metId ? `<cbc:ID>${b.id}</cbc:ID>` : ''}
+					<cbc:Name>${x(b.naam)}</cbc:Name>
+					<cbc:Percent>${rlzGetal(pct)}</cbc:Percent>
+					<cac:TaxScheme>
+						<cbc:Name>BTW</cbc:Name>
+					</cac:TaxScheme>
+				</cac:TaxCategory>`;
+}
+
+export function maakReeleezeeXml({ f, klant, bedrijf, regels }) {
+  const teken = f.soort === 'credit' ? -1 : 1;
+  const t = berekenTotalen(regels);
+  const kvk = String(bedrijf.kvk || '').replace(/\D/g, '');
+  const datum = x(f.factuurdatum);
+  const regelsXml = regels
+    .map((r, i) => {
+      const code = BTW[r.btw_code] ? r.btw_code : 'hoog';
+      const pct = BTW[code].pct;
+      const bedrag = rond((Number(r.aantal) || 0) * (Number(r.prijs) || 0)) * teken;
+      const btw = rond((bedrag * pct) / 100);
+      return `<cac:InvoiceLine>
+		<cbc:ID>${i + 1}</cbc:ID>
+		<cbc:InvoicedQuantity unitCode="EA">${String(Number(((Number(r.aantal) || 0) * teken).toFixed(4)))}</cbc:InvoicedQuantity>
+		<cbc:LineExtensionAmount currencyID="EUR">${rlzGetal(bedrag)}</cbc:LineExtensionAmount>
+		<cbc:FreeOfChargeIndicator>false</cbc:FreeOfChargeIndicator>
+		<cac:TaxTotal>
+			<cbc:TaxAmount currencyID="EUR">${rlzGetal(btw)}</cbc:TaxAmount>
+			<cac:TaxSubtotal>
+				<cbc:TaxableAmount currencyID="EUR">${rlzGetal(bedrag)}</cbc:TaxableAmount>
+				<cbc:TaxAmount currencyID="EUR">${rlzGetal(btw)}</cbc:TaxAmount>
+				${rlzBtwCategorie(code, pct, true)}
+			</cac:TaxSubtotal>
+		</cac:TaxTotal>
+		<cac:Item>
+			<cbc:CatalogueIndicator>false</cbc:CatalogueIndicator>
+			<cbc:Name>${x(String(r.omschrijving || '').slice(0, 200))}</cbc:Name>
+		</cac:Item>
+		<cac:Price>
+			<cbc:PriceAmount currencyID="EUR">${rlzGetal(Number(r.prijs) || 0)}</cbc:PriceAmount>
+			<cbc:BaseQuantity unitCode="EA">1</cbc:BaseQuantity>
+		</cac:Price>
+	</cac:InvoiceLine>`;
+    })
+    .join('\n\t');
+  const btwXml = t.btwRegels
+    .map(
+      (b) => `<cac:TaxSubtotal>
+			<cbc:TaxableAmount currencyID="EUR">${rlzGetal(b.grondslag * teken)}</cbc:TaxableAmount>
+			<cbc:TaxAmount currencyID="EUR">${rlzGetal(b.btw * teken)}</cbc:TaxAmount>
+			${rlzBtwCategorie(b.code, b.pct, false)}
+		</cac:TaxSubtotal>`
+    )
+    .join('\n\t\t');
+  const contactKlant = klant.tav && !/crediteuren/i.test(klant.tav) ? klant.tav : '';
+  return `<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<doc:Invoice xmlns:doc="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2" xmlns:nl-cac="urn:digi-inkoop:ubl:2.0:NL:1.8:UBL-NL-CommonAggregateComponents-2" xmlns:nl-cbc="urn:digi-inkoop:ubl:2.0:NL:1.7:UBL-NL-CommonBasicComponents-2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<cbc:UBLVersionID>2.0</cbc:UBLVersionID>
+	<cbc:CustomizationID>1.9</cbc:CustomizationID>
+	<cbc:ProfileID>NL</cbc:ProfileID>
+	<cbc:ID>${x(f.nummer)}</cbc:ID>
+	<cbc:CopyIndicator>false</cbc:CopyIndicator>
+	<cbc:IssueDate>${datum}</cbc:IssueDate>
+	<cbc:InvoiceTypeCode listID="NL-1001" listAgencyID="88" listAgencyName="Logius Gegevensbeheer NL-Overheid" listName="FactuurSoort" listVersionID="1.7" listURI="http://www.nltaxonomie.nl/ubl/2.0/NL/1.7/cl/gc/InvoiceTypeCode.gc" listSchemeURI="urn:digi-inkoop:ubl:2.0:NL:1.7:gc:InvoiceTypeCode">D</cbc:InvoiceTypeCode>
+	${f.opmerking || f.uw_referentie ? `<cbc:Note>${x([f.uw_referentie ? `Uw referentie: ${f.uw_referentie}` : '', f.opmerking || ''].filter(Boolean).join(' – '))}</cbc:Note>` : ''}
+	<cbc:DocumentCurrencyCode listID="ISO 4217 Alpha" listAgencyID="6" listAgencyName="United Nations Economic Commission for Europe" listName="Currency" listVersionID="2001" listURI="http://docs.oasis-open.org/ubl/os-UBL-2.0-update/cl/gc/cefact/CurrencyCode-2.0.gc" listSchemeURI="urn:un:unece:uncefact:codelist:specification:54217">EUR</cbc:DocumentCurrencyCode>
+	<cac:InvoicePeriod>
+		<cbc:StartDate>${datum}</cbc:StartDate>
+		<cbc:EndDate>${datum}</cbc:EndDate>
+		<cbc:DescriptionCode listID="NL-1004" listAgencyID="88" listAgencyName="Logius Gegevensbeheer NL-Overheid" listName="FactuurPeriodDescriptionCode" listVersionID="1.7" listURI="http://www.nltaxonomie.nl/ubl/2.0/NL/1.7/cl/gc/InvoicePeriodDescriptionCode.gc" listSchemeURI="urn:digi-inkoop:ubl:2.0:NL:1.7:gc:InvoicePeriodDescriptionCode">I</cbc:DescriptionCode>
+	</cac:InvoicePeriod>
+	<cac:OrderReference>
+		<cbc:ID>${x(f.uw_referentie || f.nummer)}</cbc:ID>
+	</cac:OrderReference>
+	<cac:AccountingSupplierParty>
+		<cac:Party>
+			${kvk ? `<cac:PartyIdentification>
+				<cbc:ID schemeAgencyID="NL" schemeAgencyName="KvK">${kvk}</cbc:ID>
+			</cac:PartyIdentification>` : ''}
+			<cac:PartyName>
+				<cbc:Name>${x(bedrijf.naam)}</cbc:Name>
+			</cac:PartyName>
+			<cac:PhysicalLocation>
+			${rlzAdres(bedrijf, 'Address')}
+			</cac:PhysicalLocation>
+			${bedrijf.btw ? `<cac:PartyTaxScheme>
+				<cbc:CompanyID>${x(String(bedrijf.btw).replace(/\s/g, ''))}</cbc:CompanyID>
+				<cac:TaxScheme>
+					<cbc:ID>VAT</cbc:ID>
+				</cac:TaxScheme>
+			</cac:PartyTaxScheme>` : ''}
+			<cac:PartyLegalEntity>
+			${rlzAdres(bedrijf, 'RegistrationAddress')}
+			</cac:PartyLegalEntity>
+			<cac:Contact>
+				<cbc:Name>${x(bedrijf.naam)}</cbc:Name>
+				${bedrijf.telefoon ? `<cbc:Telephone>${x(bedrijf.telefoon)}</cbc:Telephone>` : ''}
+				${bedrijf.email ? `<cbc:ElectronicMail>${x(bedrijf.email)}</cbc:ElectronicMail>` : ''}
+			</cac:Contact>
+		</cac:Party>
+	</cac:AccountingSupplierParty>
+	<cac:AccountingCustomerParty>
+		<cac:Party>
+			<cac:PartyIdentification>
+				<cbc:ID schemeAgencyID="NL" schemeAgencyName="BTW">${x(String(klant.btw_nummer || '').replace(/\s/g, ''))}</cbc:ID>
+			</cac:PartyIdentification>
+			<cac:PartyName>
+				<cbc:Name>${x(klant.naam)}</cbc:Name>
+			</cac:PartyName>
+			${rlzAdres(klant, 'PostalAddress')}
+			<cac:PartyLegalEntity />
+			${contactKlant ? `<cac:Contact>
+				<cbc:Name>${x(contactKlant)}</cbc:Name>
+			</cac:Contact>` : ''}
+		</cac:Party>
+	</cac:AccountingCustomerParty>
+	<cac:Delivery>
+		<cbc:ActualDeliveryDate>${datum}</cbc:ActualDeliveryDate>
+	</cac:Delivery>
+	${bedrijf.iban ? `<cac:PaymentMeans>
+		<cbc:PaymentMeansCode listID="UN/ECE 4461" listAgencyID="6" listAgencyName="United Nations Economic Commission for Europe" listName="Payment Means" listVersionID="D03A" listURI="http://docs.oasis-open.org/ubl/os-UBL-2.0-update/cl/gc/default/PaymentMeansCode-2.0.gc" listSchemeURI="urn:oasis:names:specification:ubl:codelist:gc:PaymentMeansCode">42</cbc:PaymentMeansCode>
+		${f.vervaldatum ? `<cbc:PaymentDueDate>${x(f.vervaldatum)}</cbc:PaymentDueDate>` : ''}
+		<cac:PayeeFinancialAccount>
+			<cbc:ID>${x(String(bedrijf.iban).replace(/\s/g, ''))}</cbc:ID>
+		</cac:PayeeFinancialAccount>
+	</cac:PaymentMeans>` : ''}
+	<cac:TaxTotal>
+		<cbc:TaxAmount currencyID="EUR">${rlzGetal(t.btw * teken)}</cbc:TaxAmount>
+		${btwXml}
+	</cac:TaxTotal>
+	<cac:LegalMonetaryTotal>
+		<cbc:LineExtensionAmount currencyID="EUR">${rlzGetal(t.excl * teken)}</cbc:LineExtensionAmount>
+		<cbc:TaxExclusiveAmount currencyID="EUR">${rlzGetal(t.excl * teken)}</cbc:TaxExclusiveAmount>
+		<cbc:TaxInclusiveAmount currencyID="EUR">${rlzGetal(t.incl * teken)}</cbc:TaxInclusiveAmount>
+		<cbc:PayableAmount currencyID="EUR">${rlzGetal(t.incl * teken)}</cbc:PayableAmount>
+	</cac:LegalMonetaryTotal>
+	${regelsXml}
+</doc:Invoice>
+`.replace(/\n\s*\n/g, '\n');
+}

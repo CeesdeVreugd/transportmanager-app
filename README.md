@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 59 (59.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 60 (60.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V59.zip
-└── transportmanager-app-V59\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V60.zip
+└── transportmanager-app-V60\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,21 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## XML voor Reeleezee (V60)
+
+- Nieuw formaat `maakReeleezeeXml` (src/factuurdocument.js): exact de opbouw van
+  Reeleezee's eigen export (UBL 2.0, CustomizationID 1.9, ProfileID NL), nagebouwd
+  op Factuur_20260109.xml uit Reeleezee en daarmee vergeleken (identiek op de
+  digitale handtekening na); voldoet aan het UBL 2.0-schema.
+- Factuurkaart: knop **XML voor Reeleezee** (`/facturatie/:id/reeleezeexml`,
+  bestand `Factuur_<nummer>.xml`) naast **E-factuur (UBL)**.
+- XML-export per periode: keuze "Voor Reeleezee" (standaard) of "E-factuur UBL 2.1".
+- Straat en huisnummer apart (straatEnNummer), adres op één regel gesplitst.
+- KvK van de klant is niet meer verplicht bij definitief maken (alleen de
+  e-factuur heeft hem nodig; daarvoor staat een melding bij de factuur).
+- Btw-codes 21% (H, "NL, Hoog Tarief") komen uit de Reeleezee-export; 9%, 0%,
+  verlegd en vrijgesteld zijn afgeleid en nog niet in Reeleezee getest.
 
 ## XML (UBL) volledig volgens SI-UBL 2.0 (V59)
 

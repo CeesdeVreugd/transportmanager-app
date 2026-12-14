@@ -29,7 +29,7 @@ import { stuurPushNaarGebruiker } from './push.js';
 import { verstuurMailMetBijlagen, mailIngesteld, zakelijkeMailHtml } from './mail.js';
 import { TALEN, taalCode, tekst, datumT } from './talen.js';
 import { regieSoort, DOC_SOORTEN } from './ritten.js';
-import { maakFactuurPdf, maakFactuurUbl, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode } from './factuurdocument.js';
+import { maakFactuurPdf, maakFactuurUbl, maakReeleezeeXml, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
 import branding from './branding.js';
 
@@ -178,13 +178,22 @@ function klantVoorFactuur(f) {
 // in de vastgelegde klantgegevens ontbreken (KvK, btw, adres) worden aangevuld
 // met de huidige klantgegevens, zodat een later ingevuld KvK-nummer ook in de
 // XML van een bestaande factuur komt. Bedragen en regels blijven die van de factuur.
-function actueleUbl(f) {
-  if (!f || !f.nummer || !f.pdf_bestand) return f && f.ubl_bestand ? fs.readFileSync(bestandPadVoor(f.ubl_bestand)) : null;
+function klantAangevuld(f) {
   const vast = klantVoorFactuur(f) || {};
   const nu = db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id) || {};
   const klant = { ...vast };
   for (const k of ['kvk_nummer', 'btw_nummer', 'factuur_email', 'email', 'land']) if (!klant[k] && nu[k]) klant[k] = nu[k];
   if (!klant.adres && !klant.postcode && !klant.plaats) Object.assign(klant, { adres: nu.adres, postcode: nu.postcode, plaats: nu.plaats });
+  return klant;
+}
+// XML in de opbouw die Reeleezee zelf exporteert (V60): dit bestand kan in
+// Reeleezee bij Inkomsten → Facturen worden geïmporteerd.
+function reeleezeeXml(f) {
+  return Buffer.from(maakReeleezeeXml({ f, klant: klantAangevuld(f), bedrijf: bedrijf(), regels: haalRegels(f.id) }));
+}
+function actueleUbl(f) {
+  if (!f || !f.nummer || !f.pdf_bestand) return f && f.ubl_bestand ? fs.readFileSync(bestandPadVoor(f.ubl_bestand)) : null;
+  const klant = klantAangevuld(f);
   const creditVan = f.credit_van_id ? haalFactuur(f.credit_van_id) : null;
   const pdf = fs.readFileSync(bestandPadVoor(f.pdf_bestand));
   const xml = Buffer.from(maakFactuurUbl({ f, klant, bedrijf: bedrijf(), regels: haalRegels(f.id), pdf, creditVanNummer: creditVan?.nummer || null }));
@@ -204,7 +213,7 @@ function xmlWaarschuwing(f) {
   const nu = db.prepare('SELECT kvk_nummer, land FROM klanten WHERE id = ?').get(f.klant_id) || {};
   const kvk = String(vast.kvk_nummer || nu.kvk_nummer || '').replace(/\D/g, '');
   if (landCode(vast.land || nu.land) !== 'NL' || kvk) return '';
-  return `<div class="flash error" style="margin:10px 0 0">De XML mist het KvK-nummer van de klant. Reeleezee leest hem dan niet in (regel BR-NL-10). Vul het KvK-nummer in bij <a href="/planner/klanten/${e(f.klant_id)}">de klant</a> en download de XML daarna opnieuw.</div>`;
+  return `<div class="flash info" style="margin:10px 0 0">Let op: de e-factuur (UBL) mist het KvK-nummer van de klant; pakketten die e-facturen inlezen weigeren hem dan (regel BR-NL-10). De XML voor Reeleezee heeft dit niet nodig. Vul het KvK-nummer in bij <a href="/planner/klanten/${e(f.klant_id)}">de klant</a> en download de XML daarna opnieuw.</div>`;
 }
 
 // ---------------------------------------------------------------- bronnen → regels
@@ -636,7 +645,6 @@ function ontbrekendeGegevens(f, klant) {
   if (!klant || !klant.naam) mist.push('klant');
   if (klant && !splitsAdressen(klant.factuur_email || klant.email).length) mist.push('e-mailadres van de klant (Klanten → factuurgegevens)');
   if (klant && (!klant.adres || !klant.plaats || (!klant.postcode && (klant.land || 'NL') === 'NL'))) mist.push('adres van de klant (straat, postcode, plaats)');
-  if (klant && landCode(klant.land) === 'NL' && !String(klant.kvk_nummer || '').replace(/\D/g, '')) mist.push('KvK-nummer van de klant (verplicht in de XML, anders leest Reeleezee hem niet in)');
   if (klant && regels.some((r) => r.btw_code === 'verlegd') && !klant.btw_nummer) mist.push('btw-nummer van de klant (verplicht bij btw verlegd)');
   const zonderPrijs = regels.filter((r) => !Number(r.prijs) || !Number(r.aantal)).length;
   if (zonderPrijs) mist.push(`prijs of aantal bij ${zonderPrijs} regel(s) (nu € 0)`);
@@ -1037,7 +1045,8 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
       <button class="btn primary">Concept maken</button></form></details>
     <details class="uitklap-knop"><summary class="btn">${icoon('download')}XML exporteren</summary>
     <form method="get" action="/facturatie/xml-export" class="card form uitklap-paneel">
-      <p class="hint" style="margin:0">Alle definitieve facturen (en creditfacturen) met een factuurdatum in deze periode als XML (UBL) in één zip, om in Reeleezee in te lezen.</p>
+      <p class="hint" style="margin:0">Alle definitieve facturen (en creditfacturen) met een factuurdatum in deze periode als XML in één zip.</p>
+      <label class="f">Formaat<select name="formaat"><option value="reeleezee">Voor Reeleezee (importeren bij Inkomsten → Facturen)</option><option value="ubl">E-factuur UBL 2.1 (voor klanten)</option></select></label>
       <label class="f">Van<input type="date" name="van" value="${huidigeDatum().slice(0, 8)}01" required></label>
       <label class="f">Tot en met<input type="date" name="tot" value="${huidigeDatum()}" required></label>
       <button class="btn primary">${icoon('download')}Zip downloaden</button></form></details></div>`
@@ -1206,7 +1215,7 @@ function pagFactuur(f, gebruiker, url) {
   return `<div class="crumbs"><a href="/facturatie">Facturatie</a> / ${e(factuurTitel(f))}</div>
 <div class="pagehead"><div><h1>${e(factuurTitel(f))} ${statusBadge(f)}</h1>
   <p>${e(klant.naam || '')}${f.factuurdatum ? ` · ${datumNl(f.factuurdatum)}` : ''}${f.vervaldatum && f.soort === 'factuur' ? ` · vervalt ${datumNl(f.vervaldatum)}` : ''}${creditVan ? ` · credit op <a href="/facturatie/${e(creditVan.id)}">${e(creditVan.nummer)}</a>` : ''}</p></div>
-  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl" download>${icoon('download')}XML (UBL)</a>` : ''}</div></div>${f.ubl_bestand ? xmlWaarschuwing(f) : ''}
+  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.nummer ? `<a class="btn primary" href="/facturatie/${e(f.id)}/reeleezeexml" download title="Voor Reeleezee: Inkomsten → Facturen → importeren">${icoon('download')}XML voor Reeleezee</a>` : ''}${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl" download title="E-factuur (UBL 2.1 / SI-UBL 2.0) voor de klant">${icoon('download')}E-factuur (UBL)</a>` : ''}</div></div>${f.ubl_bestand ? xmlWaarschuwing(f) : ''}
 ${flash(url)}
 ${f.verzendfout && f.status === 'definitief' ? `<div class="flash error">Versturen mislukt: ${e(f.verzendfout)}</div>` : ''}
 ${f.nummer && ['verstuurd', 'betaald'].includes(f.status) && !f.reeleezee_op && splitsAdressen(inst('reeleezee_inbox')).length ? '<div class="flash info">Deze factuur is nog niet in de Reeleezee-inbox aangekomen. Gebruik "Naar Reeleezee sturen".</div>' : ''}
@@ -1502,11 +1511,12 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   if (pathname === '/facturatie/xml-export' && methode === 'GET') {
     const van = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('van') || '') ? url.searchParams.get('van') : '0000-01-01';
     const tot = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('tot') || '') ? url.searchParams.get('tot') : '9999-12-31';
-    const rijen = db.prepare('SELECT * FROM facturen WHERE nummer IS NOT NULL AND ubl_bestand IS NOT NULL AND factuurdatum BETWEEN ? AND ? ORDER BY nummer').all(van, tot);
+    const formaat = url.searchParams.get('formaat') === 'ubl' ? 'ubl' : 'reeleezee';
+    const rijen = db.prepare(`SELECT * FROM facturen WHERE nummer IS NOT NULL${formaat === 'ubl' ? ' AND ubl_bestand IS NOT NULL' : ''} AND factuurdatum BETWEEN ? AND ? ORDER BY nummer`).all(van, tot);
     const bestanden = [];
     for (const r of rijen) {
       try {
-        bestanden.push({ naam: `${r.nummer}.xml`, data: actueleUbl(r) });
+        bestanden.push(formaat === 'ubl' ? { naam: `${r.nummer}.xml`, data: actueleUbl(r) } : { naam: `Factuur_${r.nummer}.xml`, data: reeleezeeXml(r) });
       } catch {
         /* bestand ontbreekt: overslaan */
       }
@@ -1667,6 +1677,16 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       'X-Content-Type-Options': 'nosniff',
     });
     res.end(pdf);
+    return true;
+  }
+  if (actie === 'reeleezeexml' && methode === 'GET') {
+    if (!f.nummer) return terugNaar(hier, { fout: 'De Reeleezee-XML bestaat pas als de factuur definitief is.' }), true;
+    res.writeHead(200, {
+      'Content-Type': 'application/xml',
+      'Content-Disposition': `attachment; filename="Factuur_${f.nummer}.xml"`,
+      'Cache-Control': 'private, no-store',
+    });
+    res.end(reeleezeeXml(f));
     return true;
   }
   if (actie === 'ubl' && methode === 'GET') {
