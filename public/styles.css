@@ -1546,3 +1546,7 @@ table.urenregels td { vertical-align: middle; }
 .uurkaart-kop-tekst b { font-size: 18px; color: var(--basic); }
 .heropen-form { display: inline-flex; gap: 8px; flex-wrap: wrap; }
 .dag-heropen { display: flex; justify-content: flex-end; margin: -6px 0 12px; }
+table.sorteerbaar th[data-sorteer] { cursor: pointer; user-select: none; white-space: nowrap; }
+table.sorteerbaar th[data-sorteer]:hover { color: var(--basic); }
+table.sorteerbaar th[aria-sort="ascending"]::after { content: ' ▲'; font-size: .75em; }
+table.sorteerbaar th[aria-sort="descending"]::after { content: ' ▼'; font-size: .75em; }

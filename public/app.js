@@ -1703,3 +1703,36 @@ document.addEventListener('click', function (ev) {
   if (!tr || ev.target.closest('a, button, input, select, label')) return;
   location.href = tr.getAttribute('data-href');
 });
+
+// ---- Sorteerbare tabellen (V66) ----
+// <table class="sorteerbaar"> met <th data-sorteer="tekst|getal">; een cel mag
+// een data-waarde hebben (bijv. ISO-datum 2026-12-14 of een bedrag) om op te sorteren.
+document.addEventListener('click', function (ev) {
+  var th = ev.target.closest && ev.target.closest('table.sorteerbaar th[data-sorteer]');
+  if (!th) return;
+  var tabel = th.closest('table');
+  var tbody = tabel.tBodies[0];
+  if (!tbody) return;
+  var kolom = Array.prototype.indexOf.call(th.parentNode.children, th);
+  var oplopend = th.getAttribute('aria-sort') !== 'ascending';
+  tabel.querySelectorAll('th[data-sorteer]').forEach(function (h) { h.removeAttribute('aria-sort'); });
+  th.setAttribute('aria-sort', oplopend ? 'ascending' : 'descending');
+  var getal = th.getAttribute('data-sorteer') === 'getal';
+  var waarde = function (tr) {
+    var td = tr.children[kolom];
+    if (!td) return '';
+    var w = td.hasAttribute('data-waarde') ? td.getAttribute('data-waarde') : td.textContent.trim();
+    if (getal) {
+      var n = parseFloat(String(w).replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+      return isNaN(n) ? 0 : n;
+    }
+    return String(w).toLowerCase();
+  };
+  var rijen = Array.prototype.slice.call(tbody.rows);
+  rijen.sort(function (a, b) {
+    var x = waarde(a), y = waarde(b);
+    var r = getal ? x - y : x < y ? -1 : x > y ? 1 : 0;
+    return oplopend ? r : -r;
+  });
+  rijen.forEach(function (tr) { tbody.appendChild(tr); });
+});

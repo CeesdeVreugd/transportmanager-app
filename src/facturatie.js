@@ -1277,7 +1277,7 @@ function pagVrijgeven(gebruiker, url, h) {
     db
       .prepare(
         `SELECT o.id, o.klant_id, w.datum FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id
-         WHERE o.factuur_status = ? AND o.status = 'afgerond' AND o.rit_id IS NULL AND w.datum BETWEEN ? AND ?${kf.replace('klant_id', 'o.klant_id')} ORDER BY w.datum`
+         WHERE o.factuur_status = ? AND o.status = 'afgerond' AND o.rit_id IS NULL AND w.datum BETWEEN ? AND ?${kf.replace('klant_id', 'o.klant_id')} ORDER BY w.datum, o.start_tijd`
       )
       .all(status, van, tot, ...kp)
       .map((o) => {
@@ -1288,25 +1288,25 @@ function pagVrijgeven(gebruiker, url, h) {
 
   const ritTabel = (lijst, naam) =>
     lijst.length
-      ? `<div class="tablewrap"><table class="table"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th>Datum</th><th>Rit</th><th>Klant</th><th class="num">Bedrag</th></tr></thead><tbody>${lijst
+      ? `<div class="tablewrap"><table class="table sorteerbaar"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th data-sorteer="tekst" aria-sort="ascending">Datum</th><th data-sorteer="getal">Rit</th><th data-sorteer="tekst">Klant</th><th class="num" data-sorteer="getal">Bedrag</th></tr></thead><tbody>${lijst
           .map(
-            (r) => `<tr>${magSchrijven ? `<td class="chk"><input type="checkbox" name="${naam}" value="${e(r.id)}"></td>` : ''}<td>${datumNl(r.datum)}</td>
+            (r) => `<tr>${magSchrijven ? `<td class="chk"><input type="checkbox" name="${naam}" value="${e(r.id)}"></td>` : ''}<td data-waarde="${e(r.datum || '')} ${String(r.ritnummer || '').padStart(8, '0')}">${datumNl(r.datum)}</td>
           <td><a href="${r.soort === 'registratie' ? `/rit/${e(r.id)}` : `/planner/ritten/${e(r.id)}/bewerken`}">${e(r.ritnummer || '')} ${e(r.naam || [r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → '))}</a>${r.soort === 'registratie' ? ` <span class="muted small">${r.prijs_type === 'regie' ? 'regie' : 'vast'}</span>` : ''}</td>
           <td>${e(r.klant_naam || '—')}${!r.klant_id ? ' <span class="badge b-bad">geen klant</span>' : ''}</td>
-          <td class="num">${r.bedrag ? euro(r.bedrag) : '<span class="badge b-warn">geen prijs</span>'}</td></tr>`
+          <td class="num" data-waarde="${Number(r.bedrag) || 0}">${r.bedrag ? euro(r.bedrag) : '<span class="badge b-warn">geen prijs</span>'}</td></tr>`
           )
           .join('')}</tbody></table></div>`
       : '<div class="empty small">Geen ritten.</div>';
   const urenTabel = (lijst, naam) =>
     lijst.length
-      ? `<div class="tablewrap"><table class="table"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th>Datum</th><th>Chauffeur</th><th>Klant</th><th>Omschrijving</th><th>Tarief</th><th class="num">Uren / km</th><th class="num">Bedrag</th></tr></thead><tbody>${lijst
+      ? `<div class="tablewrap"><table class="table sorteerbaar"><thead><tr>${magSchrijven ? '<th class="chk"><input type="checkbox" data-alles></th>' : ''}<th data-sorteer="tekst" aria-sort="ascending">Datum</th><th data-sorteer="tekst">Chauffeur</th><th data-sorteer="tekst">Klant</th><th data-sorteer="tekst">Omschrijving</th><th data-sorteer="tekst">Tarief</th><th class="num" data-sorteer="getal">Uren / km</th><th class="num" data-sorteer="getal">Bedrag</th></tr></thead><tbody>${lijst
           .map(
-            (o) => `<tr>${magSchrijven ? `<td class="chk"><input type="checkbox" name="${naam}" value="${e(o.id)}"></td>` : ''}<td>${datumNl(o.datum)}</td>
+            (o) => `<tr>${magSchrijven ? `<td class="chk"><input type="checkbox" name="${naam}" value="${e(o.id)}"></td>` : ''}<td data-waarde="${e(o.datum || '')}">${datumNl(o.datum)}</td>
           <td>${e(o.chauffeur_naam || '')}</td><td>${e(o.klant_naam || '—')}${!o.klant_id ? ' <span class="badge b-bad">geen klant</span>' : ''}</td>
           <td>${e(o.omschrijving || '—')}</td>
           <td>${o.tariefNaam ? e(o.tariefNaam) : '<span class="badge b-warn" title="Leg bij Relaties → Tarieven een uurtarief voor deze klant vast">geen tarief</span>'}</td>
-          <td class="num">${String(r2(o.uren)).replace('.', ',')} u / ${Math.round(o.km || 0)} km</td>
-          <td class="num">${o.zonderPrijs ? '<span class="badge b-warn">prijs ontbreekt</span> ' : ''}${euro(o.bedrag)}</td></tr>`
+          <td class="num" data-waarde="${Number(o.uren) || 0}">${String(r2(o.uren)).replace('.', ',')} u / ${Math.round(o.km || 0)} km</td>
+          <td class="num" data-waarde="${Number(o.bedrag) || 0}">${o.zonderPrijs ? '<span class="badge b-warn">prijs ontbreekt</span> ' : ''}${euro(o.bedrag)}</td></tr>`
           )
           .join('')}</tbody></table></div>`
       : '<div class="empty small">Geen uren.</div>';
@@ -1324,7 +1324,6 @@ function pagVrijgeven(gebruiker, url, h) {
     </div></form>`;
   const terug = `<input type="hidden" name="terug" value="${e(url.pathname + url.search)}">`;
   return `<div class="pagehead"><div><h1>Vrijgeven voor facturatie</h1><p>Afgeronde ritten en uren die de administratie mag factureren. Uren op een klant (zonder rit) staan onder "Uren". Na vrijgeven staan ze bij Facturen → Klaar om te factureren, op één verzamelfactuur per klant.</p></div></div>
-${kan(gebruiker, 'facturatie', LEZEN) ? tabs('vrijgeven', gebruiker) : ''}
 ${kan(gebruiker, 'facturatie', LEZEN) ? tabs('vrijgeven', gebruiker) : ''}
 ${flash(url)}
 ${filterForm}
