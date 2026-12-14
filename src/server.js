@@ -19,7 +19,7 @@ import { berekenAfstandKm, routeBerekeningActief, plaatsBijCoordinaten } from '.
 import { leesMultipart } from './multipart.js';
 import { slaBestandOp, bestandPad, bestandBestaat, bestandTypeUitInhoud, UPLOAD_FOUT } from './opslag.js';
 import { emailNotificatiesActief, stuurKlantEmail } from './email.js';
-import { huidigeTijd, huidigeDatum, huidigeDagVanWeek, minutenTussen, addDagen, weekBereikVanDatum, maandBereikVanDatum } from './tijd.js';
+import { huidigeTijd, huidigeDatum, huidigeDagVanWeek, minutenTussen, addDagen, weekBereikVanDatum, maandBereikVanDatum, tijdNaarMinuten, opdrachtTijdlijn } from './tijd.js';
 import { pushVapidGeconfigureerd, vapidPublicKey, slaPushAbonnementOp, verwijderPushAbonnement, stuurPushNaarGebruiker } from './push.js';
 import { maakBackup, lijstBackups, backupBestandPad, startAutomatischeBackups, uploadBackupNaarOneDrive } from './backup.js';
 import { PdfDocument } from './pdf.js';
@@ -609,7 +609,9 @@ function haalOpenDagregel(opdrachtId) {
 // Alle opdrachten van een werkdag, elk met hun eigen stops en totalen erbij
 // (gebruikt voor weergave: live blok, dag-detail, correctieformulier).
 function haalOpdrachtenMetDetails(werkdagId) {
-  return haalOpdrachten(werkdagId).map((o) => {
+  const wd = db.prepare('SELECT datum FROM werkdagen WHERE id = ?').get(werkdagId);
+  return haalOpdrachten(werkdagId).map((o0) => {
+    const o = { ...o0, werkdag_datum: wd ? wd.datum : null };
     const dagregels = haalDagregelsVoorOpdracht(o.id);
     return { ...o, dagregels, totalen: berekenOpdrachtTotalen(o, dagregels) };
   });
@@ -628,8 +630,13 @@ function isPauzeActiviteit(activiteit) {
 function berekenOpdrachtTotalen(opdracht, dagregels) {
   const kmTotaal =
     opdracht && opdracht.start_km != null && opdracht.eind_km != null ? Math.max(0, opdracht.eind_km - opdracht.start_km) : null;
-  const diensttijdMinuten =
-    opdracht && opdracht.start_tijd ? minutenTussen(opdracht.start_tijd, opdracht.eind_tijd || huidigeTijd()) : 0;
+  let diensttijdMinuten = 0;
+  if (opdracht && opdracht.start_tijd) {
+    if (opdracht.eind_tijd) {
+      const tl = opdrachtTijdlijn(opdracht, dagregels);
+      diensttijdMinuten = tl.start != null && tl.eind != null ? Math.max(0, tl.eind - tl.start) : minutenTussen(opdracht.start_tijd, opdracht.eind_tijd);
+    } else diensttijdMinuten = minutenTussen(opdracht.start_tijd, huidigeTijd());
+  }
   let pauzeMinuten = 0;
   for (const d of dagregels) {
     if (isPauzeActiviteit(d.activiteit) && d.tijd_aankomst) {
@@ -974,6 +981,7 @@ function verzamelStopsUitFormulier(v) {
   const vertrekken = alleWaarden(v, 'stop_vertrek');
   const kms = alleWaarden(v, 'stop_km');
   const opdrachtIndexen = alleWaarden(v, 'stop_opdracht_index');
+  const dagen = alleWaarden(v, 'stop_dag');
   const aantal = Math.max(plaatsen.length, activiteiten.length, aankomsten.length, vertrekken.length, kms.length);
   const stops = [];
   for (let i = 0; i < aantal; i++) {
@@ -990,6 +998,7 @@ function verzamelStopsUitFormulier(v) {
       tijd_aankomst: aankomst || null,
       tijd_vertrek: vertrek || null,
       km_stand: km !== '' ? Number(km) : null,
+      dag: dagen[i] !== undefined && dagen[i] !== '' && Number.isInteger(Number(dagen[i])) ? Math.min(6, Math.max(0, Number(dagen[i]))) : null,
     });
   }
   return stops;
@@ -1010,6 +1019,7 @@ function verzamelOpdrachtenUitFormulier(v, { magTarief }) {
   const eindPlaatsen = alleWaarden(v, 'opdracht_eind_plaats');
   const eindKms = alleWaarden(v, 'opdracht_eind_km');
   const ritIds = alleWaarden(v, 'opdracht_rit_id');
+  const eindDagen = alleWaarden(v, 'opdracht_eind_dag');
   const alleStops = verzamelStopsUitFormulier(v);
 
   const opdrachten = [];
@@ -1025,6 +1035,7 @@ function verzamelOpdrachtenUitFormulier(v, { magTarief }) {
       eind_tijd: eindTijden[i] || null,
       eind_plaats: (eindPlaatsen[i] || '').trim() || null,
       eind_km: eindKms[i] !== undefined && eindKms[i] !== '' ? Number(eindKms[i]) : null,
+      eind_dag: eindDagen[i] !== undefined && eindDagen[i] !== '' && Number.isInteger(Number(eindDagen[i])) ? Math.min(6, Math.max(0, Number(eindDagen[i]))) : null,
       stops: alleStops.filter((s) => s.opdrachtIndex === i),
     });
   }
@@ -1035,9 +1046,9 @@ function vervangDagregelsVoorOpdracht(opdrachtId, werkdagId, stops) {
   db.prepare('DELETE FROM dagregels WHERE opdracht_id = ?').run(opdrachtId);
   stops.forEach((s, i) => {
     db.prepare(
-      `INSERT INTO dagregels (id, werkdag_id, opdracht_id, volgorde, plaats, activiteit, tijd_aankomst, tijd_vertrek, km_stand)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(nieuweId(), werkdagId, opdrachtId, i + 1, s.plaats, s.activiteit, s.tijd_aankomst, s.tijd_vertrek, s.km_stand);
+      `INSERT INTO dagregels (id, werkdag_id, opdracht_id, volgorde, plaats, activiteit, tijd_aankomst, tijd_vertrek, km_stand, dag)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(nieuweId(), werkdagId, opdrachtId, i + 1, s.plaats, s.activiteit, s.tijd_aankomst, s.tijd_vertrek, s.km_stand, s.dag ?? null);
   });
 }
 
@@ -1120,6 +1131,7 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
         o.rit_id || null
       );
     }
+    if (o.eind_dag !== undefined) db.prepare('UPDATE opdrachten SET eind_dag = ? WHERE id = ?').run(o.eind_tijd ? o.eind_dag : null, opdrachtId);
     vervangDagregelsVoorOpdracht(opdrachtId, werkdagId, o.stops);
   });
 

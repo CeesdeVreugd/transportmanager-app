@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 44 (44.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 45 (45.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V44.zip
-└── transportmanager-app-V44\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V45.zip
+└── transportmanager-app-V45\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,18 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Datum per stop, + bij kosten (V45)
+
+- Elke stop en het einde van een rit hebben een **datum** (dagregels.dag en
+  opdrachten.eind_dag: 0 = werkdag, 1 = dag erna …). In het overzicht staat
+  bij een latere dag bijv. "Aankomst 01:00 (wo 9 dec)". In Dag corrigeren
+  staat per stop en bij het einde een keuze **Datum** (begindag t/m +2
+  dagen). Die volgt vanzelf uit de volgorde van de tijden; pas je hem zelf
+  aan, dan blijft hij staan. Gaat de tijdlijn terug in de tijd, dan meldt het
+  formulier dat. Diensttijd wordt met deze datums berekend (ook > 24 uur).
+- Oude registraties zonder datum per stop: de datum volgt uit de volgorde.
+- **+**-knop in de kop van Kosten: opent meteen het boekformulier.
 
 ## Kosten ingeklapt (V44)
 

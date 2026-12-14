@@ -1,5 +1,6 @@
 import { escapeHtml, statusLabel } from './render.js';
 import { viewerAttr, viewerVoorNaam } from './viewers.js';
+import { opdrachtTijdlijn } from './tijd.js';
 import { huidigeTijd } from './tijd.js';
 
 function optie(waarde, label, geselecteerd) {
@@ -1349,9 +1350,34 @@ function activiteitType(activiteit) {
   if (a.includes('tank')) return 'tanken';
   return 'overig';
 }
+// Datum bij een stop/einde op een latere dag dan de werkdag (V45): "(wo 9 dec)".
+const KORTE_DAGEN = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
+const KORTE_MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+function dagLabel(datum, dag) {
+  if (!dag) return '';
+  if (!datum) return ` (+${dag} ${dag === 1 ? 'dag' : 'dagen'})`;
+  const d = new Date(`${datum}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + dag);
+  return ` (${KORTE_DAGEN[d.getUTCDay()]} ${d.getUTCDate()} ${KORTE_MAANDEN[d.getUTCMonth()]})`;
+}
+function dagOptiesHtml(datum, gekozen, max = 3) {
+  let h = '';
+  for (let i = 0; i < max; i++) {
+    let label = i === 0 ? 'Begindag' : `+${i} ${i === 1 ? 'dag' : 'dagen'}`;
+    if (datum) {
+      const d = new Date(`${datum}T12:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + i);
+      label = `${KORTE_DAGEN[d.getUTCDay()]} ${d.getUTCDate()} ${KORTE_MAANDEN[d.getUTCMonth()]}`;
+    }
+    h += `<option value="${i}"${i === gekozen ? ' selected' : ''}>${label}</option>`;
+  }
+  return h;
+}
 const kmFmt = (km) => (km != null && km !== '' ? `${Number(km).toLocaleString('nl-NL')} km` : '');
 
 function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actiePrefix = '' } = {}) {
+  const tl = opdrachtTijdlijn(opdracht, dagregels);
+  const datum = opdracht.werkdag_datum || null;
   const items = [];
   const startMeta = [opdracht.start_tijd ? `Vertrek ${escapeHtml(opdracht.start_tijd)}` : '', kmFmt(opdracht.start_km)].filter(Boolean).join(' · ');
   items.push(`<li class="stop stop-start">
@@ -1364,8 +1390,8 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
     const type = activiteitType(d.activiteit);
     const open = !d.tijd_vertrek && opdracht.status !== 'afgerond';
     const meta = [
-      d.tijd_aankomst ? `Aankomst ${escapeHtml(d.tijd_aankomst)}` : '',
-      d.tijd_vertrek ? `Vertrek ${escapeHtml(d.tijd_vertrek)}` : open ? '<b>nu hier</b>' : '',
+      d.tijd_aankomst ? `Aankomst ${escapeHtml(d.tijd_aankomst)}${dagLabel(datum, tl.stops[i] && tl.stops[i].aankomst != null ? Math.floor(tl.stops[i].aankomst / 1440) : 0)}` : '',
+      d.tijd_vertrek ? `Vertrek ${escapeHtml(d.tijd_vertrek)}${tl.stops[i] && tl.stops[i].vertrek != null && Math.floor(tl.stops[i].vertrek / 1440) !== Math.floor((tl.stops[i].aankomst ?? -1) / 1440) ? dagLabel(datum, Math.floor(tl.stops[i].vertrek / 1440)) : ''}` : open ? '<b>nu hier</b>' : '',
       kmFmt(d.km_stand),
     ]
       .filter(Boolean)
@@ -1381,7 +1407,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
     </li>`);
   });
   if (opdracht.status === 'afgerond') {
-    const eindMeta = [opdracht.eind_tijd ? `Aankomst ${escapeHtml(opdracht.eind_tijd)}${opdracht.start_tijd && opdracht.eind_tijd < opdracht.start_tijd ? ' (volgende dag)' : ''}` : '', kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
+    const eindMeta = [opdracht.eind_tijd ? `Aankomst ${escapeHtml(opdracht.eind_tijd)}${dagLabel(datum, tl.eindDag || 0)}` : '', kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
     items.push(`<li class="stop stop-eind klaar">
       <div class="stop-ico">${DAG_ICO.eind}</div>
       <div class="stop-inhoud"><div class="stop-label">Einde opdracht</div>
@@ -1399,7 +1425,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
 // hij hoort, zodat één plat formulier meerdere opdrachten met elk hun eigen
 // stops kan opslaan.
 const KRUIS_ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0) {
+function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0, { datum = null, dag = null } = {}) {
   const type = activiteitType(d.activiteit);
   return `<div class="dagform-stop stop-rij stop-${type}">
     <input type="hidden" name="stop_opdracht_index" value="${opdrachtIndex}" class="stop-opdracht-index">
@@ -1414,6 +1440,9 @@ function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0) {
       </label>
       <label class="v-activiteit">Activiteit
         <input type="text" name="stop_activiteit" list="activiteiten-lijst" value="${escapeHtml(d.activiteit || '')}" placeholder="Laden, lossen, pauze…">
+      </label>
+      <label class="v-dag">Datum
+        <select name="stop_dag" data-stop-dag>${dagOptiesHtml(datum, dag ?? 0)}</select>
       </label>
       <label class="v-tijd">Aankomst
         <input type="time" name="stop_aankomst" value="${escapeHtml(d.tijd_aankomst || '')}">
@@ -1431,16 +1460,16 @@ function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0) {
 // opdrachtIndex bepaalt welk opdracht-blok deze stops-lijst bijhoudt (zie
 // stopRijHtml hierboven). Klassen i.p.v. id's, want er kan meer dan één
 // stops-lijst op de pagina staan (één per opdracht-blok).
-function stopsEditorHtml(dagregels, opdrachtIndex = 0) {
-  const rijen = dagregels.map((d, i) => stopRijHtml(d, i + 1, opdrachtIndex)).join('');
+function stopsEditorHtml(dagregels, opdrachtIndex = 0, { datum = null, tijdlijn = null } = {}) {
+  const rijen = dagregels.map((d, i) => stopRijHtml(d, i + 1, opdrachtIndex, { datum, dag: tijdlijn && tijdlijn.stops[i] ? tijdlijn.stops[i].dag : d.dag })).join('');
   return `
     <div class="stops-lijst">${rijen}</div>
     <button type="button" class="btn sm block dagform-toevoegen stop-toevoegen-knop">+ Stop toevoegen</button>
-    <template class="stop-rij-sjabloon">${stopRijHtml({}, '', opdrachtIndex)}</template>`;
+    <template class="stop-rij-sjabloon">${stopRijHtml({}, '', opdrachtIndex, { datum })}</template>`;
 }
 
 // Begin- of eindpunt van een opdracht in het dagformulier (tijd, plaats, km).
-function dagformPuntHtml(soort, opdracht) {
+function dagformPuntHtml(soort, opdracht, { datum = null, eindDag = 0 } = {}) {
   const begin = soort === 'start';
   const p = begin ? 'opdracht_start' : 'opdracht_eind';
   return `<div class="dagform-punt dagform-punt-${soort}">
@@ -1455,11 +1484,8 @@ function dagformPuntHtml(soort, opdracht) {
         begin
           ? ''
           : `
-      <label class="v-dag">Eind op
-        <select name="opdracht_eind_dag" data-eind-dag>
-          <option value="0">Zelfde dag</option>
-          <option value="1"${opdracht.start_tijd && opdracht.eind_tijd && opdracht.eind_tijd < opdracht.start_tijd ? ' selected' : ''}>Volgende dag</option>
-        </select>
+      <label class="v-dag">Datum
+        <select name="opdracht_eind_dag" data-eind-dag>${dagOptiesHtml(datum, eindDag || 0)}</select>
       </label>`
       }
       <label class="v-km">Km-stand
@@ -1502,9 +1528,9 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
       ${dagformPuntHtml('start', opdracht)}
       <div class="dagform-stops">
         <div class="dagform-puntkop"><span class="dagform-ico">${DAG_ICO.overig}</span>Stops onderweg</div>
-        ${stopsEditorHtml(dagregels, index)}
+        ${stopsEditorHtml(dagregels, index, { datum: opdracht.werkdag_datum || null, tijdlijn: opdracht.start_tijd ? opdrachtTijdlijn(opdracht, dagregels) : null })}
       </div>
-      ${dagformPuntHtml('eind', opdracht)}
+      ${dagformPuntHtml('eind', opdracht, { datum: opdracht.werkdag_datum || null, eindDag: opdracht.eind_tijd ? opdrachtTijdlijn(opdracht, dagregels).eindDag : 0 })}
     </div>
   </section>`;
   }
@@ -1537,9 +1563,9 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
       ${dagformPuntHtml('start', opdracht)}
       <div class="dagform-stops">
         <div class="dagform-puntkop"><span class="dagform-ico">${DAG_ICO.overig}</span>Stops onderweg</div>
-        ${stopsEditorHtml(dagregels, index)}
+        ${stopsEditorHtml(dagregels, index, { datum: opdracht.werkdag_datum || null, tijdlijn: opdracht.start_tijd ? opdrachtTijdlijn(opdracht, dagregels) : null })}
       </div>
-      ${dagformPuntHtml('eind', opdracht)}
+      ${dagformPuntHtml('eind', opdracht, { datum: opdracht.werkdag_datum || null, eindDag: opdracht.eind_tijd ? opdrachtTijdlijn(opdracht, dagregels).eindDag : 0 })}
     </div>
   </section>`;
 }
@@ -1614,7 +1640,10 @@ function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = 
   return `<details class="opdracht-samenvatting"${open ? ' open' : ''}>
     <summary>
       <div class="os-titel">${opdracht.rit_nummer ? `Rit ${escapeHtml(String(opdracht.rit_nummer))} · ` : ''}${escapeHtml(opdracht.klant_naam || 'Geen opdrachtgever')}</div>
-      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${escapeHtml(opdracht.eind_tijd || '—')}${opdracht.start_tijd && opdracht.eind_tijd && opdracht.eind_tijd < opdracht.start_tijd ? ' (+1 dag)' : ''} · ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '— km'} · ${formatMinuten(totalen.nettoMinuten)} netto · ${dagregels.length} ${dagregels.length === 1 ? 'stop' : 'stops'}</div>
+      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${escapeHtml(opdracht.eind_tijd || '—')}${(() => {
+        const ed = opdracht.eind_tijd ? opdrachtTijdlijn(opdracht, dagregels).eindDag : 0;
+        return ed ? ` (+${ed} ${ed === 1 ? 'dag' : 'dagen'})` : '';
+      })()} · ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '— km'} · ${formatMinuten(totalen.nettoMinuten)} netto · ${dagregels.length} ${dagregels.length === 1 ? 'stop' : 'stops'}</div>
     </summary>
     ${dagOverzichtHtml(opdracht, dagregels, { bewerkbaar, actiePrefix })}
   </details>`;

@@ -421,6 +421,9 @@ function voegKolomToeIndienNodig(tabel, kolom, definitie) {
 }
 
 voegKolomToeIndienNodig('voertuigen', 'kostprijs_per_km', 'REAL NOT NULL DEFAULT 0');
+// V45: op welke dag (0 = de werkdag, 1 = de dag erna, …) een stop of het einde valt.
+voegKolomToeIndienNodig('dagregels', 'dag', 'INTEGER');
+voegKolomToeIndienNodig('opdrachten', 'eind_dag', 'INTEGER');
 voegKolomToeIndienNodig('ritten', 'afstand_km', 'REAL');
 voegKolomToeIndienNodig('ritten', 'tolkosten', 'REAL NOT NULL DEFAULT 0');
 voegKolomToeIndienNodig('ritten', 'kostprijs', 'REAL NOT NULL DEFAULT 0');

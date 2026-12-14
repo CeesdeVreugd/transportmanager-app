@@ -1458,7 +1458,9 @@ table.xls col.xls-rijnr { width: 44px; }
 
 /* Eind op volgende dag (V43) */
 .dagform-punt-eind .dv-punt > .v-tijd, .dagform-punt-eind .dv-punt > .v-dag { grid-column: span 1; }
-@media (max-width: 600px) { .dagform-punt-eind .dv-punt > .v-dag { grid-column: span 1; } }
+.dv-stop > .v-dag, .dv-stop > .v-tijd { grid-column: span 1; }
+.dv-stop > .v-km { grid-column: span 3; }
+@media (max-width: 600px) { .dagform-punt-eind .dv-punt > .v-dag, .dv-stop > .v-dag { grid-column: 1 / -1; } .dv-stop > .v-tijd { grid-column: span 1; } }
 
 /* Kosten op een rit: standaard ingeklapt (V44) */
 details.kosten-kaart > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
@@ -1466,3 +1468,7 @@ details.kosten-kaart > summary::-webkit-details-marker { display: none; }
 details.kosten-kaart > summary h2::after { content: '▸'; margin-left: 8px; color: var(--muted); font-size: .8em; display: inline-block; transition: transform .15s; }
 details.kosten-kaart[open] > summary h2::after { transform: rotate(90deg); }
 details.kosten-kaart[open] > summary { margin-bottom: 12px; }
+.kosten-kopr { display: inline-flex; align-items: center; gap: 10px; }
+.kosten-plus { width: 34px; height: 34px; padding: 0; justify-content: center; border-radius: 10px; }
+.kosten-plus svg { width: 18px; height: 18px; margin: 0; }
+details[data-kosten-boeken] > summary svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }

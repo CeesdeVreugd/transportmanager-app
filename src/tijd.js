@@ -94,3 +94,31 @@ export default {
   weekBereikVanDatum,
   maandBereikVanDatum,
 };
+
+// Tijdlijn van een opdracht over meerdere dagen (V45). Elke stop en het einde
+// hebben een dag (0 = werkdag, 1 = dag erna …). Is die niet opgeslagen, dan
+// volgt hij uit de volgorde: een tijd die "terug" gaat is de volgende dag.
+// Geeft per stop { dag, aankomst, vertrek } in minuten vanaf 00:00 van de werkdag, en het einde.
+export function opdrachtTijdlijn(opdracht, dagregels) {
+  const t = (x) => tijdNaarMinuten(x);
+  const start = t(opdracht && opdracht.start_tijd);
+  let vorige = start;
+  const naVolgorde = (m) => (vorige == null ? m : vorige + ((m - (vorige % 1440) + 1440) % 1440));
+  const stops = (dagregels || []).map((d) => {
+    const a = t(d.tijd_aankomst);
+    const v = t(d.tijd_vertrek);
+    let aankomst = null;
+    if (a != null) aankomst = d.dag != null ? d.dag * 1440 + a : naVolgorde(a);
+    if (aankomst != null) vorige = aankomst;
+    let vertrek = null;
+    if (v != null) vertrek = aankomst != null ? aankomst + ((v - a + 1440) % 1440) : naVolgorde(v);
+    if (vertrek != null) vorige = vertrek;
+    const anker = aankomst ?? vertrek;
+    return { dag: anker != null ? Math.floor(anker / 1440) : d.dag ?? null, aankomst, vertrek };
+  });
+  const e = t(opdracht && opdracht.eind_tijd);
+  let eind = null;
+  if (e != null) eind = opdracht.eind_dag != null ? opdracht.eind_dag * 1440 + e : naVolgorde(e);
+  return { start, stops, eind, eindDag: eind != null ? Math.floor(eind / 1440) : null };
+}
+

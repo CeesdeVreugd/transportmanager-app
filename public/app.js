@@ -1515,33 +1515,72 @@ document.addEventListener('click', async (e) => {
   });
 })();
 
-// ---- Eind op volgende dag (V43): rit over middernacht in Dag corrigeren ----
-// Ligt de eindtijd vóór de begintijd, dan staat "Eind op" vanzelf op
-// "Volgende dag". Kies je toch "Zelfde dag", dan meldt het formulier dat.
+// ---- Datum per stop en einde (V45): rit over middernacht in Dag corrigeren ----
+// De datum van elke stop en van het einde volgt vanzelf uit de volgorde van de
+// tijden (een tijd die "terug" gaat is de volgende dag). Pas je een datum zelf
+// aan, dan blijft die staan. Gaat de tijdlijn terug in de tijd, dan meldt het
+// formulier dat bij die datum.
 (function () {
-  function blok(el) { return el.closest('.opdracht-blok') || el.closest('.dagform-opdracht'); }
-  function controleer(b, auto) {
+  var DAGEN = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
+  var MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+  function min(t) { if (!t) return null; var p = t.split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+  function blokVan(el) { return el.closest('.opdracht-blok') || el.closest('.dagform-opdracht'); }
+  function bereken(b, auto) {
     if (!b) return;
-    var start = b.querySelector('[name="opdracht_start_tijd"]');
-    var eind = b.querySelector('[name="opdracht_eind_tijd"]');
-    var dag = b.querySelector('[data-eind-dag]');
-    if (!start || !eind || !dag) return;
-    if (auto && start.value && eind.value) dag.value = eind.value < start.value ? '1' : '0';
-    var fout = '';
-    if (start.value && eind.value) {
-      if (dag.value === '0' && eind.value < start.value) fout = 'De eindtijd ligt vóór de begintijd. Kies bij "Eind op" voor "Volgende dag".';
-      if (dag.value === '1' && eind.value >= start.value) fout = 'Langer dan 24 uur achter elkaar kan niet. Kies "Zelfde dag" of pas de tijden aan.';
-    }
-    eind.setCustomValidity(fout);
-    dag.setCustomValidity(fout);
+    var start = min((b.querySelector('[name="opdracht_start_tijd"]') || {}).value);
+    var vorige = start;
+    var punten = [];
+    b.querySelectorAll('.stop-rij').forEach(function (r) {
+      if (r.closest('template')) return;
+      punten.push({ sel: r.querySelector('[data-stop-dag]'), t: min((r.querySelector('[name="stop_aankomst"]') || {}).value), t2: min((r.querySelector('[name="stop_vertrek"]') || {}).value) });
+    });
+    punten.push({ sel: b.querySelector('[data-eind-dag]'), t: min((b.querySelector('[name="opdracht_eind_tijd"]') || {}).value) });
+    punten.forEach(function (p) {
+      if (!p.sel) return;
+      var t = p.t != null ? p.t : p.t2;
+      var fout = '';
+      if (t != null && vorige != null) {
+        if (auto && !p.sel.dataset.handmatig) {
+          var abs = vorige + ((t - (vorige % 1440) + 1440) % 1440);
+          var dag = Math.min(p.sel.options.length - 1, Math.floor(abs / 1440));
+          p.sel.value = String(dag);
+        }
+        var eigen = Number(p.sel.value) * 1440 + t;
+        if (eigen < vorige) fout = 'Deze tijd ligt vóór de vorige. Kies een latere datum.';
+        else if (eigen - vorige >= 1440) fout = 'Meer dan 24 uur na de vorige tijd. Klopt de datum?';
+        vorige = eigen;
+        if (p.t != null && p.t2 != null) vorige = eigen + ((p.t2 - p.t + 1440) % 1440);
+      }
+      p.sel.setCustomValidity(fout === 'Meer dan 24 uur na de vorige tijd. Klopt de datum?' ? '' : fout);
+      p.sel.title = fout;
+    });
+  }
+  function labels(form) {
+    var d = form && form.querySelector('input[name="datum"]');
+    if (!d || !d.value) return;
+    form.querySelectorAll('[data-stop-dag], [data-eind-dag]').forEach(function (sel) {
+      Array.prototype.forEach.call(sel.options, function (o) {
+        var x = new Date(d.value + 'T12:00:00Z');
+        x.setUTCDate(x.getUTCDate() + Number(o.value));
+        o.textContent = DAGEN[x.getUTCDay()] + ' ' + x.getUTCDate() + ' ' + MAANDEN[x.getUTCMonth()];
+      });
+    });
   }
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     if (!t || !t.name) return;
-    if (t.name === 'opdracht_start_tijd' || t.name === 'opdracht_eind_tijd') controleer(blok(t), true);
-    else if (t.hasAttribute && t.hasAttribute('data-eind-dag')) controleer(blok(t), false);
+    if (t.name === 'datum') return labels(t.form);
+    if (t.hasAttribute('data-stop-dag') || t.hasAttribute('data-eind-dag')) {
+      t.dataset.handmatig = '1';
+      return bereken(blokVan(t), false);
+    }
+    if (/^(opdracht_start_tijd|opdracht_eind_tijd|stop_aankomst|stop_vertrek)$/.test(t.name)) bereken(blokVan(t), true);
   });
-  document.querySelectorAll('[data-eind-dag]').forEach(function (d) { controleer(blok(d), false); });
+  // Nieuwe stop toegevoegd: labels en datum bijwerken.
+  document.addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('.stop-toevoegen-knop')) setTimeout(function () { var f = ev.target.closest('form'); labels(f); bereken(blokVan(ev.target), true); }, 0);
+  });
+  document.querySelectorAll('form.dagform').forEach(function (f) { labels(f); f.querySelectorAll('.opdracht-blok, .dagform-opdracht').forEach(function (b) { bereken(b, false); }); });
 })();
 
 // Kosten op een rit (V44): ingeklapt, maar open als je via #kosten komt.
@@ -1551,3 +1590,19 @@ document.addEventListener('click', async (e) => {
     if (k && k.tagName === 'DETAILS') k.open = true;
   }
 })();
+
+// "+" bij Kosten (V45): kaart én boekformulier openen, cursor in Bedrag.
+document.addEventListener('click', function (ev) {
+  var knop = ev.target.closest && ev.target.closest('[data-kosten-plus]');
+  if (!knop) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  var kaart = document.getElementById('kosten');
+  if (kaart) kaart.open = true;
+  var boeken = kaart && kaart.querySelector('[data-kosten-boeken]');
+  if (boeken) {
+    boeken.open = true;
+    var bedrag = boeken.querySelector('[name="bedrag"]');
+    if (bedrag) setTimeout(function () { bedrag.focus(); bedrag.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 50);
+  }
+});
