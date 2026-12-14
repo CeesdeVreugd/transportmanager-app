@@ -1483,3 +1483,6 @@ details[data-kosten-boeken] > summary svg { width: 16px; height: 16px; vertical-
 .stoplijst .dagwissel { list-style: none; margin: 6px 0; padding: 7px 14px; background: var(--basic); color: #fff; border-radius: 10px; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
 .stoplijst .dagwissel::before, .stoplijst .dagwissel::after { display: none !important; }
 .stoplijst .dagwissel span::before { content: '☾ '; font-weight: 400; }
+.stoplijst .dagwissel a { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #fff; text-decoration: none; }
+.stoplijst .dagwissel a b { font-weight: 600; white-space: nowrap; background: rgba(255,255,255,.16); padding: 3px 10px; border-radius: 8px; }
+.stoplijst .dagwissel a:hover b { background: rgba(255,255,255,.28); }

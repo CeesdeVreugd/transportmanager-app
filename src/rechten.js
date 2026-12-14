@@ -111,6 +111,8 @@ export function vereisteVoorPad(pathname, methode) {
   let module = null;
   // Ritten (vanaf V14): chauffeurs, directie en administratie — de route controleert zelf.
   if (pathname === '/rit' || pathname.startsWith('/rit/')) return { module: null, niveau: LEZEN, eigenControle: true };
+  // Doorklik van de blauwe dagbalk (V49): de route controleert zelf.
+  if (pathname === '/dag/wissel') return { module: null, niveau: LEZEN, eigenControle: true };
   if (pathname.startsWith('/chauffeur')) module = 'mijnwerk';
   else if (pathname.startsWith('/beheer') || pathname.startsWith('/planner/backups')) module = 'beheer';
   else if (/^\/planner\/(voertuigen|incidenten)(\/|$)/.test(pathname)) module = 'wagenpark';

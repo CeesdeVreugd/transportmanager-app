@@ -2147,6 +2147,20 @@ const server = http.createServer(async (req, res) => {
 
     // ---- Facturatie (zie src/facturatie.js) ----
     if (await behandelFacturatie(req, res, url, gebruiker, { leesFormulier, stuurHtml, stuurJson, redirect, layout, opdrachtFactuurInfo, ritSegmenten, herberekenRit })) return;
+    // Blauwe dagbalk (V49): naar de vorige/volgende dag van hetzelfde deel/rit.
+    if (pathname === '/dag/wissel' && methode === 'GET') {
+      const o = db.prepare('SELECT o.id, o.rit_id, w.chauffeur_id, w.datum FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.id = ?').get(String(url.searchParams.get('opdracht') || ''));
+      const eigen = o && o.chauffeur_id === gebruiker.id;
+      const kantoor = kan(gebruiker, 'chauffeurs', LEZEN);
+      if (!o || (!eigen && !kantoor)) return stuurHtml(res, 404, 'Dag niet gevonden.');
+      const plus = url.searchParams.get('richting') === 'vorige' ? -1 : 1;
+      const doelDatum = addDagen(o.datum, plus);
+      const wd =
+        (o.rit_id && db.prepare('SELECT w.id FROM werkdagen w JOIN opdrachten x ON x.werkdag_id = w.id WHERE w.chauffeur_id = ? AND w.datum = ? AND x.rit_id = ? LIMIT 1').get(o.chauffeur_id, doelDatum, o.rit_id)) ||
+        db.prepare('SELECT id FROM werkdagen WHERE chauffeur_id = ? AND datum = ? ORDER BY aangemaakt_op LIMIT 1').get(o.chauffeur_id, doelDatum);
+      if (!wd) return redirect(res, kantoor && !eigen ? `/planner/chauffeurs/${o.chauffeur_id}/uren` : '/chauffeur/uren');
+      return redirect(res, kantoor ? `/planner/chauffeurs/${o.chauffeur_id}/uren/${wd.id}` : `/chauffeur/uren/${wd.id}`);
+    }
     // ---- Viewers: PDF, Excel/CSV, Word, e-mail, afbeelding (zie src/viewers.js) ----
     if (await behandelViewers(req, res, url, gebruiker, { stuurHtml })) return;
     // ---- Adres zoeken (Google Maps / OpenRouteService), zie src/adres.js ----

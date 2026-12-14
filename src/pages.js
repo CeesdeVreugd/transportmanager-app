@@ -1369,9 +1369,12 @@ function langeDag(datum, plus = 0) {
   return `${LANGE_DAGEN[d.getUTCDay()]} ${d.getUTCDate()} ${LANGE_MAANDEN[d.getUTCMonth()]}`;
 }
 // Blauwe balk tussen twee dagen in het verloop (V47).
-function dagwisselHtml(tekst) {
+function dagwisselHtml(tekst, link = '') {
   const t = String(tekst);
-  return `<li class="dagwissel" role="separator"><span>${escapeHtml(t.charAt(0).toUpperCase() + t.slice(1))}</span></li>`;
+  const label = escapeHtml(t.charAt(0).toUpperCase() + t.slice(1));
+  return link
+    ? `<li class="dagwissel"><a href="${escapeHtml(link)}"><span>${label}</span><b>Naar deze dag →</b></a></li>`
+    : `<li class="dagwissel" role="separator"><span>${label}</span></li>`;
 }
 function dagOptiesHtml(datum, gekozen, max = 3) {
   let h = '';
@@ -1392,7 +1395,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
   const tl = opdrachtTijdlijn(opdracht, dagregels);
   const datum = opdracht.werkdag_datum || null;
   const items = [];
-  if (opdracht.start_tijd === '00:00' && opdracht.rit_id && datum) items.push(dagwisselHtml(`00:00 · vervolg van ${langeDag(datum, -1)}`));
+  if (opdracht.start_tijd === '00:00' && opdracht.rit_id && datum && opdracht.id) items.push(dagwisselHtml(`00:00 · vervolg van ${langeDag(datum, -1)}`, `/dag/wissel?opdracht=${encodeURIComponent(opdracht.id)}&richting=vorige`));
   const startMeta = [opdracht.start_tijd ? `Vertrek ${escapeHtml(opdracht.start_tijd)}` : '', kmFmt(opdracht.start_km)].filter(Boolean).join(' · ');
   items.push(`<li class="stop stop-start">
     <div class="stop-ico">${DAG_ICO.start}</div>
@@ -1435,7 +1438,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
         <div class="stop-titel">${escapeHtml(opdracht.eind_plaats || 'Eindplaats')}</div>
         ${eindMeta ? `<div class="stop-meta">${eindMeta}</div>` : ''}</div>
     </li>`);
-    if (tl.eind === 1440) items.push(dagwisselHtml(`Verder op ${langeDag(datum, 1)}`));
+    if (tl.eind === 1440) items.push(dagwisselHtml(`Verder op ${langeDag(datum, 1)}`, opdracht.id ? `/dag/wissel?opdracht=${encodeURIComponent(opdracht.id)}&richting=volgende` : ''));
   }
   return `<ol class="stoplijst dagstops">${items.join('')}</ol>`;
 }

@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V48: dag verwijderen bovenaan de dag"
+set "OMSCHRIJVING=Transport Manager V49: doorklik op de blauwe dagbalk naar de andere dag"
 
 echo.
 echo ============================================
