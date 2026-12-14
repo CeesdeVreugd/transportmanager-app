@@ -11,6 +11,7 @@ import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
 import { behandelRitten, ritOpbrengst } from './ritten.js';
 import { behandelAdres } from './adres.js';
 import { behandelViewers, registreerBron } from './viewers.js';
+import { rijtijdStatus } from './rijtijden.js';
 import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw, adresAangevuld } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
@@ -527,12 +528,15 @@ function vandaagIso() {
 function haalWerkdagVanVandaag(chauffeurId) {
   // Een rit die na middernacht doorloopt, hoort nog bij de dag van gisteren:
   // zolang daar een deel open staat, is dat de lopende dag.
+  // V42: ook een dag van eerder die nog een open deel heeft (vergeten te
+  // stoppen), zodat de chauffeur dat ziet en kan stoppen - en niet ongemerkt
+  // op een tweede rit begint.
   const doorlopend = db
     .prepare(
-      `SELECT w.* FROM werkdagen w WHERE w.chauffeur_id = ? AND w.datum = ? AND w.status = 'bezig'
-       AND EXISTS (SELECT 1 FROM opdrachten o WHERE o.werkdag_id = w.id AND o.status = 'bezig') ORDER BY w.aangemaakt_op DESC LIMIT 1`
+      `SELECT w.* FROM werkdagen w WHERE w.chauffeur_id = ? AND w.datum < ?
+       AND EXISTS (SELECT 1 FROM opdrachten o WHERE o.werkdag_id = w.id AND o.status = 'bezig') ORDER BY w.datum DESC, w.aangemaakt_op DESC LIMIT 1`
     )
-    .get(chauffeurId, addDagen(vandaagIso(), -1));
+    .get(chauffeurId, vandaagIso());
   if (doorlopend) return doorlopend;
   return db
     .prepare('SELECT * FROM werkdagen WHERE chauffeur_id = ? AND datum = ? ORDER BY aangemaakt_op DESC LIMIT 1')
@@ -743,6 +747,22 @@ function rijdtNuOpRit(ritId) {
   );
 }
 
+// Van wie is een rit die onderweg is (V42)? De chauffeur op de rit, of anders
+// de chauffeur van het laatste deel. Zolang de rit niet is afgerond kan geen
+// andere chauffeur hem kiezen (tenzij kantoor hem vrijgeeft).
+function ritEigenaar(rit) {
+  if (!rit || rit.status !== 'onderweg') return null;
+  if (rit.chauffeur_id) return db.prepare('SELECT id, naam FROM gebruikers WHERE id = ?').get(rit.chauffeur_id) || null;
+  return (
+    db
+      .prepare(
+        `SELECT g.id, g.naam FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id JOIN gebruikers g ON g.id = w.chauffeur_id
+         WHERE o.rit_id = ? ORDER BY w.datum DESC, o.start_tijd DESC LIMIT 1`
+      )
+      .get(rit.id) || null
+  );
+}
+
 function startbareRitten(chauffeurId, { alles = false } = {}) {
   return db
     .prepare(
@@ -751,13 +771,23 @@ function startbareRitten(chauffeurId, { alles = false } = {}) {
               (SELECT COUNT(*) FROM rit_documenten d WHERE d.rit_id = r.id) AS documenten,
               (SELECT MAX(w.datum) FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.rit_id = r.id AND w.chauffeur_id = ?) AS mijn_laatste,
               (SELECT g2.naam FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id JOIN gebruikers g2 ON g2.id = w.chauffeur_id
-                 WHERE o.rit_id = r.id AND o.status = 'bezig' LIMIT 1) AS rijdt_nu
+                 WHERE o.rit_id = r.id AND o.status = 'bezig' LIMIT 1) AS rijdt_nu,
+              CASE WHEN r.status = 'onderweg' THEN COALESCE(r.chauffeur_id,
+                (SELECT w.chauffeur_id FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.rit_id = r.id ORDER BY w.datum DESC, o.start_tijd DESC LIMIT 1)) END AS eigenaar_id
        FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id LEFT JOIN gebruikers gc ON gc.id = r.chauffeur_id
        WHERE r.soort IN ('registratie', 'planning') AND r.status IN ('gepland', 'onderweg') AND r.factuur_id IS NULL
          AND (? = 1 OR r.chauffeur_id IS NULL OR r.chauffeur_id = ?)
        ORDER BY (mijn_laatste IS NULL), mijn_laatste DESC, r.ritnummer DESC`
     )
-    .all(chauffeurId, alles ? 1 : 0, chauffeurId);
+    .all(chauffeurId, alles ? 1 : 0, chauffeurId)
+    .map((r) => {
+      // Onderweg met een andere chauffeur: zichtbaar, maar niet te kiezen.
+      if (!r.rijdt_nu && r.eigenaar_id && r.eigenaar_id !== chauffeurId) {
+        const g = db.prepare('SELECT naam FROM gebruikers WHERE id = ?').get(r.eigenaar_id);
+        return { ...r, bezet_door: g ? g.naam : 'een andere chauffeur' };
+      }
+      return r;
+    });
 }
 function aantalRittenAndereChauffeur(chauffeurId) {
   return db
@@ -3520,7 +3550,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Mijn dag',
             actief: 'dashboard',
             gebruiker,
-            inhoud: pagChauffeurDashboard({
+            inhoud: rijtijdBannerHtml(werkdag, opdrachtenVandaag) + pagChauffeurDashboard({
               begroeting,
               datumVandaag,
               werkdag,
@@ -3706,8 +3736,9 @@ const server = http.createServer(async (req, res) => {
           vergrendeld: 'Deze dag is al gefactureerd en kan niet meer worden gewijzigd. Vraag kantoor om het aan te passen.',
           rit: 'Deze rit kan niet (meer) gestart worden. Kies een andere rit.',
           bezet: `${url.searchParams.get('wie') || 'Een andere chauffeur'} rijdt nu al op deze rit. Er kan maar één chauffeur tegelijk op een rit rijden.`,
+          onderweg: `Deze rit is onderweg met ${url.searchParams.get('wie') || 'een andere chauffeur'}. Zolang hij niet is afgerond, kan alleen die chauffeur verder. Moet je hem overnemen? Vraag kantoor om de rit vrij te geven.`,
           km: 'Vul een geldige kilometerstand in (bij het stoppen niet lager dan bij het starten).',
-          bezig: 'Je bent nog met een rit bezig. Stop die eerst.',
+          bezig: `Je rijdt nog op ${url.searchParams.get('wie') || 'een andere rit'}. Je kunt maar op één rit tegelijk rijden: stop die eerst.`,
         };
         return stuurHtml(
           res,
@@ -3716,7 +3747,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Ritregistratie',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: pagUrenregistratie({ ritten: rittenKeuze(),
+            inhoud: rijtijdBannerHtml(werkdag, opdrachten) + pagUrenregistratie({ ritten: rittenKeuze(),
               vandaagWerkdag: werkdag,
               vandaagOpdrachten: opdrachten,
               vandaagTotalen: totalen,
@@ -3847,6 +3878,8 @@ const server = http.createServer(async (req, res) => {
         // Maar één chauffeur tegelijk op een rit (V41).
         const rijdtAl = rijdtNuOpRit(rit.id);
         if (rijdtAl && rijdtAl.chauffeur_id !== gebruiker.id) return redirect(res, `/chauffeur/uren?fout=bezet&wie=${encodeURIComponent(rijdtAl.naam || 'een andere chauffeur')}`);
+        const eigenaar = ritEigenaar(rit);
+        if (eigenaar && eigenaar.id !== gebruiker.id) return redirect(res, `/chauffeur/uren?fout=onderweg&wie=${encodeURIComponent(eigenaar.naam || 'een andere chauffeur')}`);
         // Een open rit uit de oude planning wordt bij het starten een geregistreerde rit.
         if (rit.soort === 'planning') {
           db.prepare("UPDATE ritten SET soort = 'registratie', prijs_type = COALESCE(prijs_type, 'vast') WHERE id = ?").run(rit.id);
@@ -3854,6 +3887,14 @@ const server = http.createServer(async (req, res) => {
         if (v.start_km === undefined || v.start_km === '' || !Number.isFinite(Number(v.start_km))) return redirect(res, `/chauffeur/uren?fout=km&rit=${rit.id}`);
         let werkdag = haalWerkdagVanVandaag(gebruiker.id);
         if (werkdag && haalOpenOpdracht(werkdag.id)) return redirect(res, '/chauffeur/uren?fout=bezig');
+        // Nooit op twee ritten tegelijk: nergens een open deel van deze chauffeur.
+        const elders = db
+          .prepare(
+            `SELECT r.ritnummer FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id LEFT JOIN ritten r ON r.id = o.rit_id
+             WHERE w.chauffeur_id = ? AND o.status = 'bezig' LIMIT 1`
+          )
+          .get(gebruiker.id);
+        if (elders) return redirect(res, `/chauffeur/uren?fout=bezig&wie=${encodeURIComponent(elders.ritnummer ? `rit ${elders.ritnummer}` : 'een andere rit')}`);
         const nu = huidigeTijd();
         if (!werkdag) {
           const werkdagId = nieuweId();
@@ -3873,7 +3914,7 @@ const server = http.createServer(async (req, res) => {
           `INSERT INTO opdrachten (id, werkdag_id, volgorde, klant_id, rit_id, start_tijd, start_plaats, start_km, status)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bezig')`
         ).run(nieuweId(), werkdag.id, volgorde, rit.klant_id || null, rit.id, nu, (v.start_plaats || '').trim().slice(0, 200) || null, Number(v.start_km));
-        db.prepare("UPDATE ritten SET status = 'onderweg', gestart_op = COALESCE(gestart_op, datetime('now')), bijgewerkt_op = datetime('now') WHERE id = ?").run(rit.id);
+        db.prepare("UPDATE ritten SET status = 'onderweg', chauffeur_id = COALESCE(chauffeur_id, ?), gestart_op = COALESCE(gestart_op, datetime('now')), bijgewerkt_op = datetime('now') WHERE id = ?").run(gebruiker.id, rit.id);
         logActie(gebruiker, 'Rit gestart', 'rit', rit.id, `Rit ${rit.ritnummer}`);
         return redirect(res, '/chauffeur/uren');
       }
@@ -4164,6 +4205,39 @@ startAutomatischeBackups();
 server.listen(POORT, () => {
   console.log(`Transport-app draait op http://localhost:${POORT}`);
 });
+
+// Rijtijden (V42): elke 2 minuten de lopende ritten nalopen en de chauffeur
+// een pushmelding sturen bij 4 uur / 4,5 uur zonder pauze, 9 uur rijtijd of
+// 13 uur werkdag. Elke melding één keer per werkdag (pauze: per rijblok).
+function controleerRijtijden() {
+  try {
+    const dagen = db
+      .prepare("SELECT w.* FROM werkdagen w WHERE w.status = 'bezig' AND EXISTS (SELECT 1 FROM opdrachten o WHERE o.werkdag_id = w.id AND o.status = 'bezig')")
+      .all();
+    for (const w of dagen) {
+      const st = rijtijdStatus(w, haalOpdrachtenMetDetails(w.id), huidigeTijd());
+      if (!st) continue;
+      for (const m of st.meldingen) {
+        const nieuw = db.prepare('INSERT OR IGNORE INTO rijtijd_meldingen (werkdag_id, sleutel) VALUES (?, ?)').run(w.id, m.sleutel).changes;
+        if (nieuw) stuurPushNaarGebruiker(w.chauffeur_id, { titel: m.titel, tekst: m.tekst, url: '/chauffeur/uren' }).catch(() => {});
+      }
+    }
+  } catch (fout) {
+    console.error('[rijtijden]', fout?.message || fout);
+  }
+}
+setInterval(controleerRijtijden, 2 * 60 * 1000).unref();
+setTimeout(controleerRijtijden, 15 * 1000).unref();
+
+// Melding bovenaan Mijn dag / Ritregistratie als er een rijtijdgrens is bereikt.
+function rijtijdBannerHtml(werkdag, opdrachten) {
+  if (!werkdag) return '';
+  const st = rijtijdStatus(werkdag, opdrachten, huidigeTijd());
+  if (!st || !st.meldingen.length) return '';
+  return st.meldingen
+    .map((m) => `<div class="melding ${m.niveau === 'fout' ? 'melding-fout' : 'melding-waarschuwing'} rijtijd-melding"><b>${escapeHtml(m.titel)}</b> ${escapeHtml(m.tekst)}</div>`)
+    .join('');
+}
 
 // Netjes afsluiten bij "docker stop" / redeploy via Portainer: eerst de
 // database wegschrijven (WAL-checkpoint), dan stoppen.

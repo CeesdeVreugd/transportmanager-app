@@ -506,15 +506,31 @@ function pagRit(gebruiker, rit, url, h) {
   const opbrengst = ritOpbrengst(rit, segmenten);
   const kostenTotaal = r2(kosten.reduce((s, c) => s + (Number(c.bedrag) || 0), 0));
   const lopend = segmenten.find((x) => x.status === 'bezig');
+  // Onderweg met een andere chauffeur (V42): alleen die mag verder.
+  const laatsteDeel = segmenten[segmenten.length - 1];
+  const eigenaarId = rit.status === 'onderweg' ? rit.chauffeur_id || (laatsteDeel && laatsteDeel.chauffeur_id) || null : null;
+  const eigenaarNaam = eigenaarId ? (db.prepare('SELECT naam FROM gebruikers WHERE id = ?').get(eigenaarId) || {}).naam || 'een andere chauffeur' : '';
   const kanStarten =
-    kan(gebruiker, 'mijnwerk', BEWERKEN) && ['gepland', 'onderweg'].includes(rit.status) && !rit.factuur_id && (!rit.chauffeur_id || rit.chauffeur_id === gebruiker.id || magBeheren(gebruiker)) && !lopend;
+    kan(gebruiker, 'mijnwerk', BEWERKEN) && ['gepland', 'onderweg'].includes(rit.status) && !rit.factuur_id && (!rit.chauffeur_id || rit.chauffeur_id === gebruiker.id || magBeheren(gebruiker)) && !lopend && (!eigenaarId || eigenaarId === gebruiker.id);
 
   // Kop
   const acties = [
     kanStarten ? `<a class="btn primary" href="/chauffeur/uren?rit=${e(rit.id)}">${icoon('timer')}Rit starten</a>` : '',
     beheer && !rit.factuur_id ? `<a class="btn" href="/rit/${e(rit.id)}/bewerken">${icoon('edit')}Wijzigen</a>` : '',
   ].join('');
-  const kop = `<div class="pagehead"><div><h1>Rit ${e(String(rit.ritnummer))}</h1><p>${e(rit.klant_naam || (rit.prijs_type === 'groupage' ? 'Groupage' : 'Geen klant'))}${rit.naam ? ` · ${e(rit.naam)}` : ''}</p><div class="ritbadges">${statusBadges(rit)}${lopend ? ` <span class="badge badge-onderweg">${e(lopend.chauffeur_naam || 'Chauffeur')} rijdt nu</span>` : ''}</div></div>
+  // Status wijzigen (V42), bovenaan voor directie/planning.
+  const statusKeuze =
+    beheer && !rit.factuur_id
+      ? `<form method="post" action="/rit/${e(rit.id)}/status" class="rit-status-form">
+      <label class="sr-only" for="rit-status">Status</label>
+      <select id="rit-status" name="status">${Object.entries(STATUS_LABEL)
+        .map(([k, l]) => `<option value="${k}"${k === rit.status ? ' selected' : ''}>${e(l)}</option>`)
+        .join('')}</select>
+      <button class="btn sm">Status wijzigen</button>
+      ${eigenaarId && !lopend ? `<button class="btn sm ghost" name="vrijgeven" value="1" data-confirm="Rit vrijgeven, zodat een andere chauffeur hem kan overnemen?">Vrijgeven voor andere chauffeur</button>` : ''}
+    </form>`
+      : '';
+  const kop = `<div class="pagehead"><div><h1>Rit ${e(String(rit.ritnummer))}</h1><p>${e(rit.klant_naam || (rit.prijs_type === 'groupage' ? 'Groupage' : 'Geen klant'))}${rit.naam ? ` · ${e(rit.naam)}` : ''}</p><div class="ritbadges">${statusBadges(rit)}${lopend ? ` <span class="badge badge-onderweg">${e(lopend.chauffeur_naam || 'Chauffeur')} rijdt nu</span>` : eigenaarId ? ` <span class="badge">met ${e(eigenaarNaam)}</span>` : ''}</div>${statusKeuze}</div>
   ${acties ? `<div class="actions">${acties}</div>` : ''}</div>`;
 
   // Gegevens
@@ -1185,6 +1201,38 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     ).run(rit.id);
     logActie(gebruiker, 'Rit heropend', 'rit', rit.id, `Rit ${rit.ritnummer}`);
     return terug(ritPad, { ok: 'Rit heropend.' }), true;
+  }
+  // Status wijzigen bovenaan de ritpagina (V42).
+  if (methode === 'POST' && sub === 'status') {
+    if (!magBeheren(gebruiker)) return geenToegang(), true;
+    const v = await h.leesFormulier(req);
+    if (rit.factuur_id || zendingOpFactuur(rit.id)) return terug(ritPad, { fout: 'Deze rit (of een zending ervan) staat op een factuur; de status kan niet meer veranderen.' }), true;
+    if (v.vrijgeven === '1') {
+      if (db.prepare("SELECT 1 FROM opdrachten WHERE rit_id = ? AND status = 'bezig'").get(rit.id)) return terug(ritPad, { fout: 'Er wordt nog op deze rit gereden. Eerst stoppen.' }), true;
+      // Rit wordt van niemand: een andere chauffeur kan verder. Delen tot nu blijven bij de oude chauffeur.
+      db.prepare("UPDATE ritten SET chauffeur_id = NULL, status = CASE WHEN status = 'onderweg' THEN 'gepland' ELSE status END, bijgewerkt_op = datetime('now') WHERE id = ?").run(rit.id);
+      logActie(gebruiker, 'Rit vrijgegeven voor andere chauffeur', 'rit', rit.id, `Rit ${rit.ritnummer}`);
+      return terug(ritPad, { ok: 'De rit is vrijgegeven: elke chauffeur kan hem nu kiezen.' }), true;
+    }
+    const nieuw = String(v.status || '');
+    if (!STATUS_LABEL[nieuw]) return terug(ritPad, { fout: 'Onbekende status.' }), true;
+    if (nieuw === rit.status) return terug(ritPad, {}), true;
+    const rijdt = db.prepare("SELECT 1 FROM opdrachten WHERE rit_id = ? AND status = 'bezig'").get(rit.id);
+    if (rijdt && nieuw !== 'onderweg') return terug(ritPad, { fout: 'Er wordt nog op deze rit gereden. Laat de chauffeur eerst stoppen (of gebruik Rijden stoppen).' }), true;
+    if (nieuw === 'afgerond') {
+      db.prepare("UPDATE ritten SET status = 'afgerond', afgerond_op = COALESCE(afgerond_op, datetime('now')), bijgewerkt_op = datetime('now') WHERE id = ?").run(rit.id);
+    } else {
+      // Terug naar nieuw/onderweg/geannuleerd: ook terug van de facturatie.
+      zetKlaar(rit.id, false);
+      db.prepare(
+        `UPDATE ritten SET status = ?, afgerond_op = NULL, factuur_status = CASE WHEN factuur_status = 'gefactureerd' AND factuur_id IS NULL THEN 'open' ELSE factuur_status END,
+         gefactureerd = CASE WHEN factuur_id IS NULL THEN 0 ELSE gefactureerd END, vrijgegeven_op = NULL,
+         chauffeur_id = CASE WHEN ? = 'gepland' THEN NULL ELSE chauffeur_id END, bijgewerkt_op = datetime('now') WHERE id = ?`
+      ).run(nieuw, nieuw, rit.id);
+    }
+    h.herberekenRit(rit.id);
+    logActie(gebruiker, 'Ritstatus gewijzigd', 'rit', rit.id, `Rit ${rit.ritnummer}: ${STATUS_LABEL[rit.status] || rit.status} → ${STATUS_LABEL[nieuw]}`);
+    return terug(ritPad, { ok: `Status gewijzigd naar ${STATUS_LABEL[nieuw]}.` }), true;
   }
   if (methode === 'POST' && sub === 'verwijderen') {
     if (!magBeheren(gebruiker, BEHEER)) return geenToegang(), true;

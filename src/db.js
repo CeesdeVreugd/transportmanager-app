@@ -270,6 +270,14 @@ CREATE TABLE IF NOT EXISTS push_abonnementen (
   aangemaakt_op TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Rijtijdmeldingen (V42): welke push al verstuurd is, per werkdag.
+CREATE TABLE IF NOT EXISTS rijtijd_meldingen (
+  werkdag_id TEXT NOT NULL,
+  sleutel TEXT NOT NULL,
+  verstuurd_op TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (werkdag_id, sleutel)
+);
+
 CREATE TABLE IF NOT EXISTS incidenten (
   id TEXT PRIMARY KEY,
   taak_id TEXT REFERENCES taken(id) ON DELETE SET NULL,

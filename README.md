@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 41 (41.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 42 (42.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V41.zip
-└── transportmanager-app-V41\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V42.zip
+└── transportmanager-app-V42\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,27 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Rijtijden, rit vastzetten, status wijzigen (V42)
+
+- **Rijtijdmeldingen** (EU 561/2006), als pushmelding én bovenaan Mijn dag /
+  Ritregistratie: na 4 uur zonder pauze ("over een half uur pauze"), na 4,5 uur
+  ("neem nu 45 minuten pauze"), bij 9 uur gewerkt (zonder pauzes) en bij 13 uur
+  sinds de start van de dag. Als pauze telt een stop met "pauze" of "rust"
+  (≥ 45 min, of 15 + 30 min) en de tijd tussen twee delen. Elke push één keer
+  (pauze: één keer per rijblok). De server controleert elke 2 minuten
+  (src/rijtijden.js). Niets wordt geblokkeerd.
+- **Rit onderweg = van die chauffeur**: bij starten wordt de chauffeur aan de
+  rit gekoppeld. Zolang de rit niet is afgerond kan een andere chauffeur hem
+  niet kiezen (kantoor ziet hem in de keuze met "onderweg met …", uitgegrijsd).
+  Overnemen: op de ritpagina **Vrijgeven voor andere chauffeur**.
+- **Nooit op twee ritten tegelijk**: heeft een chauffeur ergens nog een open
+  deel (ook van een eerdere dag), dan kan hij geen andere rit starten en ziet
+  hij die open rit in zijn ritregistratie om te stoppen.
+- **Status wijzigen bovenaan de ritpagina** (directie/planning): Nieuw,
+  Onderweg, Afgerond, Geannuleerd. Niet als de rit op een factuur staat; niet
+  naar afgerond zolang er gereden wordt. Terug naar Nieuw/Onderweg haalt de rit
+  ook van de facturatie.
 
 ## Nachtritten en één chauffeur per rit (V41)
 
