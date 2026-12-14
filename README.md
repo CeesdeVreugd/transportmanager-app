@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 54 (54.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 55 (55.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V54.zip
-└── transportmanager-app-V54\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V55.zip
+└── transportmanager-app-V55\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,10 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Datum aankomst en datum vertrek (V55)
+
+- In Dag corrigeren heeft elke stop **Datum aankomst** en **Datum vertrek** (dagregels.dag en dagregels.dag_vertrek). Beide vullen zich vanzelf in op basis van de volgorde van de tijden en zijn aan te passen. Pauzes over middernacht worden met die datums berekend en bij het splitsen over twee dagen verdeeld.
 
 ## Annuleren overal (V54)
 

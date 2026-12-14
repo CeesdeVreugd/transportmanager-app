@@ -1459,7 +1459,7 @@ table.xls col.xls-rijnr { width: 44px; }
 /* Eind op volgende dag (V43) */
 .dagform-punt-eind .dv-punt > .v-tijd, .dagform-punt-eind .dv-punt > .v-dag { grid-column: span 1; }
 .dv-stop > .v-dag, .dv-stop > .v-tijd { grid-column: span 1; }
-.dv-stop > .v-km { grid-column: span 3; }
+.dv-stop > .v-km { grid-column: span 2; }
 @media (max-width: 600px) { .dagform-punt-eind .dv-punt > .v-dag, .dv-stop > .v-dag { grid-column: 1 / -1; } .dv-stop > .v-tijd { grid-column: span 1; } }
 
 /* Kosten op een rit: standaard ingeklapt (V44) */

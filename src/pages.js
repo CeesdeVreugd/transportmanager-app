@@ -1452,7 +1452,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
 // hij hoort, zodat één plat formulier meerdere opdrachten met elk hun eigen
 // stops kan opslaan.
 const KRUIS_ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0, { datum = null, dag = null } = {}) {
+function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0, { datum = null, dag = null, dagVertrek = null } = {}) {
   const type = activiteitType(d.activiteit);
   return `<div class="dagform-stop stop-rij stop-${type}">
     <input type="hidden" name="stop_opdracht_index" value="${opdrachtIndex}" class="stop-opdracht-index">
@@ -1468,11 +1468,14 @@ function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0, { datum = null,
       <label class="v-activiteit">Activiteit
         <input type="text" name="stop_activiteit" list="activiteiten-lijst" value="${escapeHtml(d.activiteit || '')}" placeholder="Laden, lossen, pauze…">
       </label>
-      <label class="v-dag">Datum
+      <label class="v-dag">Datum aankomst
         <select name="stop_dag" data-stop-dag>${dagOptiesHtml(datum, dag ?? 0)}</select>
       </label>
       <label class="v-tijd">Aankomst
         <input type="time" name="stop_aankomst" value="${escapeHtml(d.tijd_aankomst || '')}">
+      </label>
+      <label class="v-dag">Datum vertrek
+        <select name="stop_dag_vertrek" data-stop-dag-vertrek>${dagOptiesHtml(datum, dagVertrek ?? dag ?? 0)}</select>
       </label>
       <label class="v-tijd">Vertrek
         <input type="time" name="stop_vertrek" value="${escapeHtml(d.tijd_vertrek || '')}">
@@ -1488,7 +1491,12 @@ function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0, { datum = null,
 // stopRijHtml hierboven). Klassen i.p.v. id's, want er kan meer dan één
 // stops-lijst op de pagina staan (één per opdracht-blok).
 function stopsEditorHtml(dagregels, opdrachtIndex = 0, { datum = null, tijdlijn = null } = {}) {
-  const rijen = dagregels.map((d, i) => stopRijHtml(d, i + 1, opdrachtIndex, { datum, dag: tijdlijn && tijdlijn.stops[i] ? tijdlijn.stops[i].dag : d.dag })).join('');
+  const rijen = dagregels
+    .map((d, i) => {
+      const t = tijdlijn && tijdlijn.stops[i];
+      return stopRijHtml(d, i + 1, opdrachtIndex, { datum, dag: t ? t.dag : d.dag, dagVertrek: t && t.vertrek != null ? Math.floor(t.vertrek / 1440) : d.dag_vertrek });
+    })
+    .join('');
   return `
     <div class="stops-lijst">${rijen}</div>
     <button type="button" class="btn sm block dagform-toevoegen stop-toevoegen-knop">+ Stop toevoegen</button>

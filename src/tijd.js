@@ -111,7 +111,10 @@ export function opdrachtTijdlijn(opdracht, dagregels) {
     if (a != null) aankomst = d.dag != null ? d.dag * 1440 + a : naVolgorde(a);
     if (aankomst != null) vorige = aankomst;
     let vertrek = null;
-    if (v != null) vertrek = aankomst != null ? aankomst + ((v - a + 1440) % 1440) : naVolgorde(v);
+    if (v != null) {
+      if (d.dag_vertrek != null) vertrek = d.dag_vertrek * 1440 + v;
+      else vertrek = aankomst != null ? aankomst + ((v - a + 1440) % 1440) : naVolgorde(v);
+    }
     if (vertrek != null) vorige = vertrek;
     const anker = aankomst ?? vertrek;
     return { dag: anker != null ? Math.floor(anker / 1440) : d.dag ?? null, aankomst, vertrek };

@@ -1532,33 +1532,30 @@ document.addEventListener('click', async (e) => {
     var punten = [];
     b.querySelectorAll('.stop-rij').forEach(function (r) {
       if (r.closest('template')) return;
-      punten.push({ sel: r.querySelector('[data-stop-dag]'), t: min((r.querySelector('[name="stop_aankomst"]') || {}).value), t2: min((r.querySelector('[name="stop_vertrek"]') || {}).value) });
+      punten.push({ sel: r.querySelector('[data-stop-dag]'), t: min((r.querySelector('[name="stop_aankomst"]') || {}).value) });
+      punten.push({ sel: r.querySelector('[data-stop-dag-vertrek]'), t: min((r.querySelector('[name="stop_vertrek"]') || {}).value) });
     });
     punten.push({ sel: b.querySelector('[data-eind-dag]'), t: min((b.querySelector('[name="opdracht_eind_tijd"]') || {}).value) });
     punten.forEach(function (p) {
       if (!p.sel) return;
-      var t = p.t != null ? p.t : p.t2;
       var fout = '';
-      if (t != null && vorige != null) {
+      if (p.t != null && vorige != null) {
         if (auto && !p.sel.dataset.handmatig) {
-          var abs = vorige + ((t - (vorige % 1440) + 1440) % 1440);
-          var dag = Math.min(p.sel.options.length - 1, Math.floor(abs / 1440));
-          p.sel.value = String(dag);
+          var abs = vorige + ((p.t - (vorige % 1440) + 1440) % 1440);
+          p.sel.value = String(Math.min(p.sel.options.length - 1, Math.floor(abs / 1440)));
         }
-        var eigen = Number(p.sel.value) * 1440 + t;
+        var eigen = Number(p.sel.value) * 1440 + p.t;
         if (eigen < vorige) fout = 'Deze tijd ligt vóór de vorige. Kies een latere datum.';
-        else if (eigen - vorige >= 1440) fout = 'Meer dan 24 uur na de vorige tijd. Klopt de datum?';
         vorige = eigen;
-        if (p.t != null && p.t2 != null) vorige = eigen + ((p.t2 - p.t + 1440) % 1440);
       }
-      p.sel.setCustomValidity(fout === 'Meer dan 24 uur na de vorige tijd. Klopt de datum?' ? '' : fout);
+      p.sel.setCustomValidity(fout);
       p.sel.title = fout;
     });
   }
   function labels(form) {
     var d = form && form.querySelector('input[name="datum"]');
     if (!d || !d.value) return;
-    form.querySelectorAll('[data-stop-dag], [data-eind-dag]').forEach(function (sel) {
+    form.querySelectorAll('[data-stop-dag], [data-stop-dag-vertrek], [data-eind-dag]').forEach(function (sel) {
       Array.prototype.forEach.call(sel.options, function (o) {
         var x = new Date(d.value + 'T12:00:00Z');
         x.setUTCDate(x.getUTCDate() + Number(o.value));
@@ -1570,7 +1567,7 @@ document.addEventListener('click', async (e) => {
     var t = ev.target;
     if (!t || !t.name) return;
     if (t.name === 'datum') return labels(t.form);
-    if (t.hasAttribute('data-stop-dag') || t.hasAttribute('data-eind-dag')) {
+    if (t.hasAttribute('data-stop-dag') || t.hasAttribute('data-stop-dag-vertrek') || t.hasAttribute('data-eind-dag')) {
       t.dataset.handmatig = '1';
       return bereken(blokVan(t), false);
     }
