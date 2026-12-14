@@ -730,13 +730,28 @@ function verwijderWerkdag(werkdagId) {
 // Ritbeheerders (directie) zien alle open ritten, ook die op naam van een
 // andere chauffeur staan. Open ritten uit de oude planning (vóór V14) staan er
 // ook bij; bij het starten worden ze een geregistreerde rit.
+// Wie rijdt er nu op deze rit (een open deel)? { chauffeur_id, naam, werkdag_id, opdracht_id } of null.
+function rijdtNuOpRit(ritId) {
+  return (
+    db
+      .prepare(
+        `SELECT w.chauffeur_id, g.naam, w.id AS werkdag_id, o.id AS opdracht_id, o.start_tijd, w.datum FROM opdrachten o
+         JOIN werkdagen w ON w.id = o.werkdag_id LEFT JOIN gebruikers g ON g.id = w.chauffeur_id
+         WHERE o.rit_id = ? AND o.status = 'bezig' ORDER BY w.datum, o.start_tijd LIMIT 1`
+      )
+      .get(ritId) || null
+  );
+}
+
 function startbareRitten(chauffeurId, { alles = false } = {}) {
   return db
     .prepare(
       `SELECT r.*, k.naam AS klant_naam, gc.naam AS chauffeur_naam_kort,
               (SELECT COUNT(*) FROM opdrachten o WHERE o.rit_id = r.id) AS delen,
               (SELECT COUNT(*) FROM rit_documenten d WHERE d.rit_id = r.id) AS documenten,
-              (SELECT MAX(w.datum) FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.rit_id = r.id AND w.chauffeur_id = ?) AS mijn_laatste
+              (SELECT MAX(w.datum) FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE o.rit_id = r.id AND w.chauffeur_id = ?) AS mijn_laatste,
+              (SELECT g2.naam FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id JOIN gebruikers g2 ON g2.id = w.chauffeur_id
+                 WHERE o.rit_id = r.id AND o.status = 'bezig' LIMIT 1) AS rijdt_nu
        FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id LEFT JOIN gebruikers gc ON gc.id = r.chauffeur_id
        WHERE r.soort IN ('registratie', 'planning') AND r.status IN ('gepland', 'onderweg') AND r.factuur_id IS NULL
          AND (? = 1 OR r.chauffeur_id IS NULL OR r.chauffeur_id = ?)
@@ -779,15 +794,18 @@ function berekenWerkdagTotalen(werkdag, opdrachten) {
 
 // Werkdagen-historie (voor correcties): alle dagen tot `dagenTerug` dagen
 // geleden, exclusief vandaag (dat heeft zijn eigen live blok).
-function haalWerkdagenHistorie(chauffeurId, dagenTerug) {
+// `behalve`: de lopende dag. Loopt een rit na middernacht door, dan is de dag
+// van gisteren nog de lopende dag en mag hij niet óók in de historie staan
+// (anders tellen de uren van die nacht dubbel).
+function haalWerkdagenHistorie(chauffeurId, dagenTerug, behalve = null) {
   const vandaag = vandaagIso();
   const drempel = addDagen(vandaag, -dagenTerug);
   const werkdagen = db
     .prepare(
       `SELECT w.*, k.naam AS klant_naam FROM werkdagen w LEFT JOIN klanten k ON k.id = w.klant_id
-       WHERE w.chauffeur_id = ? AND w.datum < ? AND w.datum >= ? ORDER BY w.datum DESC, w.aangemaakt_op DESC`
+       WHERE w.chauffeur_id = ? AND w.datum < ? AND w.datum >= ? AND w.id != ? ORDER BY w.datum DESC, w.aangemaakt_op DESC`
     )
-    .all(chauffeurId, vandaag, drempel);
+    .all(chauffeurId, vandaag, drempel, behalve || '');
   return werkdagen.map((w) => {
     const opdrachten = haalOpdrachtenMetDetails(w.id);
     const klantNamen = [...new Set(opdrachten.map((o) => o.klant_naam).filter(Boolean))];
@@ -2835,7 +2853,7 @@ const server = http.createServer(async (req, res) => {
         const opdrachten = werkdag ? haalOpdrachtenMetDetails(werkdag.id) : [];
         const totalen = berekenWerkdagTotalen(werkdag, opdrachten);
         const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
-        const historie = haalWerkdagenHistorie(chauffeurId, 60);
+        const historie = haalWerkdagenHistorie(chauffeurId, 60, werkdag?.id);
         const actiePrefix = `/planner/chauffeurs/${chauffeurId}/uren`;
         return stuurHtml(
           res,
@@ -3440,7 +3458,7 @@ const server = http.createServer(async (req, res) => {
         const week = huidigeWeekBereik();
 
         // Per dag van deze week (ma t/m zo): netto minuten en gereden km.
-        const historie = haalWerkdagenHistorie(gebruiker.id, 7).filter((h) => h.werkdag.datum >= week.van);
+        const historie = haalWerkdagenHistorie(gebruiker.id, 7, werkdag?.id).filter((h) => h.werkdag.datum >= week.van);
         const perDag = {};
         for (const h of historie) {
           const d = (perDag[h.werkdag.datum] ||= { minuten: 0, km: 0 });
@@ -3683,10 +3701,11 @@ const server = http.createServer(async (req, res) => {
         const opdrachten = werkdag ? haalOpdrachtenMetDetails(werkdag.id) : [];
         const totalen = berekenWerkdagTotalen(werkdag, opdrachten);
         const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
-        const historie = haalWerkdagenHistorie(gebruiker.id, 14);
+        const historie = haalWerkdagenHistorie(gebruiker.id, 14, werkdag?.id);
         const FOUTEN = {
           vergrendeld: 'Deze dag is al gefactureerd en kan niet meer worden gewijzigd. Vraag kantoor om het aan te passen.',
           rit: 'Deze rit kan niet (meer) gestart worden. Kies een andere rit.',
+          bezet: `${url.searchParams.get('wie') || 'Een andere chauffeur'} rijdt nu al op deze rit. Er kan maar één chauffeur tegelijk op een rit rijden.`,
           km: 'Vul een geldige kilometerstand in (bij het stoppen niet lager dan bij het starten).',
           bezig: 'Je bent nog met een rit bezig. Stop die eerst.',
         };
@@ -3799,11 +3818,13 @@ const server = http.createServer(async (req, res) => {
                   openOpdracht.rit_id
                 );
               }
-              if (v.klaar === '1') {
+              const nogBezig = v.klaar === '1' ? rijdtNuOpRit(openOpdracht.rit_id) : null;
+              if (v.klaar === '1' && !nogBezig) {
                 db.prepare("UPDATE ritten SET status = 'afgerond', afgerond_op = datetime('now') WHERE id = ? AND status IN ('gepland', 'onderweg')").run(openOpdracht.rit_id);
                 logActie(gebruiker, 'Rit afgerond', 'rit', openOpdracht.rit_id, '');
               }
               herberekenRit(openOpdracht.rit_id);
+              if (nogBezig) return redirect(res, `/rit/${openOpdracht.rit_id}?fout=${encodeURIComponent(`Jouw deel is gestopt, maar de rit is niet afgerond: ${nogBezig.naam || 'een andere chauffeur'} rijdt nog op deze rit.`)}`);
               if (v.klaar === '1') return redirect(res, `/rit/${openOpdracht.rit_id}?ok=${encodeURIComponent('Rit afgerond.')}`);
             }
           }
@@ -3823,6 +3844,9 @@ const server = http.createServer(async (req, res) => {
           )
           .get(String(v.rit_id || ''), kan(gebruiker, 'ritbeheer', BEWERKEN) ? 1 : 0, gebruiker.id);
         if (!rit) return redirect(res, '/chauffeur/uren?fout=rit');
+        // Maar één chauffeur tegelijk op een rit (V41).
+        const rijdtAl = rijdtNuOpRit(rit.id);
+        if (rijdtAl && rijdtAl.chauffeur_id !== gebruiker.id) return redirect(res, `/chauffeur/uren?fout=bezet&wie=${encodeURIComponent(rijdtAl.naam || 'een andere chauffeur')}`);
         // Een open rit uit de oude planning wordt bij het starten een geregistreerde rit.
         if (rit.soort === 'planning') {
           db.prepare("UPDATE ritten SET soort = 'registratie', prijs_type = COALESCE(prijs_type, 'vast') WHERE id = ?").run(rit.id);

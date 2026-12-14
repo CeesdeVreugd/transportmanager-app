@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 40 (40.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 41 (41.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V40.zip
-└── transportmanager-app-V40\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V41.zip
+└── transportmanager-app-V41\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,21 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Nachtritten en één chauffeur per rit (V41)
+
+- **Rit over middernacht**: tijdens de nacht telde de lopende dag van gisteren
+  dubbel mee (als "vandaag" én in de historie), bijv. 18 i.p.v. 9 uur deze
+  week. Opgelost op het chauffeursdashboard, in de ritregistratie en bij
+  kantoor (uren per chauffeur). De berekening zelf (17:00–03:00 = 10 uur) was goed.
+- **Eén chauffeur tegelijk op een rit**: rijdt er al iemand op een rit, dan
+  kan een andere chauffeur hem niet starten (in de ritkeuze staat
+  "… rijdt nu", de rit is niet te kiezen; de server weigert het ook).
+- **Rit afronden** met "klaar" rondt de rit alleen af als niemand anders er
+  nog op rijdt. Klaarzetten voor facturatie kan pas als niemand er meer op rijdt.
+- **Rit al afgerond/gefactureerd maar staat nog op rijden** (van vóór deze
+  versie): op de ritpagina staat een melding met **Rijden stoppen** (eindtijd
+  + kilometerstand) voor directie.
 
 ## XML van verkoopfacturen (V40)
 

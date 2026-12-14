@@ -1855,19 +1855,20 @@ export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', 
       andereChauffeur ? ` ${andereChauffeur} open ${andereChauffeur === 1 ? 'rit staat' : 'ritten staan'} op naam van een andere chauffeur.` : ''
     }${magAanmaken ? ' Maak hierboven een nieuwe rit aan.' : ' Vraag kantoor om een rit aan te maken.'}</div></section>`;
   }
-  const keuzeId = ritten.some((r) => r.id === gekozen) ? gekozen : ritten[0].id;
+  const vrij = ritten.filter((r) => !r.rijdt_nu);
+  const keuzeId = vrij.some((r) => r.id === gekozen) ? gekozen : (vrij[0] || {}).id;
   return `<form method="post" action="${actiePrefix}/rit/starten" class="card form ritkiezer vrij" id="starten">
   ${kop}${nieuwMelding}${tegels}
   <h3 class="ritkiezer-sub" id="bestaande-rit">${magAanmaken ? 'Bestaande rit' : 'Open ritten'}</h3>
   <div class="ritkeuze-lijst" role="radiogroup" aria-label="Rit">
     ${ritten
       .map(
-        (r) => `<label class="ritkeuze">
-      <input type="radio" name="rit_id" value="${escapeHtml(r.id)}"${r.id === keuzeId ? ' checked' : ''} required>
+        (r) => `<label class="ritkeuze${r.rijdt_nu ? ' ritkeuze-bezet' : ''}">
+      <input type="radio" name="rit_id" value="${escapeHtml(r.id)}"${r.id === keuzeId ? ' checked' : ''}${r.rijdt_nu ? ' disabled' : ''} required>
       <span class="ritkeuze-body">
         <span class="ritkeuze-kop"><b>Rit ${escapeHtml(String(r.ritnummer))}</b><span class="badge ${r.status === 'onderweg' ? 'badge-onderweg' : 'b-blue'}">${r.delen ? 'Verder' : RIT_STATUS_LABEL[r.status] || r.status}</span>${
           r.chauffeur_naam_kort ? `<span class="muted small">${escapeHtml(r.chauffeur_naam_kort)}</span>` : ''
-        }</span>
+        }${r.rijdt_nu ? `<span class="badge b-warn">${escapeHtml(r.rijdt_nu)} rijdt nu</span>` : ''}</span>
         <span class="ritkeuze-klant">${escapeHtml(r.klant_naam || (r.prijs_type === 'groupage' ? 'Groupage' : 'Geen klant'))}</span>
         ${r.naam || r.ophaal_adres || r.aflever_adres ? `<span class="ritkeuze-sub">${escapeHtml(r.naam || '')}${(r.ophaal_adres || r.aflever_adres) && r.naam ? ' · ' : ''}${escapeHtml([r.ophaal_adres, r.aflever_adres].filter(Boolean).join(' → '))}</span>` : ''}
         ${r.opmerkingen ? `<span class="ritkeuze-sub ritkeuze-instructie">${escapeHtml(r.opmerkingen)}</span>` : ''}

@@ -723,7 +723,19 @@ function pagRit(gebruiker, rit, url, h) {
         <button class="btn btn-start block" data-confirm="Rit ${e(String(rit.ritnummer))} afronden?">${icoon('check')}Rit afronden</button></form>`);
     }
   }
-  if (rit.status === 'afgerond' && !rit.factuur_id && magKlaarzetten(gebruiker)) {
+  // Afgerond of gefactureerd terwijl er nog iemand op "rijden" staat (bijv.
+  // van vóór V41, toen twee chauffeurs tegelijk op een rit konden): directie
+  // kan dat deel hier stoppen.
+  if (lopend && !['gepland', 'onderweg'].includes(rit.status) && beheer) {
+    stappen.unshift(`<div class="flash error" style="margin:0 0 10px">${e(lopend.chauffeur_naam || 'Een chauffeur')} staat nog op rijden op deze rit (sinds ${e(lopend.start_tijd || '—')}), terwijl de rit al ${rit.factuur_status === 'gefactureerd' || rit.factuur_id ? 'gefactureerd' : 'afgerond'} is.</div>
+    <form method="post" action="/rit/${e(rit.id)}/deel-stoppen" class="form vrij">
+      <input type="hidden" name="opdracht_id" value="${e(lopend.id)}">
+      <label class="f">Eindtijd<input type="time" name="eind_tijd" required></label>
+      <label class="f">Kilometerstand bij stoppen<input type="number" name="eind_km" min="${e(lopend.start_km ?? 0)}" inputmode="numeric" required></label>
+      <button class="btn primary block">Rijden stoppen</button>
+    </form>`);
+  }
+  if (rit.status === 'afgerond' && !rit.factuur_id && magKlaarzetten(gebruiker) && !lopend) {
     if (rit.factuur_status === 'open')
       stappen.push(`<form method="post" action="/rit/${e(rit.id)}/klaarzetten"><button class="btn primary block">${icoon('check')}Klaarzetten voor facturatie</button></form>`);
     if (rit.factuur_status === 'vrijgegeven' && kan(gebruiker, 'facturatie', BEWERKEN))
@@ -1117,6 +1129,23 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
     if (klaarFout) return terug(ritPad, { fout: `Rit afgerond, maar nog niet klaargezet: ${klaarFout}` }), true;
     return terug(ritPad, { ok: v.klaarzetten === '1' && magKlaarzetten(gebruiker) ? 'Rit afgerond en klaargezet voor facturatie.' : 'Rit afgerond.' }), true;
   }
+  // Directie stopt een deel dat nog op "rijden" staat (rit al afgerond/gefactureerd).
+  if (methode === 'POST' && sub === 'deel-stoppen') {
+    if (!magBeheren(gebruiker)) return geenToegang(), true;
+    const v = await h.leesFormulier(req);
+    const o = db.prepare("SELECT * FROM opdrachten WHERE id = ? AND rit_id = ? AND status = 'bezig'").get(String(v.opdracht_id || ''), rit.id);
+    if (!o) return terug(ritPad, { fout: 'Dit deel staat niet meer op rijden.' }), true;
+    const tijd = /^\d{2}:\d{2}$/.test(v.eind_tijd || '') ? v.eind_tijd : null;
+    const km = Number(v.eind_km);
+    if (!tijd || !Number.isFinite(km) || (o.start_km != null && km < o.start_km)) return terug(ritPad, { fout: 'Vul een geldige eindtijd en kilometerstand in (niet lager dan bij het starten).' }), true;
+    db.prepare("UPDATE dagregels SET tijd_vertrek = ? WHERE opdracht_id = ? AND tijd_aankomst IS NOT NULL AND tijd_vertrek IS NULL").run(tijd, o.id);
+    db.prepare("UPDATE opdrachten SET eind_tijd = ?, eind_km = ?, status = 'afgerond' WHERE id = ?").run(tijd, km, o.id);
+    if (!db.prepare("SELECT 1 FROM opdrachten WHERE werkdag_id = ? AND status = 'bezig'").get(o.werkdag_id))
+      db.prepare("UPDATE werkdagen SET eind_tijd = ?, status = 'afgerond' WHERE id = ? AND status = 'bezig'").run(tijd, o.werkdag_id);
+    h.herberekenRit(rit.id);
+    logActie(gebruiker, 'Rijden gestopt door kantoor', 'rit', rit.id, `Rit ${rit.ritnummer}, ${tijd}, ${km} km`);
+    return terug(ritPad, { ok: 'Het deel is gestopt.' }), true;
+  }
   if (methode === 'POST' && sub === 'markering-terug') {
     if (!magKlaarzetten(gebruiker)) return geenToegang(), true;
     const n =
@@ -1135,6 +1164,7 @@ export async function behandelRitten(req, res, url, gebruiker, h) {
       const r = haalRit(rit.id);
       const ontbreekt = prijsOntbreekt(r);
       if (ontbreekt) return terug(ritPad, { fout: ontbreekt }), true;
+      if (db.prepare("SELECT 1 FROM opdrachten WHERE rit_id = ? AND status = 'bezig'").get(rit.id)) return terug(ritPad, { fout: 'Er wordt nog op deze rit gereden. Eerst stoppen, dan klaarzetten.' }), true;
       if (r.status === 'afgerond') zetKlaar(rit.id, true);
       logActie(gebruiker, 'Rit klaargezet voor facturatie', 'rit', rit.id, `Rit ${rit.ritnummer}`);
       if (naLijst) return h.redirect(res, `/rit?tab=afgerond&ok=${encodeURIComponent(`Rit ${rit.ritnummer} staat klaar voor facturatie.`)}`), true;

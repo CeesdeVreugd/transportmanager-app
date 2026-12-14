@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V40: XML (UBL) van verkoopfacturen downloaden en exporteren"
+set "OMSCHRIJVING=Transport Manager V41: nachtritten tellen goed, een chauffeur per rit, rijden stoppen door kantoor"
 
 echo.
 echo ============================================
