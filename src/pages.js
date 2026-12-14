@@ -1718,6 +1718,20 @@ ${
 
 // Alleen-lezen weergave van een afgeronde opdracht (gebruikt in het live
 // "vandaag"-blok voor al afgesloten opdrachten eerder op de dag).
+// Knop(pen) om een afgesloten dag weer open te zetten (V64).
+function heropenKnoppenHtml(werkdag, opdrachten, actie) {
+  if (!werkdag || werkdag.status !== 'afgerond') return '';
+  const delen = (opdrachten || []).filter((o) => o.start_tijd);
+  const laatste = delen.length ? delen[delen.length - 1] : null;
+  const metRit = laatste && laatste.rit_id;
+  return `<form method="post" action="${actie}" class="inline-form heropen-form" data-geen-annuleer>
+    <button class="btn sm" name="ook_rit" value="0" data-confirm="Deze dag weer openzetten? Daarna kan er weer op worden geregistreerd.">${'↺'} Dag weer openzetten</button>${
+      metRit
+        ? `<button class="btn sm" name="ook_rit" value="1" data-confirm="Dag weer openzetten én rit ${escapeHtml(String(laatste.rit_nummer || ''))} weer laten doorlopen? De eindtijd, eindplaats en km-stand van dat laatste deel worden leeggemaakt.">${'↺'} Dag + rit ${escapeHtml(String(laatste.rit_nummer || ''))} weer open</button>`
+        : ''
+    }
+  </form>`;
+}
 function isEenvoudigeUren(o) {
   return !o.rit_id && (o.kostenplaats === 'klant' || o.kostenplaats === 'intern') && !(o.dagregels || []).length;
 }
@@ -1976,7 +1990,8 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
         <div class="uitklap-inhoud">${volledigeDagFormHtml({ werkdag, opdrachten, klanten, tariefafspraken, ritten, magTariefZien, actiePrefix, isNieuw: false, toonDatum: false })}</div>
       </details>`
     : '';
-  return `${vandaag && ritKiezer ? ritKiezer : ''}${dagKopAf}${opgeslagenMelding}${verloop}${correctie}`;
+  const heropen = vandaag && bewerkbaar ? `<div class="dag-heropen">${heropenKnoppenHtml(werkdag, opdrachten, `${actiePrefix}/${werkdag.id}/heropenen`)}</div>` : '';
+  return `${vandaag && ritKiezer ? ritKiezer : ''}${dagKopAf}${heropen}${opgeslagenMelding}${verloop}${correctie}`;
 }
 
 // ---- Urenregistratie: hoofdpagina (vandaag + 2 weken historie) ----
@@ -2161,7 +2176,7 @@ ${!bewerkbaar ? `<div class="melding">${escapeHtml(vergrendeldTekst)}</div>` : '
 <div class="pagehead"><div><h1>${werkdag ? escapeHtml(langeDatum(werkdag.datum)).replace(/^./, (c) => c.toUpperCase()) : 'Nieuwe dag'}</h1><p>Urenregistratie</p></div>
   <div class="actions">${
     werkdag && !isNieuw && bewerkbaar
-      ? `<form method="post" action="${actiePrefix}/verwijderen" class="inline-form"><button class="btn sm ghost danger" data-confirm="De hele dag van ${escapeHtml(langeDatum(werkdag.datum))} verwijderen? Alle tijden, stops en kilometers van deze dag gaan weg; ritten worden opnieuw berekend.">${icoon('trash')}Dag verwijderen</button></form>`
+      ? `${heropenKnoppenHtml(werkdag, opdrachten, `${actiePrefix}/heropenen`)}<form method="post" action="${actiePrefix}/verwijderen" class="inline-form"><button class="btn sm ghost danger" data-confirm="De hele dag van ${escapeHtml(langeDatum(werkdag.datum))} verwijderen? Alle tijden, stops en kilometers van deze dag gaan weg; ritten worden opnieuw berekend.">${icoon('trash')}Dag verwijderen</button></form>`
       : ''
   }<a href="${terugUrl}" class="btn sm">← Terug</a></div>
 </div>

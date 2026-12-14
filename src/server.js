@@ -1384,7 +1384,57 @@ function herberekenWerkdagTijden(werkdagId) {
   }
   if (start == null) return;
   const hhmm = (m) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-  db.prepare('UPDATE werkdagen SET start_tijd = ?, eind_tijd = ? WHERE id = ?').run(hhmm(start), loopt || eind == null ? (loopt ? null : wd.eind_tijd) : eind === 1440 ? '00:00' : hhmm(eind), werkdagId);
+  const eindTijd = loopt || wd.status === 'bezig' ? null : eind == null ? wd.eind_tijd : eind === 1440 ? '00:00' : hhmm(eind);
+  db.prepare('UPDATE werkdagen SET start_tijd = ?, eind_tijd = ? WHERE id = ?').run(hhmm(start), eindTijd, werkdagId);
+}
+
+// Afgesloten dag weer openzetten (V64). Optioneel ook het laatste rit-deel
+// weer laten doorlopen (eindtijd/km/plaats leeg, rit weer onderweg).
+function heropenMeldingHtml(url) {
+  const ok = url.searchParams.get('heropend');
+  const fout = url.searchParams.get('heropenfout');
+  if (ok) return `<div class="melding melding-succes">${escapeHtml(ok.slice(0, 300))}</div>`;
+  if (fout) return `<div class="melding melding-fout">${escapeHtml(fout.slice(0, 300))}</div>`;
+  return '';
+}
+function heropenWerkdag(werkdagId, { ookRit = false } = {}) {
+  const wd = db.prepare('SELECT * FROM werkdagen WHERE id = ?').get(werkdagId);
+  if (!wd) return { fout: 'Dag niet gevonden.' };
+  if (dagOpFactuur(wd.id)) return { fout: 'Deze dag staat (deels) op een factuur en kan niet meer open.' };
+  if (wd.status === 'bezig' && !ookRit) return { fout: 'Deze dag staat al open.' };
+  let ritTekst = '';
+  if (ookRit) {
+    const delen = haalOpdrachtenMetDetails(wd.id).filter((o) => o.start_tijd);
+    let laatste = null;
+    let laatsteEind = -1;
+    for (const o of delen) {
+      const tl = opdrachtTijdlijn(o, o.dagregels || []);
+      const e = tl.eind != null ? tl.eind : tl.start;
+      if (e != null && e >= laatsteEind) {
+        laatsteEind = e;
+        laatste = o;
+      }
+    }
+    if (!laatste || !laatste.rit_id) return { fout: 'Het laatste deel van deze dag is geen rit.' };
+    if (laatste.status === 'bezig') return { fout: 'Deze rit loopt al.' };
+    const rit = db.prepare('SELECT * FROM ritten WHERE id = ?').get(laatste.rit_id);
+    if (!rit || rit.factuur_id || rit.status === 'geannuleerd') return { fout: 'Deze rit kan niet meer open (gefactureerd of geannuleerd).' };
+    const elders = db
+      .prepare(
+        `SELECT r.ritnummer FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id LEFT JOIN ritten r ON r.id = o.rit_id
+         WHERE w.chauffeur_id = ? AND o.status = 'bezig' LIMIT 1`
+      )
+      .get(wd.chauffeur_id);
+    if (elders) return { fout: `De chauffeur rijdt nu al op ${elders.ritnummer ? `rit ${elders.ritnummer}` : 'iets anders'}. Stop dat eerst.` };
+    const ander = rijdtNuOpRit(rit.id);
+    if (ander) return { fout: `${ander.naam || 'Een andere chauffeur'} rijdt nu op deze rit.` };
+    db.prepare("UPDATE opdrachten SET status = 'bezig', eind_tijd = NULL, eind_km = NULL, eind_plaats = NULL, eind_dag = NULL WHERE id = ?").run(laatste.id);
+    db.prepare("UPDATE ritten SET status = 'onderweg', afgerond_op = NULL, factuur_status = CASE WHEN factuur_status = 'vrijgegeven' THEN 'open' ELSE factuur_status END, chauffeur_id = COALESCE(chauffeur_id, ?), bijgewerkt_op = datetime('now') WHERE id = ?").run(wd.chauffeur_id, rit.id);
+    herberekenRit(rit.id);
+    ritTekst = ` en rit ${rit.ritnummer} loopt weer`;
+  }
+  db.prepare("UPDATE werkdagen SET status = 'bezig', eind_tijd = NULL WHERE id = ?").run(wd.id);
+  return { ok: `De dag staat weer open${ritTekst}.` };
 }
 
 function slaVolledigeDagOp(werkdagId, v, { magTarief }) {
@@ -3202,7 +3252,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Urenbeheer',
             actief: 'chauffeurs',
             gebruiker,
-            inhoud: chauffeurKiezerHtml(chauffeurId) + pagUrenregistratie({ ritten: rittenKeuze(),
+            inhoud: chauffeurKiezerHtml(chauffeurId) + heropenMeldingHtml(url) + pagUrenregistratie({ ritten: rittenKeuze(),
               vandaagWerkdag: werkdag,
               vandaagOpdrachten: opdrachten,
               vandaagTotalen: totalen,
@@ -3262,6 +3312,16 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren`);
       }
 
+      const plannerWerkdagHeropenMatch = pathname.match(/^\/planner\/chauffeurs\/([^/]+)\/uren\/([^/]+)\/heropenen$/);
+      if (plannerWerkdagHeropenMatch && methode === 'POST') {
+        const [, chauffeurId, werkdagId] = plannerWerkdagHeropenMatch;
+        const werkdag = haalWerkdagVoorBewerken(werkdagId, chauffeurId);
+        const v = await leesFormulier(req);
+        const uit = werkdag ? heropenWerkdag(werkdag.id, { ookRit: v.ook_rit === '1' }) : { fout: 'Dag niet gevonden.' };
+        if (uit.ok) logActie(gebruiker, 'Dag weer opengezet', 'werkdag', werkdag.id, `${werkdag.datum}${v.ook_rit === '1' ? ' (met rit)' : ''}`);
+        return redirect(res, `/planner/chauffeurs/${chauffeurId}/uren/${werkdagId}?${uit.ok ? 'heropend' : 'heropenfout'}=${encodeURIComponent(uit.ok || uit.fout)}`);
+      }
+
       const plannerWerkdagVerwijderenMatch = pathname.match(/^\/planner\/chauffeurs\/([^/]+)\/uren\/([^/]+)\/verwijderen$/);
       if (plannerWerkdagVerwijderenMatch && methode === 'POST') {
         const [, chauffeurId, werkdagId] = plannerWerkdagVerwijderenMatch;
@@ -3298,7 +3358,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Urenbeheer',
             actief: 'chauffeurs',
             gebruiker,
-            inhoud: uurkaartKopHtml(chauffeurId, werkdag.datum) + pagWerkdagDetail({ ritten: rittenKeuze(),
+            inhoud: uurkaartKopHtml(chauffeurId, werkdag.datum) + heropenMeldingHtml(url) + pagWerkdagDetail({ ritten: rittenKeuze(),
               werkdag,
               opdrachten,
               totalen,
@@ -4065,7 +4125,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Urenregistratie',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: rijtijdBannerHtml(werkdag, opdrachten) + pagUrenregistratie({ ritten: rittenKeuze(),
+            inhoud: heropenMeldingHtml(url) + rijtijdBannerHtml(werkdag, opdrachten) + pagUrenregistratie({ ritten: rittenKeuze(),
               vandaagWerkdag: werkdag,
               vandaagOpdrachten: opdrachten,
               vandaagTotalen: totalen,
@@ -4367,6 +4427,17 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, '/chauffeur/uren');
       }
 
+      const werkdagHeropenMatch = pathname.match(/^\/chauffeur\/uren\/([^/]+)\/heropenen$/);
+      if (werkdagHeropenMatch && methode === 'POST') {
+        const werkdag = haalWerkdagVoorBewerken(werkdagHeropenMatch[1], gebruiker.id);
+        const v = await leesFormulier(req);
+        if (!chauffeurMagDagWijzigen(werkdag)) return redirect(res, '/chauffeur/uren?fout=vergrendeld');
+        const uit = heropenWerkdag(werkdag.id, { ookRit: v.ook_rit === '1' });
+        if (uit.ok) logActie(gebruiker, 'Dag weer opengezet', 'werkdag', werkdag.id, `${werkdag.datum}${v.ook_rit === '1' ? ' (met rit)' : ''}`);
+        const doel = werkdag.datum === vandaagIso() || v.ook_rit === '1' ? '/chauffeur/uren' : `/chauffeur/uren/${werkdag.id}`;
+        return redirect(res, `${doel}?${uit.ok ? 'heropend' : 'heropenfout'}=${encodeURIComponent(uit.ok || uit.fout)}`);
+      }
+
       const werkdagVerwijderenMatch = pathname.match(/^\/chauffeur\/uren\/([^/]+)\/verwijderen$/);
       if (werkdagVerwijderenMatch && methode === 'POST') {
         const werkdag = haalWerkdagVoorBewerken(werkdagVerwijderenMatch[1], gebruiker.id);
@@ -4406,7 +4477,7 @@ const server = http.createServer(async (req, res) => {
             titel: 'Urenregistratie',
             actief: 'urenregistratie',
             gebruiker,
-            inhoud: pagWerkdagDetail({ ritten: rittenKeuze(),
+            inhoud: heropenMeldingHtml(url) + pagWerkdagDetail({ ritten: rittenKeuze(),
               werkdag,
               opdrachten,
               totalen,

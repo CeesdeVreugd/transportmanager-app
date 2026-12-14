@@ -1544,3 +1544,5 @@ table.urenregels td { vertical-align: middle; }
 .uurkaart-kop { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 18px; margin-bottom: 16px; }
 .uurkaart-kop-tekst { display: flex; align-items: baseline; gap: 12px; flex: 1; flex-wrap: wrap; }
 .uurkaart-kop-tekst b { font-size: 18px; color: var(--basic); }
+.heropen-form { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.dag-heropen { display: flex; justify-content: flex-end; margin: -6px 0 12px; }

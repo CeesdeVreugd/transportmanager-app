@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 63 (63.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 64 (64.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V63.zip
-└── transportmanager-app-V63\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V64.zip
+└── transportmanager-app-V64\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,21 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Afgesloten dag weer openzetten (V64)
+
+- Op een afgesloten dag (kantoor: dagpagina in Urenbeheer; chauffeur: Urenregistratie
+  vandaag en dagdetail) staan de knoppen **Dag weer openzetten** en, als het
+  laatste deel een rit is, **Dag + rit <nr> weer open**.
+- Alleen dag: werkdag weer "bezig", eindtijd leeg; er kan weer op worden
+  geregistreerd (bij vandaag verschijnt het startscherm weer).
+- Met rit: het laatste rit-deel loopt weer (eindtijd, eindplaats, km-stand
+  leeg), de rit staat weer op onderweg (vrijgegeven → open).
+- Niet mogelijk als de dag of rit op een factuur staat, de rit geannuleerd is,
+  de chauffeur nu al ergens anders rijdt of een andere chauffeur op die rit rijdt.
+  Chauffeur alleen binnen zijn correctietermijn; kantoor altijd.
+- Routes: POST /chauffeur/uren/:id/heropenen en
+  /planner/chauffeurs/:cid/uren/:wid/heropenen (veld ook_rit 0/1), heropenWerkdag().
 
 ## Kosten-pop-up, "rijdt nu" en dagtijden (V63)
 
