@@ -687,7 +687,7 @@ function pagRit(gebruiker, rit, url, h) {
         .join('')}</tbody><tfoot><tr><td colspan="3"><b>Totaal</b></td><td class="num"><b>${euro(kostenTotaal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`
     : '<div class="empty small">Nog geen kosten geboekt.</div>';
   const kostenForm = aanvullen
-    ? `<details class="uitklap licht"${kosten.length ? '' : ' open'}><summary>Kosten boeken</summary>
+    ? `<details class="uitklap licht"><summary>Kosten boeken</summary>
       <form method="post" action="/rit/${e(rit.id)}/kosten" enctype="multipart/form-data" class="form vrij kostenform">
         <div class="scan-soorten" role="radiogroup" aria-label="Soort kosten">
           ${KOSTEN_SOORTEN.map(([k, l], i) => `<label class="chipkeuze"><input type="radio" name="soort" value="${k}"${i === 0 ? ' checked' : ''}><span>${l}</span></label>`).join('')}
@@ -703,7 +703,8 @@ function pagRit(gebruiker, rit, url, h) {
         <p class="muted small" style="margin:0">Alleen voor de nacalculatie; deze kosten komen niet op de factuur.</p>
       </form></details>`
     : '';
-  const kostenKaart = `<section class="card" id="kosten"><div class="card-head"><h2>${icoon('euro')}Kosten</h2><span class="muted small">${euro(kostenTotaal)}</span></div>${kostenLijst}${kostenForm}</section>`;
+  // Standaard ingeklapt (V44): klik op de kop om kosten te zien of te boeken.
+  const kostenKaart = `<details class="card kosten-kaart" id="kosten"><summary class="card-head"><h2>${icoon('euro')}Kosten</h2><span class="muted small">${kosten.length ? `${kosten.length} ${kosten.length === 1 ? 'post' : 'posten'} · ` : ''}${euro(kostenTotaal)}</span></summary>${kostenLijst}${kostenForm}</details>`;
 
   // Nacalculatie
   let nacalculatie = '';

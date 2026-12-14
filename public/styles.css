@@ -1459,3 +1459,10 @@ table.xls col.xls-rijnr { width: 44px; }
 /* Eind op volgende dag (V43) */
 .dagform-punt-eind .dv-punt > .v-tijd, .dagform-punt-eind .dv-punt > .v-dag { grid-column: span 1; }
 @media (max-width: 600px) { .dagform-punt-eind .dv-punt > .v-dag { grid-column: span 1; } }
+
+/* Kosten op een rit: standaard ingeklapt (V44) */
+details.kosten-kaart > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
+details.kosten-kaart > summary::-webkit-details-marker { display: none; }
+details.kosten-kaart > summary h2::after { content: '▸'; margin-left: 8px; color: var(--muted); font-size: .8em; display: inline-block; transition: transform .15s; }
+details.kosten-kaart[open] > summary h2::after { transform: rotate(90deg); }
+details.kosten-kaart[open] > summary { margin-bottom: 12px; }

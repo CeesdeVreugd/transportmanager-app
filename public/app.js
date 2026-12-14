@@ -1543,3 +1543,11 @@ document.addEventListener('click', async (e) => {
   });
   document.querySelectorAll('[data-eind-dag]').forEach(function (d) { controleer(blok(d), false); });
 })();
+
+// Kosten op een rit (V44): ingeklapt, maar open als je via #kosten komt.
+(function () {
+  if (location.hash === '#kosten') {
+    var k = document.getElementById('kosten');
+    if (k && k.tagName === 'DETAILS') k.open = true;
+  }
+})();
