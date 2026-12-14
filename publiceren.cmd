@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V66: vrijgeven sorteerbaar, dubbele tabbalk weg"
+set "OMSCHRIJVING=Transport Manager V67: uurregels op al gefactureerd zetten bij Vrijgeven"
 
 echo.
 echo ============================================

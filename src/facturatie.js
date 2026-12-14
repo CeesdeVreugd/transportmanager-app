@@ -1329,14 +1329,14 @@ ${flash(url)}
 ${filterForm}
 <form method="post" action="/facturatie/vrijgeven" class="form vrij">
   ${terug}<input type="hidden" name="actie" value="vrijgeven">
-  <section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Nog vrij te geven</h2>${magSchrijven && (openRitten.length || openUren.length) ? `<button class="btn primary sm">${icoon('check')}Geselecteerde vrijgeven</button>` : ''}</div>
+  <section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Nog vrij te geven</h2>${magSchrijven && (openRitten.length || openUren.length) ? `<div class="actions"><button class="btn sm" name="markeer" value="gefactureerd" data-confirm="De geselecteerde regels op gefactureerd zetten? Ze zijn dan buiten de app om gefactureerd en komen niet meer op een factuur.">${icoon('check')}Al gefactureerd</button><button class="btn primary sm">${icoon('check')}Geselecteerde vrijgeven</button></div>` : ''}</div>
     <h3 class="sectiekop-klein">Ritten (${openRitten.length})</h3>${ritTabel(openRitten, 'rit')}
     <h3 class="sectiekop-klein">Uren (${openUren.length})</h3>${urenTabel(openUren, 'opdracht')}
   </section>
 </form>
 <form method="post" action="/facturatie/vrijgeven" class="form vrij">
   ${terug}<input type="hidden" name="actie" value="terugzetten">
-  <section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Vrijgegeven, nog niet gefactureerd</h2>${magSchrijven && (vrijRitten.length || vrijUren.length) ? '<button class="btn sm">Geselecteerde terugzetten</button>' : ''}</div>
+  <section class="card flush"><div class="card-head" style="padding:16px 18px 0"><h2>Vrijgegeven, nog niet gefactureerd</h2>${magSchrijven && (vrijRitten.length || vrijUren.length) ? `<div class="actions"><button class="btn sm" name="markeer" value="gefactureerd" data-confirm="De geselecteerde regels op gefactureerd zetten? Ze zijn dan buiten de app om gefactureerd en komen niet meer op een factuur.">${icoon('check')}Al gefactureerd</button><button class="btn sm">Geselecteerde terugzetten</button></div>` : ''}</div>
     <h3 class="sectiekop-klein">Ritten (${vrijRitten.length})</h3>${ritTabel(vrijRitten, 'rit')}
     <h3 class="sectiekop-klein">Uren (${vrijUren.length})</h3>${urenTabel(vrijUren, 'opdracht')}
   </section>
@@ -1451,6 +1451,15 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       const ritIds = (v._raw ? v._raw.getAll('rit') : []).slice(0, 2000);
       const opdIds = (v._raw ? v._raw.getAll('opdracht') : []).slice(0, 2000);
       let n = 0;
+      // Eenmalig: buiten de app al gefactureerd (V67). Verdwijnt uit vrijgeven en facturatie.
+      if (v.markeer === 'gefactureerd') {
+        const r = db.prepare("UPDATE ritten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE id = ? AND factuur_id IS NULL AND status = 'afgerond' AND factuur_status IN ('open', 'vrijgegeven')");
+        const o = db.prepare("UPDATE opdrachten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE id = ? AND factuur_id IS NULL AND status = 'afgerond' AND rit_id IS NULL AND factuur_status IN ('open', 'vrijgegeven')");
+        for (const id of ritIds) n += r.run(id).changes;
+        for (const id of opdIds) n += o.run(id).changes;
+        logActie(gebruiker, 'Gemarkeerd als al gefactureerd (buiten de app)', 'facturatie', null, `${n} item(s): ${[...ritIds, ...opdIds].join(', ').slice(0, 500)}`);
+        return terugNaar(terug, { ok: `${n} item(s) op gefactureerd gezet (buiten de app).` }), true;
+      }
       if (v.actie === 'vrijgeven') {
         const r = db.prepare("UPDATE ritten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND status = 'afgerond'");
         const o = db.prepare("UPDATE opdrachten SET factuur_status = 'vrijgegeven', vrijgegeven_op = datetime('now') WHERE id = ? AND factuur_status = 'open' AND status = 'afgerond' AND rit_id IS NULL");

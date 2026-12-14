@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 66 (66.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 67 (67.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V66.zip
-└── transportmanager-app-V66\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V67.zip
+└── transportmanager-app-V67\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,13 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Al gefactureerd zetten vanuit Vrijgeven (V67)
+
+- Op /facturatie/vrijgeven bij "Nog vrij te geven" en "Vrijgegeven, nog niet
+  gefactureerd" een knop **Al gefactureerd**: geselecteerde uurregels (en ritten)
+  op factuur_status 'gefactureerd' (buiten de app om). Gelogd met de ids.
+  Terugzetten van uren kan via Weekoverzicht (terugzetten).
 
 ## Vrijgeven: sorteren op kolom (V66)
 
