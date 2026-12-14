@@ -1,4 +1,4 @@
-import { escapeHtml, statusLabel } from './render.js';
+import { escapeHtml, statusLabel, icoon } from './render.js';
 import { viewerAttr, viewerVoorNaam } from './viewers.js';
 import { opdrachtTijdlijn } from './tijd.js';
 import { huidigeTijd } from './tijd.js';
@@ -1649,7 +1649,7 @@ ${
 
     <div class="dagform-knoppen">
       <button type="submit" class="btn primary">${isNieuw ? 'Dag opslaan' : 'Wijzigingen opslaan'}</button>
-      ${!isNieuw ? `<button type="submit" formaction="${actiePrefix}/verwijderen" class="btn ghost danger" data-confirm="Deze hele dag verwijderen?">Dag verwijderen</button>` : ''}
+      ${!isNieuw ? `<button type="submit" formaction="${actiePrefix}/verwijderen" formnovalidate class="btn ghost danger" data-confirm="Deze hele dag verwijderen?">Dag verwijderen</button>` : ''}
     </div>
   </form>`;
 }
@@ -2025,7 +2025,11 @@ export function pagWerkdagDetail({
   return `
 ${!bewerkbaar ? `<div class="melding">${escapeHtml(vergrendeldTekst)}</div>` : ''}
 <div class="pagehead"><div><h1>${werkdag ? escapeHtml(langeDatum(werkdag.datum)).replace(/^./, (c) => c.toUpperCase()) : 'Nieuwe dag'}</h1><p>Ritregistratie</p></div>
-  <a href="${terugUrl}" class="btn sm">← Terug</a>
+  <div class="actions">${
+    werkdag && !isNieuw && bewerkbaar
+      ? `<form method="post" action="${actiePrefix}/verwijderen" class="inline-form"><button class="btn sm ghost danger" data-confirm="De hele dag van ${escapeHtml(langeDatum(werkdag.datum))} verwijderen? Alle tijden, stops en kilometers van deze dag gaan weg; ritten worden opnieuw berekend.">${icoon('trash')}Dag verwijderen</button></form>`
+      : ''
+  }<a href="${terugUrl}" class="btn sm">← Terug</a></div>
 </div>
 <div class="dagblok">
   ${werkdagBlokHtml(werkdag, opdrachten, totalen, {
