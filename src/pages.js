@@ -1871,7 +1871,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
       const ritKnoppen = isRit
         ? `<div class="rit-snelknoppen">
             <a class="btn" href="/rit/${escapeHtml(openOpdracht.rit_id)}#documenten">${ICO.camera}Documenten scannen</a>
-            <a class="btn" href="/rit/${escapeHtml(openOpdracht.rit_id)}#kosten">${ICO.euro}Kosten boeken</a>
+            <a class="btn" href="/rit/${escapeHtml(openOpdracht.rit_id)}#kosten-boeken">${ICO.euro}Kosten boeken</a>
           </div>`
         : '';
       const isIntern = openOpdracht.kostenplaats === 'intern';

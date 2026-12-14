@@ -689,8 +689,9 @@ function pagRit(gebruiker, rit, url, h) {
         .join('')}</tbody><tfoot><tr><td colspan="3"><b>Totaal</b></td><td class="num"><b>${euro(kostenTotaal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`
     : '<div class="empty small">Nog geen kosten geboekt.</div>';
   const kostenForm = aanvullen
-    ? `<details class="uitklap licht" data-kosten-boeken><summary>${icoon('plus')}Kosten boeken</summary>
-      <form method="post" action="/rit/${e(rit.id)}/kosten" enctype="multipart/form-data" class="form vrij kostenform">
+    ? `<dialog class="kosten-dialoog" id="kosten-dialoog" aria-labelledby="kosten-dialoog-titel">
+      <div class="kosten-dialoog-kop"><h2 id="kosten-dialoog-titel">Kosten boeken</h2><button type="button" class="btn sm ghost" data-dialoog-sluit aria-label="Sluiten">✕</button></div>
+      <form method="post" action="/rit/${e(rit.id)}/kosten" enctype="multipart/form-data" class="form vrij kostenform" data-geen-annuleer>
         <div class="scan-soorten" role="radiogroup" aria-label="Soort kosten">
           ${KOSTEN_SOORTEN.map(([k, l], i) => `<label class="chipkeuze"><input type="radio" name="soort" value="${k}"${i === 0 ? ' checked' : ''}><span>${l}</span></label>`).join('')}
         </div>
@@ -701,12 +702,12 @@ function pagRit(gebruiker, rit, url, h) {
         </div>
         <label class="btn scan-knop">${icoon('camera')}Foto van de bon<input type="file" name="bon" accept="image/*,application/pdf" capture="environment" hidden data-bon-invoer></label>
         <span class="muted small" data-bon-naam></span>
-        <button type="submit" class="btn primary block">Kosten opslaan</button>
+        <div class="kosten-dialoog-knoppen"><button type="button" class="btn" data-dialoog-sluit>Annuleren</button><button type="submit" class="btn primary">Kosten opslaan</button></div>
         <p class="muted small" style="margin:0">Alleen voor de nacalculatie; deze kosten komen niet op de factuur.</p>
-      </form></details>`
+      </form></dialog>`
     : '';
   // Standaard ingeklapt (V44): klik op de kop om kosten te zien of te boeken.
-  const kostenKaart = `<details class="card kosten-kaart" id="kosten"><summary class="card-head"><h2>${icoon('euro')}Kosten</h2><span class="kosten-kopr"><span class="muted small">${kosten.length ? `${kosten.length} ${kosten.length === 1 ? 'post' : 'posten'} · ` : ''}${euro(kostenTotaal)}</span>${aanvullen ? `<button type="button" class="btn sm primary kosten-plus" data-kosten-plus aria-label="Kosten boeken" title="Kosten boeken">${icoon('plus')}</button>` : ''}</span></summary>${kostenLijst}${kostenForm}</details>`;
+  const kostenKaart = `<details class="card kosten-kaart" id="kosten"><summary class="card-head"><h2>${icoon('euro')}Kosten</h2><span class="kosten-kopr"><span class="muted small">${kosten.length ? `${kosten.length} ${kosten.length === 1 ? 'post' : 'posten'} · ` : ''}${euro(kostenTotaal)}</span>${aanvullen ? `<button type="button" class="btn primary kosten-plus" data-kosten-plus aria-label="Kosten boeken" title="Kosten boeken">${icoon('plus')}<span>Kosten</span></button>` : ''}</span></summary>${kostenLijst}</details>${kostenForm}`;
 
   // Nacalculatie
   let nacalculatie = '';

@@ -876,6 +876,7 @@ function boekEenvoudigeUren(chauffeurId, v, { kantoor = false } = {}) {
     kostenplaats, omschrijving, opmerking, van, tot, eindDag, pauze || null, id
   );
   zetKostenplaatsStatus(id, kostenplaats);
+  herberekenWerkdagTijden(werkdag.id);
   return { werkdagId: werkdag.id, opdrachtId: id, label: `${kostenplaats === 'intern' ? 'Intern' : klant.naam}, ${van}–${tot}: ${omschrijving}` };
 }
 
@@ -1271,6 +1272,8 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
   const behoudenIds = new Set();
 
   opdrachten.forEach((o, i) => {
+    // Helemaal lege nieuwe regel (niets ingevuld): niet opslaan (V63).
+    if (!o.id && !o.start_tijd && !o.eind_tijd && !o.rit_id && !o.klant_id && o.start_km == null && o.eind_km == null && !(o.stops || []).length && !o.omschrijving) return;
     // Rit-koppeling: alleen als het formulier er een veld voor had.
     if (o.rit_id !== undefined) {
       const huidig = bestaand.find((b) => b.id === o.id);
@@ -1306,7 +1309,15 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
     } else {
       opdrachtId = nieuweId();
       behoudenIds.add(opdrachtId);
-      const status = o.eind_tijd || o.eind_km != null ? 'afgerond' : 'bezig';
+      // Alleen "bezig" (= rijdt nu) als het de lopende dag van vandaag is en de
+      // chauffeur nergens anders al rijdt (V63). Anders is het een correctie
+      // achteraf en dus afgerond.
+      const wdInfo = db.prepare('SELECT chauffeur_id, datum FROM werkdagen WHERE id = ?').get(werkdagId) || {};
+      const elders = db
+        .prepare("SELECT 1 FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE w.chauffeur_id = ? AND o.status = 'bezig' AND o.werkdag_id != ? LIMIT 1")
+        .get(wdInfo.chauffeur_id || '', werkdagId);
+      const magLopen = wdInfo.datum === vandaagIso() && !elders && !opdrachten.slice(i + 1).length;
+      const status = o.eind_tijd || o.eind_km != null || !magLopen ? 'afgerond' : 'bezig';
       db.prepare(
         `INSERT INTO opdrachten (id, werkdag_id, volgorde, klant_id, tariefafspraak_id, start_tijd, start_plaats, start_km, eind_tijd, eind_plaats, eind_km, status, rit_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -1327,6 +1338,8 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
       );
     }
     if (o.eind_dag !== undefined) db.prepare('UPDATE opdrachten SET eind_dag = ? WHERE id = ?').run(o.eind_tijd ? o.eind_dag : null, opdrachtId);
+    // Eindtijd ingevuld bij corrigeren = dit deel is klaar (V63).
+    if (o.eind_tijd) db.prepare("UPDATE opdrachten SET status = 'afgerond' WHERE id = ? AND status = 'bezig'").run(opdrachtId);
     if (o.kostenplaats !== undefined) {
       // Een rit die niet (meer) geldig is, valt terug op "geen kostenplaats".
       const kpNieuw = o.kostenplaats === 'rit' && !o.rit_id ? null : o.kostenplaats;
@@ -1350,9 +1363,35 @@ function vervangOpdrachten(werkdagId, opdrachten, { magTarief }) {
 }
 
 // Werkt een bestaande dag (alle opdracht-blokken + hun stops) in één keer bij.
+// Begin- en eindtijd van de dag volgen uit de delen (V63): vroegste begin en
+// laatste einde. Loopt er nog iets, dan heeft de dag nog geen eindtijd.
+function herberekenWerkdagTijden(werkdagId) {
+  const wd = db.prepare('SELECT * FROM werkdagen WHERE id = ?').get(werkdagId);
+  if (!wd) return;
+  const delen = haalOpdrachtenMetDetails(werkdagId);
+  let start = null;
+  let eind = null;
+  let loopt = false;
+  for (const o of delen) {
+    if (!o.start_tijd) continue;
+    const tl = opdrachtTijdlijn(o, o.dagregels || []);
+    if (tl.start != null && (start == null || tl.start < start)) start = tl.start;
+    if (o.status === 'bezig' || !o.eind_tijd) {
+      if (o.status === 'bezig') loopt = true;
+      continue;
+    }
+    if (tl.eind != null && (eind == null || tl.eind > eind)) eind = tl.eind;
+  }
+  if (start == null) return;
+  const hhmm = (m) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  db.prepare('UPDATE werkdagen SET start_tijd = ?, eind_tijd = ? WHERE id = ?').run(hhmm(start), loopt || eind == null ? (loopt ? null : wd.eind_tijd) : eind === 1440 ? '00:00' : hhmm(eind), werkdagId);
+}
+
 function slaVolledigeDagOp(werkdagId, v, { magTarief }) {
   vervangOpdrachten(werkdagId, verzamelOpdrachtenUitFormulier(v, { magTarief }), { magTarief });
   splitsWerkdagOverMiddernacht(werkdagId);
+  herstelOnmogelijkRijden();
+  herberekenWerkdagTijden(werkdagId);
   // Datum van de dag corrigeren (V43): niet in de toekomst. Een chauffeur alleen
   // binnen zijn correctietermijn; kantoor (magTarief) altijd.
   if (/^\d{4}-\d{2}-\d{2}$/.test(v.datum || '') && v.datum <= vandaagIso() && (magTarief || chauffeurMagDatumInvoeren(v.datum))) {
@@ -4506,6 +4545,40 @@ server.listen(POORT, () => {
 // Rijtijden (V42): elke 2 minuten de lopende ritten nalopen en de chauffeur
 // een pushmelding sturen bij 4 uur / 4,5 uur zonder pauze, 9 uur rijtijd of
 // 13 uur werkdag. Elke melding één keer per werkdag (pauze: per rijblok).
+// Onmogelijke "rijdt nu"-situaties opruimen (V63): een deel met eindtijd is
+// klaar, en een chauffeur kan maar op één plek tegelijk rijden — alleen zijn
+// nieuwste open deel blijft open.
+function herstelOnmogelijkRijden() {
+  const geraakt = new Set();
+  for (const r of db.prepare("SELECT id, rit_id FROM opdrachten WHERE status = 'bezig' AND eind_tijd IS NOT NULL").all()) {
+    db.prepare("UPDATE opdrachten SET status = 'afgerond' WHERE id = ?").run(r.id);
+    if (r.rit_id) geraakt.add(r.rit_id);
+  }
+  const open = db
+    .prepare(
+      `SELECT o.id, o.rit_id, w.chauffeur_id FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id
+       WHERE o.status = 'bezig' ORDER BY w.chauffeur_id, w.datum DESC, o.start_tijd DESC, o.aangemaakt_op DESC`
+    )
+    .all();
+  const gezien = new Set();
+  for (const r of open) {
+    if (!gezien.has(r.chauffeur_id)) {
+      gezien.add(r.chauffeur_id);
+      continue;
+    }
+    db.prepare("UPDATE opdrachten SET status = 'afgerond' WHERE id = ?").run(r.id);
+    if (r.rit_id) geraakt.add(r.rit_id);
+  }
+  for (const ritId of geraakt) herberekenRit(ritId);
+  return geraakt.size;
+}
+try {
+  herstelOnmogelijkRijden();
+  for (const w of db.prepare("SELECT id FROM werkdagen WHERE status = 'afgerond'").all()) herberekenWerkdagTijden(w.id);
+} catch (fout) {
+  console.error('Herstel rijdt-nu mislukt:', fout.message);
+}
+
 function controleerRijtijden() {
   try {
     const dagen = db

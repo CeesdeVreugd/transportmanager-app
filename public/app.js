@@ -1588,21 +1588,40 @@ document.addEventListener('click', async (e) => {
   }
 })();
 
-// "+" bij Kosten (V45): kaart én boekformulier openen, cursor in Bedrag.
+// "+" bij Kosten (V63): klein pop-upvenster met de kostensoorten en het formulier.
+function openKostenDialoog() {
+  var d = document.getElementById('kosten-dialoog');
+  if (!d || typeof d.showModal !== 'function') return false;
+  if (!d.open) d.showModal();
+  var bedrag = d.querySelector('[name="bedrag"]');
+  if (bedrag) setTimeout(function () { bedrag.focus(); }, 30);
+  return true;
+}
 document.addEventListener('click', function (ev) {
   var knop = ev.target.closest && ev.target.closest('[data-kosten-plus]');
-  if (!knop) return;
-  ev.preventDefault();
-  ev.stopPropagation();
-  var kaart = document.getElementById('kosten');
-  if (kaart) kaart.open = true;
-  var boeken = kaart && kaart.querySelector('[data-kosten-boeken]');
-  if (boeken) {
-    boeken.open = true;
-    var bedrag = boeken.querySelector('[name="bedrag"]');
-    if (bedrag) setTimeout(function () { bedrag.focus(); bedrag.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 50);
+  if (knop) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openKostenDialoog();
+    return;
+  }
+  var sluit = ev.target.closest && ev.target.closest('[data-dialoog-sluit]');
+  if (sluit) {
+    var dlg = sluit.closest('dialog');
+    if (dlg) {
+      var f = dlg.querySelector('form');
+      if (f) f.reset();
+      dlg.close();
+    }
+    return;
+  }
+  // Klik naast het venster (op de achtergrond) sluit het ook.
+  if (ev.target.tagName === 'DIALOG' && ev.target.classList.contains('kosten-dialoog')) {
+    var r = ev.target.getBoundingClientRect();
+    if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) ev.target.close();
   }
 });
+if (location.hash === '#kosten-boeken') setTimeout(openKostenDialoog, 50);
 
 // Keuzelijst die bij wijzigen meteen het formulier verstuurt (bijv. chauffeur kiezen).
 document.addEventListener('change', function (ev) {

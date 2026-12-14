@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V62: groupage toont klanten van de zendingen"
+set "OMSCHRIJVING=Transport Manager V63: kosten-pop-up, geen onterechte rijdt-nu, dagtijden uit ritten"
 
 echo.
 echo ============================================

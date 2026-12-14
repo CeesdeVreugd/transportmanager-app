@@ -1465,12 +1465,17 @@ table.xls col.xls-rijnr { width: 44px; }
 /* Kosten op een rit: standaard ingeklapt (V44) */
 details.kosten-kaart > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
 details.kosten-kaart > summary::-webkit-details-marker { display: none; }
-details.kosten-kaart > summary h2::after { content: '▸'; margin-left: 8px; color: var(--muted); font-size: .8em; display: inline-block; transition: transform .15s; }
-details.kosten-kaart[open] > summary h2::after { transform: rotate(90deg); }
 details.kosten-kaart[open] > summary { margin-bottom: 12px; }
 .kosten-kopr { display: inline-flex; align-items: center; gap: 10px; }
-.kosten-plus { width: 34px; height: 34px; padding: 0; justify-content: center; border-radius: 10px; }
-.kosten-plus svg { width: 18px; height: 18px; margin: 0; }
+.kosten-plus { height: 42px; padding: 0 16px 0 12px; gap: 6px; border-radius: 12px; font-size: 15px; font-weight: 600; }
+.kosten-plus svg { width: 22px; height: 22px; margin: 0; }
+dialog.kosten-dialoog { border: 0; border-radius: 16px; padding: 18px 20px 20px; width: min(460px, calc(100vw - 24px)); max-height: calc(100vh - 32px); box-shadow: 0 20px 60px rgba(11, 27, 77, .25); }
+dialog.kosten-dialoog::backdrop { background: rgba(11, 27, 77, .35); }
+.kosten-dialoog-kop { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.kosten-dialoog-kop h2 { margin: 0; font-size: 19px; }
+.kosten-dialoog .fgrid { grid-template-columns: 1fr 1fr; }
+.kosten-dialoog .fgrid .breed { grid-column: 1 / -1; }
+.kosten-dialoog-knoppen { display: flex; justify-content: flex-end; gap: 8px; }
 details[data-kosten-boeken] > summary svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
 
 /* Uren per chauffeur (V46) */

@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 62 (62.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 63 (63.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V62.zip
-└── transportmanager-app-V62\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V63.zip
+└── transportmanager-app-V63\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,23 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Kosten-pop-up, "rijdt nu" en dagtijden (V63)
+
+- Kosten op een rit: geen pijltje meer, grote knop "+ Kosten" die een klein
+  pop-upvenster (dialog) opent met de kostensoorten, bedrag, datum,
+  omschrijving en bon; Annuleren/✕/klik ernaast sluit. Link "Kosten boeken"
+  vanuit Urenregistratie opent hem direct (#kosten-boeken).
+- "Rijdt nu" kan niet meer ontstaan door Dag corrigeren: een nieuw deel zonder
+  eindtijd is alleen "bezig" op de lopende dag van vandaag als de chauffeur
+  nergens anders rijdt; anders afgerond. Een deel dat een eindtijd krijgt, wordt
+  afgerond. herstelOnmogelijkRijden() ruimt bij opstarten en na elke correctie
+  op: deel met eindtijd = afgerond; per chauffeur blijft alleen het nieuwste
+  open deel open.
+- Begin- en eindtijd van een dag worden herberekend uit de delen
+  (herberekenWerkdagTijden), na corrigeren, na uren boeken en eenmalig bij
+  opstarten voor afgeronde dagen.
+- Lege nieuwe regel in Dag corrigeren wordt niet meer opgeslagen.
 
 ## Groupage: klanten van de zendingen tonen (V62)
 
