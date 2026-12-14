@@ -1551,6 +1551,35 @@ export function kostenplaatsOptiesHtml(opdracht, { ritten = [], klanten = [], ri
 function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspraken = [], ritten = [], magTariefZien } = {}) {
   const dagregels = opdracht.dagregels || [];
   const gebruikRit = ritten.length || opdracht.rit_id;
+  const lijstKp = [...ritten];
+  if (opdracht.rit_id && !lijstKp.some((r) => r.id === opdracht.rit_id)) lijstKp.unshift({ id: opdracht.rit_id, ritnummer: opdracht.rit_nummer, naam: opdracht.rit_naam, klant_naam: opdracht.klant_naam });
+  if (opdracht.id && isEenvoudigeUren(opdracht)) {
+    // Klant/intern (V61): van, tot, pauze, omschrijving, opmerking — geen stops.
+    const h = (n, w) => `<input type="hidden" name="${n}" value="${escapeHtml(w ?? '')}">`;
+    return `<section class="dagform-opdracht opdracht-blok">
+    ${h('opdracht_id', opdracht.id)}${h('opdracht_klant_id', '')}${h('opdracht_start_plaats', opdracht.start_plaats)}${h('opdracht_start_km', opdracht.start_km)}${h('opdracht_eind_plaats', opdracht.eind_plaats)}${h('opdracht_eind_km', opdracht.eind_km)}${h('opdracht_eind_dag', opdracht.eind_dag || 0)}
+    <div class="dagform-opdrachtkop">
+      <span class="dagform-nr groot opdracht-volgnummer">${index + 1}</span>
+      <span class="dagform-opdrachttitel">${opdracht.kostenplaats === 'intern' ? 'Intern' : 'Klant'}</span>
+      <button type="button" class="btn sm ghost danger opdracht-verwijderen-knop" title="Deze uren verwijderen">Verwijderen</button>
+    </div>
+    <div class="dagform-velden dv-klant">
+      <label class="v-breed">Kostenplaats (rit, klant of intern)
+        <select name="opdracht_kp">${kostenplaatsOptiesHtml(opdracht, { ritten: lijstKp, klanten })}</select>
+      </label>
+      <label class="v-breed">Omschrijving
+        <input type="text" name="opdracht_omschrijving" maxlength="200" value="${escapeHtml(opdracht.omschrijving || '')}">
+      </label>
+    </div>
+    <div class="kp-uren-grid">
+      <label>Van<input type="time" name="opdracht_start_tijd" value="${escapeHtml(opdracht.start_tijd || '')}" required></label>
+      <label>Tot<input type="time" name="opdracht_eind_tijd" value="${escapeHtml(opdracht.eind_tijd || '')}" required></label>
+      <label>Pauze (min)<input type="number" name="opdracht_pauze" min="0" max="600" step="5" value="${Number(opdracht.pauze_minuten) || 0}" inputmode="numeric"></label>
+      <label class="kp-opm">Opmerking<input type="text" name="opdracht_opmerking" maxlength="500" value="${escapeHtml(opdracht.opmerking || '')}"></label>
+    </div>
+    <p class="muted small" style="margin:6px 0 0">Tot vóór van = door tot de volgende dag.</p>
+  </section>`;
+  }
   if (gebruikRit) {
     // Vanaf V14 hoort elk deel van de dag bij een rit; de klant komt van de rit.
     const lijst = [...ritten];
@@ -1558,6 +1587,8 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
     return `<section class="dagform-opdracht opdracht-blok">
     <input type="hidden" name="opdracht_id" value="${escapeHtml(opdracht.id || '')}" class="opdracht-id-veld">
     <input type="hidden" name="opdracht_klant_id" value="${escapeHtml(opdracht.rit_id ? '' : opdracht.klant_id || '')}">
+    <input type="hidden" name="opdracht_pauze" value="${Number(opdracht.pauze_minuten) || ''}">
+    <input type="hidden" name="opdracht_opmerking" value="${escapeHtml(opdracht.opmerking || '')}">
     <div class="dagform-opdrachtkop">
       <span class="dagform-nr groot opdracht-volgnummer">${index + 1}</span>
       <span class="dagform-opdrachttitel">${opdracht.kostenplaats === 'intern' ? 'Intern' : opdracht.rit_id || !opdracht.id ? 'Rit' : 'Klant'}</span>
@@ -1585,6 +1616,10 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
   }
   return `<section class="dagform-opdracht opdracht-blok">
     <input type="hidden" name="opdracht_id" value="${escapeHtml(opdracht.id || '')}" class="opdracht-id-veld">
+    <input type="hidden" name="opdracht_kp" value="-">
+    <input type="hidden" name="opdracht_omschrijving" value="${escapeHtml(opdracht.omschrijving || '')}">
+    <input type="hidden" name="opdracht_pauze" value="${Number(opdracht.pauze_minuten) || ''}">
+    <input type="hidden" name="opdracht_opmerking" value="${escapeHtml(opdracht.opmerking || '')}">
     <div class="dagform-opdrachtkop">
       <span class="dagform-nr groot opdracht-volgnummer">${index + 1}</span>
       <span class="dagform-opdrachttitel">Opdracht</span>
@@ -1683,9 +1718,21 @@ ${
 
 // Alleen-lezen weergave van een afgeronde opdracht (gebruikt in het live
 // "vandaag"-blok voor al afgesloten opdrachten eerder op de dag).
+function isEenvoudigeUren(o) {
+  return !o.rit_id && (o.kostenplaats === 'klant' || o.kostenplaats === 'intern') && !(o.dagregels || []).length;
+}
 function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = '', open = false } = {}) {
   const totalen = opdracht.totalen || { kmTotaal: null, nettoMinuten: 0, pauzeMinuten: 0 };
   const dagregels = opdracht.dagregels || [];
+  if (isEenvoudigeUren(opdracht)) {
+    const intern = opdracht.kostenplaats === 'intern';
+    const eind = opdracht.eind_tijd ? `${escapeHtml(opdracht.eind_tijd)}${Number(opdracht.eind_dag) > 0 ? ' (+1 dag)' : ''}` : '—';
+    return `<div class="opdracht-samenvatting uren-eenvoudig">
+      <div class="os-titel">${escapeHtml(intern ? 'Intern' : opdracht.klant_naam || 'Klant')} · ${escapeHtml(opdracht.omschrijving || '')}${intern ? ' <span class="badge">niet facturabel</span>' : ''}</div>
+      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${eind} · ${totalen.pauzeMinuten ? `${formatMinuten(totalen.pauzeMinuten)} pauze · ` : ''}${formatMinuten(totalen.nettoMinuten)} netto</div>
+      ${opdracht.opmerking ? `<div class="os-meta">${escapeHtml(opdracht.opmerking)}</div>` : ''}
+    </div>`;
+  }
   return `<details class="opdracht-samenvatting"${open ? ' open' : ''}>
     <summary>
       <div class="os-titel">${opdracht.rit_nummer ? `Rit ${escapeHtml(String(opdracht.rit_nummer))} · ` : ''}${escapeHtml(opdracht.kostenplaats === 'intern' ? 'Intern' : opdracht.klant_naam || 'Geen opdrachtgever')}${opdracht.omschrijving && !opdracht.rit_id ? ` · ${escapeHtml(opdracht.omschrijving)}` : ''}</div>
@@ -1992,15 +2039,21 @@ export function ritKiezerHtml({ ritten = [], magAanmaken = false, gekozen = '', 
 // klant + omschrijving, Intern = omschrijving (niet facturabel). Tabs zonder JS.
 export function urenStartHtml({ ritStart, klanten = [], standaardBeginplaats = '', actiePrefix = '/chauffeur/uren', tab = 'rit' }) {
   const t = ['rit', 'klant', 'intern'].includes(tab) ? tab : 'rit';
-  const plaatsKm = `<div class="dagform-velden dv-punt">
-      <label class="v-plaats">Beginplaats
-        <input type="text" data-locatie name="start_plaats" value="${escapeHtml(standaardBeginplaats || '')}" placeholder="Waar begin je?">
-      </label>
-      <label class="v-km2">Kilometerstand (optioneel)
-        <input type="number" step="1" min="0" name="start_km" inputmode="numeric">
-      </label>
-    </div>`;
-  const klantForm = `<form method="post" action="${actiePrefix}/starten" class="form kp-form">
+  const vandaag = huidigeDatumIso();
+  // Klant en intern (V61): gewoon van, tot, pauze, omschrijving en opmerking.
+  const urenVelden = `<div class="kp-uren-grid">
+      <label>Datum<input type="date" name="datum" value="${vandaag}" max="${vandaag}" required></label>
+      <label>Van<input type="time" name="van_tijd" required></label>
+      <label>Tot<input type="time" name="tot_tijd" required></label>
+      <label>Pauze (min)<input type="number" name="pauze" min="0" max="600" step="5" value="0" inputmode="numeric"></label>
+    </div>
+    <label>Omschrijving
+      <input type="text" name="omschrijving" required maxlength="200" placeholder="Wat heb je gedaan?">
+    </label>
+    <label>Opmerking <span class="muted small">(optioneel)</span>
+      <input type="text" name="opmerking" maxlength="500">
+    </label>`;
+  const klantForm = `<form method="post" action="${actiePrefix}/boeken" class="form kp-form">
     <input type="hidden" name="kostenplaats" value="klant">
     <p class="muted small" style="margin:0">Uren voor een klant zonder rit, bijvoorbeeld laad- of loswerk, wachten of werk op locatie. Deze uren worden gefactureerd.</p>
     <label>Klant
@@ -2009,23 +2062,17 @@ export function urenStartHtml({ ritStart, klanten = [], standaardBeginplaats = '
         ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
       </select>
     </label>
-    <label>Omschrijving
-      <input type="text" name="omschrijving" required maxlength="200" placeholder="Wat ga je doen?">
-    </label>
-    ${plaatsKm}
-    <button type="submit" class="btn btn-start block">Uren starten op klant</button>
+    ${urenVelden}
+    <button type="submit" class="btn btn-start block">Uren boeken op klant</button>
   </form>`;
-  const internForm = `<form method="post" action="${actiePrefix}/starten" class="form kp-form">
+  const internForm = `<form method="post" action="${actiePrefix}/boeken" class="form kp-form">
     <input type="hidden" name="kostenplaats" value="intern">
     <p class="muted small" style="margin:0">Interne uren, bijvoorbeeld onderhoud, werkplaats, opleiding of kantoor. Deze uren zijn <b>niet facturabel</b>.</p>
-    <label>Omschrijving
-      <input type="text" name="omschrijving" required maxlength="200" placeholder="Wat ga je doen?">
-    </label>
-    ${plaatsKm}
-    <button type="submit" class="btn btn-start block">Interne uren starten</button>
+    ${urenVelden}
+    <button type="submit" class="btn btn-start block">Interne uren boeken</button>
   </form>`;
   return `<section class="card urenstart" id="starten">
-  <div class="card-head"><div><h2>Uren starten</h2><p class="muted small" style="margin:2px 0 0">Kies eerst waarop je uren komen: een rit, een klant of intern.</p></div></div>
+  <div class="card-head"><div><h2>Uren registreren</h2><p class="muted small" style="margin:2px 0 0">Kies eerst waarop je uren komen: een rit, een klant of intern.</p></div></div>
   <input type="radio" name="kp-tab" id="kp-rit" class="kp-radio"${t === 'rit' ? ' checked' : ''}>
   <input type="radio" name="kp-tab" id="kp-klant" class="kp-radio"${t === 'klant' ? ' checked' : ''}>
   <input type="radio" name="kp-tab" id="kp-intern" class="kp-radio"${t === 'intern' ? ' checked' : ''}>
@@ -2053,6 +2100,7 @@ export function pagUrenregistratie({
   fout,
   opgeslagen,
   kpTab = 'rit',
+  geboekt = '',
 }) {
   const historieHtml = historie.length
     ? `<section class="card"><div class="rows">${historie
@@ -2073,6 +2121,7 @@ export function pagUrenregistratie({
     vandaagOpdrachten.some((o) => o.status === 'bezig') ? 'Meld per stop je aankomst en vertrek. Scan je documenten en boek je kosten op de rit.' : 'Kies of je uren op een rit, een klant of intern komen.'
   }</p></div>${ritStart && ritStart.magAanmaken ? `<div class="actions"><a class="btn" href="/rit">${ICO.lijst}Alle ritten</a></div>` : ''}</div>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
+${geboekt ? `<div class="melding melding-succes">Uren geboekt: ${escapeHtml(geboekt)}</div>` : ''}
 <div class="dagblok">
   ${werkdagBlokHtml(vandaagWerkdag, vandaagOpdrachten, vandaagTotalen, {
     vandaag: true,

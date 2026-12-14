@@ -1528,3 +1528,14 @@ table.urenregels td { vertical-align: middle; }
 #kp-rit:checked ~ .kp-p-rit, #kp-klant:checked ~ .kp-p-klant, #kp-intern:checked ~ .kp-p-intern { display: block; }
 .urenstart .kp-form { display: grid; gap: 12px; }
 .urenstart .ritkiezer { padding: 0; border: 0; box-shadow: none; background: none; }
+
+/* Eenvoudige uren klant/intern (V61) */
+.kp-uren-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 10px; }
+.kp-uren-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.kp-uren-grid .kp-opm { grid-column: 1 / -1; }
+.dagform-opdracht .kp-uren-grid { margin-top: 10px; grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 520px) { .kp-uren-grid { grid-template-columns: 1fr 1fr; } }
+.opdracht-samenvatting.uren-eenvoudig { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; }
+.uurkaart-kop { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 18px; margin-bottom: 16px; }
+.uurkaart-kop-tekst { display: flex; align-items: baseline; gap: 12px; flex: 1; flex-wrap: wrap; }
+.uurkaart-kop-tekst b { font-size: 18px; color: var(--basic); }

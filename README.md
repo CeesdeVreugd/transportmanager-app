@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 60 (60.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 62 (62.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V60.zip
-└── transportmanager-app-V60\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V62.zip
+└── transportmanager-app-V62\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,30 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Groupage: klanten van de zendingen tonen (V62)
+
+- Een groupage-rit heeft geen eigen klant. Waar de klant van een rit-deel wordt
+  getoond (dagpagina, verloop, Urenbeheer, per-dag-overzichten) staat nu
+  "Groupage: <klanten van de zendingen>" in plaats van leeg/onbekend.
+- In de keuzelijsten (Dag corrigeren, Urenbeheer) staat een groupage-rit als
+  "<ritnummer> – Groupage".
+
+## Uren op klant/intern zonder stops; terug naar uurkaart (V61)
+
+- Klant en intern zijn een eenvoudige boeking: datum, van, tot, pauze (min),
+  omschrijving en opmerking (POST /chauffeur/uren/boeken, boekEenvoudigeUren).
+  Geen starten/stoppen, geen stops of km. Tot vóór van = over middernacht
+  (eind_dag 1, niet gesplitst). Overlap met een rit of andere uren op die dag
+  wordt geweigerd; pauze mag niet langer zijn dan de gewerkte tijd.
+- Kolommen `opdrachten.pauze_minuten` en `opdrachten.opmerking`; de pauze telt
+  mee in berekenOpdrachtTotalen (dus ook in Urenbeheer en op de factuur).
+- Dag corrigeren: klant/intern-regels tonen alleen kostenplaats, omschrijving,
+  van, tot, pauze en opmerking. Formuliervelden per blok altijd gelijk.
+- Let op: veldnamen "van"/"tot" worden door de beveiliging als datum
+  behandeld; tijdvelden heten daarom van_tijd/tot_tijd.
+- Dag in Urenbeheer: bovenaan de uurkaart (nummer, week, medewerker) met
+  "Terug naar uurkaart"; Terug en Dag verwijderen gaan naar de uurkaart.
 
 ## XML voor Reeleezee (V60)
 

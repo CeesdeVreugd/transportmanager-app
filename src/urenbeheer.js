@@ -201,7 +201,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
   const regels = urenregels(kaart, h);
   const ritten = db
     .prepare(
-      `SELECT r.id, r.ritnummer, r.datum, r.factuur_id, k.naam AS klant FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
+      `SELECT r.id, r.ritnummer, r.datum, r.factuur_id, COALESCE(k.naam, CASE WHEN r.prijs_type = 'groupage' THEN 'Groupage' END) AS klant FROM ritten r LEFT JOIN klanten k ON k.id = r.klant_id
        WHERE r.status != 'geannuleerd' AND (r.factuur_id IS NULL OR r.id IN (SELECT rit_id FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id WHERE w.chauffeur_id = ? AND w.datum BETWEEN ? AND ?))
        ORDER BY r.ritnummer DESC LIMIT 400`
     )
@@ -245,7 +245,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
   <td class="num"><b>${urenDec(t.nettoMinuten || 0)}</b></td>
   <td class="num nowrap">${tariefFactuur}</td>
   <td class="num nowrap">${h.kostprijsPerUur ? h.euro(h.kostprijsPerUur) : '—'}</td>
-  <td>${e(werkdag.opmerkingen || '')}</td>
+  <td>${e([o.opmerking, werkdag.opmerkingen].filter(Boolean).join(' · '))}</td>
   <td class="num">${t.kmTotaal != null ? t.kmTotaal.toLocaleString('nl-NL') : '—'}</td>
   <td>${rit ? `<a class="btn sm ghost" href="/rit/${e(rit.id)}">Ga naar rit</a>` : ''}</td>
 </tr>`;
@@ -306,3 +306,19 @@ export function startUurkaartPlanner(vandaagIso) {
   setInterval(run, 15 * 60 * 1000).unref();
 }
 export { addDagen };
+
+// Kop boven een dag in Urenbeheer (V61): bij welke uurkaart hoort deze dag,
+// met de weg terug naar die kaart (i.p.v. de oude chauffeurkeuze).
+export function uurkaartVoorDag(gebruikerId, datum) {
+  return zorgVoorKaart(gebruikerId, datum);
+}
+export function uurkaartKopHtml(gebruikerId, datum) {
+  const kaart = uurkaartVoorDag(gebruikerId, datum);
+  const g = db.prepare('SELECT naam FROM gebruikers WHERE id = ?').get(gebruikerId) || {};
+  if (!kaart) return '';
+  return `<nav class="card uurkaart-kop">
+  <a class="btn sm" href="/planner/uren/kaart/${e(kaart.id)}">← Terug naar uurkaart</a>
+  <div class="uurkaart-kop-tekst"><span class="muted small">Uurkaart</span><b>${e(kaart.kaartnummer)}</b><span>Week ${kaart.week}, ${kaart.jaar}</span><span>${e(g.naam || '')}</span></div>
+  <a class="btn sm ghost" href="/planner/uren">Alle uurkaarten</a>
+</nav>`;
+}
