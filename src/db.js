@@ -887,6 +887,11 @@ voegKolomToeIndienNodig('opdrachten', 'pauze_minuten', 'INTEGER');
 voegKolomToeIndienNodig('ritten', 'tariefafspraak_id', 'TEXT');
 // Werktype per tariefafspraak (V69): rit_regie, rit_vast of klant (uren op klant).
 voegKolomToeIndienNodig('tariefafspraken', 'werktype', 'TEXT');
+// Tijdverschil t.o.v. Nederland in minuten (V73), bijv. Engeland = -60.
+// Tijden worden lokaal opgeslagen; berekeningen rekenen om naar NL-tijd.
+voegKolomToeIndienNodig('dagregels', 'tv', 'INTEGER');
+voegKolomToeIndienNodig('opdrachten', 'start_tv', 'INTEGER');
+voegKolomToeIndienNodig('opdrachten', 'eind_tv', 'INTEGER');
 db.exec("UPDATE tariefafspraken SET werktype = CASE WHEN type = 'vast_per_rit' THEN 'rit_vast' ELSE 'rit_regie' END WHERE werktype IS NULL");
 voegKolomToeIndienNodig('opdrachten', 'opmerking', 'TEXT');
 db.exec("UPDATE opdrachten SET kostenplaats = CASE WHEN rit_id IS NOT NULL THEN 'rit' WHEN klant_id IS NOT NULL THEN 'klant' ELSE NULL END WHERE kostenplaats IS NULL");

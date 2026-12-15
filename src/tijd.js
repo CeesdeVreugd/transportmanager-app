@@ -95,33 +95,88 @@ export default {
   maandBereikVanDatum,
 };
 
+// Tijdverschil t.o.v. Nederland (V73). Tijden worden opgeslagen zoals de
+// chauffeur ze op de klok ziet (lokaal) met het verschil erbij; rekenen gebeurt
+// in Nederlandse tijd: NL = lokaal − verschil (Engeland 15:00, −60 → NL 16:00).
+export const TIJDVERSCHILLEN = [
+  [0, 'NL-tijd'],
+  [-60, '−1 uur (Engeland, Ierland, Portugal)'],
+  [60, '+1 uur (Finland, Baltische staten, Roemenië, Bulgarije, Griekenland)'],
+  [-120, '−2 uur'],
+  [120, '+2 uur (Turkije, Oekraïne-oost)'],
+];
+export function geldigTijdverschil(w) {
+  const n = Number(w);
+  return Number.isInteger(n) && n % 30 === 0 && n >= -180 && n <= 180 ? n : 0;
+}
+export function tvKort(tv) {
+  const n = Number(tv) || 0;
+  if (!n) return '';
+  const u = n / 60;
+  return `${u > 0 ? '+' : '−'}${Math.abs(u)}u`;
+}
+// Lokale klok voor een tijdverschil: "HH:MM" en "YYYY-MM-DD".
+export function lokaleTijd(tv = 0, moment = new Date()) {
+  return huidigeTijd(new Date(moment.getTime() + (Number(tv) || 0) * 60000));
+}
+export function lokaleDatum(tv = 0, moment = new Date()) {
+  return huidigeDatum(new Date(moment.getTime() + (Number(tv) || 0) * 60000));
+}
+const mod = (a, n) => ((a % n) + n) % n;
+
 // Tijdlijn van een opdracht over meerdere dagen (V45). Elke stop en het einde
 // hebben een dag (0 = werkdag, 1 = dag erna …). Is die niet opgeslagen, dan
 // volgt hij uit de volgorde: een tijd die "terug" gaat is de volgende dag.
-// Geeft per stop { dag, aankomst, vertrek } in minuten vanaf 00:00 van de werkdag, en het einde.
+// Geeft per stop { dag, aankomst, vertrek } in minuten vanaf 00:00 van de werkdag
+// (in Nederlandse tijd, V73), en het einde.
 export function opdrachtTijdlijn(opdracht, dagregels) {
   const t = (x) => tijdNaarMinuten(x);
-  const start = t(opdracht && opdracht.start_tijd);
+  const tvStart = Number(opdracht && opdracht.start_tv) || 0;
+  const s0 = t(opdracht && opdracht.start_tijd);
+  const start = s0 == null ? null : s0 - tvStart;
   let vorige = start;
-  const naVolgorde = (m) => (vorige == null ? m : vorige + ((m - (vorige % 1440) + 1440) % 1440));
+  const naVolgorde = (m) => (vorige == null ? m : vorige + mod(m - vorige, 1440));
   const stops = (dagregels || []).map((d) => {
+    const tv = Number(d.tv) || 0;
     const a = t(d.tijd_aankomst);
     const v = t(d.tijd_vertrek);
     let aankomst = null;
-    if (a != null) aankomst = d.dag != null ? d.dag * 1440 + a : naVolgorde(a);
+    if (a != null) aankomst = d.dag != null ? d.dag * 1440 + a - tv : naVolgorde(a - tv);
     if (aankomst != null) vorige = aankomst;
     let vertrek = null;
     if (v != null) {
-      if (d.dag_vertrek != null) vertrek = d.dag_vertrek * 1440 + v;
-      else vertrek = aankomst != null ? aankomst + ((v - a + 1440) % 1440) : naVolgorde(v);
+      if (d.dag_vertrek != null) vertrek = d.dag_vertrek * 1440 + v - tv;
+      else vertrek = aankomst != null ? aankomst + mod(v - a, 1440) : naVolgorde(v - tv);
     }
     if (vertrek != null) vorige = vertrek;
     const anker = aankomst ?? vertrek;
-    return { dag: anker != null ? Math.floor(anker / 1440) : d.dag ?? null, aankomst, vertrek };
+    // De getoonde dag is de lokale kalenderdag.
+    return { dag: anker != null ? Math.floor((anker + tv) / 1440) : d.dag ?? null, dagVertrek: vertrek != null ? Math.floor((vertrek + tv) / 1440) : null, aankomst, vertrek, tv };
   });
+  const tvEind = Number(opdracht && opdracht.eind_tv) || 0;
   const e = t(opdracht && opdracht.eind_tijd);
   let eind = null;
-  if (e != null) eind = opdracht.eind_dag != null ? opdracht.eind_dag * 1440 + e : naVolgorde(e);
-  return { start, stops, eind, eindDag: eind != null ? Math.floor(eind / 1440) : null };
+  if (e != null) eind = opdracht.eind_dag != null ? opdracht.eind_dag * 1440 + e - tvEind : naVolgorde(e - tvEind);
+  return { start, stops, eind, eindDag: eind != null ? Math.floor((eind + tvEind) / 1440) : null };
 }
 
+// Overlap tussen delen van één dag (V73): bijv. een rit die de klant tot thuis
+// betaalt terwijl onderweg al een nieuwe rit is gestart. Geeft het aantal
+// minuten dat dubbel zou tellen als je de delen optelt.
+export function dubbeleMinuten(intervallen) {
+  const lijst = intervallen.filter((x) => x && x[0] != null && x[1] != null && x[1] > x[0]).sort((a, b) => a[0] - b[0]);
+  let som = 0;
+  let unie = 0;
+  let van = null;
+  let tot = null;
+  for (const [a, b] of lijst) {
+    som += b - a;
+    if (van == null || a > tot) {
+      if (van != null) unie += tot - van;
+      van = a;
+      tot = b;
+    } else if (b > tot) tot = b;
+  }
+  if (van != null) unie += tot - van;
+  return Math.max(0, som - unie);
+}

@@ -1,6 +1,6 @@
 import { escapeHtml, statusLabel, icoon } from './render.js';
 import { viewerAttr, viewerVoorNaam } from './viewers.js';
-import { opdrachtTijdlijn } from './tijd.js';
+import { opdrachtTijdlijn, tvKort, TIJDVERSCHILLEN } from './tijd.js';
 import { huidigeTijd } from './tijd.js';
 
 function optie(waarde, label, geselecteerd) {
@@ -1410,6 +1410,8 @@ function dagOptiesHtml(datum, gekozen, max = 3) {
   }
   return h;
 }
+// Lokale tijd bij een tijd (V73), bijv. "(lokaal −1u)".
+const tvTekst = (tv) => (Number(tv) ? ` <span class="tv-label" title="Lokale tijd, ${escapeHtml(tvKort(tv))} t.o.v. Nederland">lokaal ${escapeHtml(tvKort(tv))}</span>` : '');
 const kmFmt = (km) => (km != null && km !== '' ? `${Number(km).toLocaleString('nl-NL')} km` : '');
 
 function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actiePrefix = '' } = {}) {
@@ -1417,7 +1419,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
   const datum = opdracht.werkdag_datum || null;
   const items = [];
   if (opdracht.start_tijd === '00:00' && opdracht.rit_id && datum && opdracht.id) items.push(dagwisselHtml(`00:00 · vervolg van ${langeDag(datum, -1)}`, `/dag/wissel?opdracht=${encodeURIComponent(opdracht.id)}&richting=vorige`));
-  const startMeta = [opdracht.start_tijd ? `Vertrek ${escapeHtml(opdracht.start_tijd)}` : '', kmFmt(opdracht.start_km)].filter(Boolean).join(' · ');
+  const startMeta = [opdracht.start_tijd ? `Vertrek ${escapeHtml(opdracht.start_tijd)}${tvTekst(opdracht.start_tv)}` : '', kmFmt(opdracht.start_km)].filter(Boolean).join(' · ');
   items.push(`<li class="stop stop-start">
     <div class="stop-ico">${DAG_ICO.start}</div>
     <div class="stop-inhoud"><div class="stop-label">Start</div>
@@ -1426,7 +1428,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
   </li>`);
   let huidigeDag = 0;
   dagregels.forEach((d, i) => {
-    const sd = tl.stops[i] && tl.stops[i].aankomst != null ? Math.floor(tl.stops[i].aankomst / 1440) : huidigeDag;
+    const sd = tl.stops[i] && tl.stops[i].aankomst != null ? tl.stops[i].dag : huidigeDag;
     if (sd > huidigeDag) {
       items.push(dagwisselHtml(`Middernacht · ${langeDag(datum, sd)}`));
       huidigeDag = sd;
@@ -1434,8 +1436,8 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
     const type = activiteitType(d.activiteit);
     const open = !d.tijd_vertrek && opdracht.status !== 'afgerond';
     const meta = [
-      d.tijd_aankomst ? `Aankomst ${escapeHtml(d.tijd_aankomst)}${dagLabel(datum, tl.stops[i] && tl.stops[i].aankomst != null ? Math.floor(tl.stops[i].aankomst / 1440) : 0)}` : '',
-      d.tijd_vertrek === '00:00' && tl.stops[i] && tl.stops[i].vertrek === 1440 ? 'Tot middernacht (24:00)' : d.tijd_vertrek ? `Vertrek ${escapeHtml(d.tijd_vertrek)}${tl.stops[i] && tl.stops[i].vertrek != null && Math.floor(tl.stops[i].vertrek / 1440) !== Math.floor((tl.stops[i].aankomst ?? -1) / 1440) ? dagLabel(datum, Math.floor(tl.stops[i].vertrek / 1440)) : ''}` : open ? '<b>nu hier</b>' : '',
+      d.tijd_aankomst ? `Aankomst ${escapeHtml(d.tijd_aankomst)}${dagLabel(datum, tl.stops[i] && tl.stops[i].aankomst != null ? tl.stops[i].dag : 0)}${tvTekst(d.tv)}` : '',
+      d.tijd_vertrek === '00:00' && tl.stops[i] && tl.stops[i].vertrek === 1440 ? 'Tot middernacht (24:00)' : d.tijd_vertrek ? `Vertrek ${escapeHtml(d.tijd_vertrek)}${tl.stops[i] && tl.stops[i].vertrek != null && tl.stops[i].dagVertrek !== tl.stops[i].dag ? dagLabel(datum, tl.stops[i].dagVertrek) : ''}${!d.tijd_aankomst ? tvTekst(d.tv) : ''}` : open ? '<b>nu hier</b>' : '',
       kmFmt(d.km_stand),
     ]
       .filter(Boolean)
@@ -1452,7 +1454,7 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
   });
   // V51: het einde heet "Thuiskomst" (niet bij een deel dat om middernacht doorloopt).
   if (opdracht.status === 'afgerond' && opdracht.eind_tijd && tl.eind !== 1440) {
-    const thuisMeta = [`Aankomst ${escapeHtml(opdracht.eind_tijd)}${dagLabel(datum, tl.eindDag || 0)}`, kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
+    const thuisMeta = [`Aankomst ${escapeHtml(opdracht.eind_tijd)}${dagLabel(datum, tl.eindDag || 0)}${tvTekst(opdracht.eind_tv)}`, kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
     items.push(`<li class="stop stop-eind klaar">
       <div class="stop-ico">${DAG_ICO.start}</div>
       <div class="stop-inhoud"><div class="stop-label">Thuiskomst</div>
@@ -1504,6 +1506,7 @@ function stopRijHtml(d = {}, volgnummer = '', opdrachtIndex = 0, { datum = null,
       <label class="v-km">Km-stand
         <input type="number" step="1" min="0" name="stop_km" inputmode="numeric" value="${d.km_stand != null ? d.km_stand : ''}">
       </label>
+      ${tvKeuzeHtml('stop_tv', d.tv)}
     </div>
   </div>`;
 }
@@ -1525,6 +1528,14 @@ function stopsEditorHtml(dagregels, opdrachtIndex = 0, { datum = null, tijdlijn 
 }
 
 // Begin- of eindpunt van een opdracht in het dagformulier (tijd, plaats, km).
+// Keuze tijdverschil t.o.v. Nederland (V73).
+function tvKeuzeHtml(naam, waarde) {
+  const w = Number(waarde) || 0;
+  const opties = TIJDVERSCHILLEN.some(([k]) => k === w) ? TIJDVERSCHILLEN : [...TIJDVERSCHILLEN, [w, tvKort(w)]];
+  return `<label class="v-tv">Tijdzone
+        <select name="${naam}" data-tv title="Tijdverschil t.o.v. Nederland">${opties.map(([k, l]) => `<option value="${k}"${k === w ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('')}</select>
+      </label>`;
+}
 function dagformPuntHtml(soort, opdracht, { datum = null, eindDag = 0 } = {}) {
   const begin = soort === 'start';
   const p = begin ? 'opdracht_start' : 'opdracht_eind';
@@ -1547,6 +1558,7 @@ function dagformPuntHtml(soort, opdracht, { datum = null, eindDag = 0 } = {}) {
       <label class="v-km">Km-stand
         <input type="number" step="1" min="0" inputmode="numeric" name="${p}_km" value="${(begin ? opdracht.start_km : opdracht.eind_km) != null ? (begin ? opdracht.start_km : opdracht.eind_km) : ''}">
       </label>
+      ${tvKeuzeHtml(`${p}_tv`, begin ? opdracht.start_tv : opdracht.eind_tv)}
     </div>
   </div>`;
 }
@@ -1575,7 +1587,7 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
     // Klant/intern (V61): van, tot, pauze, omschrijving, opmerking — geen stops.
     const h = (n, w) => `<input type="hidden" name="${n}" value="${escapeHtml(w ?? '')}">`;
     return `<section class="dagform-opdracht opdracht-blok">
-    ${h('opdracht_id', opdracht.id)}${h('opdracht_klant_id', '')}${h('opdracht_start_plaats', opdracht.start_plaats)}${h('opdracht_start_km', opdracht.start_km)}${h('opdracht_eind_plaats', opdracht.eind_plaats)}${h('opdracht_eind_km', opdracht.eind_km)}${h('opdracht_eind_dag', opdracht.eind_dag || 0)}
+    ${h('opdracht_id', opdracht.id)}${h('opdracht_klant_id', '')}${h('opdracht_start_plaats', opdracht.start_plaats)}${h('opdracht_start_km', opdracht.start_km)}${h('opdracht_eind_plaats', opdracht.eind_plaats)}${h('opdracht_eind_km', opdracht.eind_km)}${h('opdracht_eind_dag', opdracht.eind_dag || 0)}${h('opdracht_start_tv', opdracht.start_tv || 0)}${h('opdracht_eind_tv', opdracht.eind_tv || 0)}
     <div class="dagform-opdrachtkop">
       <span class="dagform-nr groot opdracht-volgnummer">${index + 1}</span>
       <span class="dagform-opdrachttitel">${opdracht.kostenplaats === 'intern' ? 'Intern' : 'Klant'}</span>
@@ -1793,7 +1805,7 @@ function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = 
         if (tl2 && tl2.eind === 1440) return '24:00';
         const ed = tl2 ? tl2.eindDag : 0;
         return `${escapeHtml(opdracht.eind_tijd || '—')}${ed ? ` (+${ed} ${ed === 1 ? 'dag' : 'dagen'})` : ''}`;
-      })()} · ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '— km'} · ${formatMinuten(totalen.nettoMinuten)} netto · ${dagregels.length} ${dagregels.length === 1 ? 'stop' : 'stops'}</div>
+      })()}${tvTekst(opdracht.start_tv || opdracht.eind_tv)} · ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '— km'} · ${formatMinuten(totalen.nettoMinuten)} netto · ${dagregels.length} ${dagregels.length === 1 ? 'stop' : 'stops'}</div>
     </summary>
     ${dagOverzichtHtml(opdracht, dagregels, { bewerkbaar, actiePrefix })}
   </details>`;
@@ -1891,9 +1903,13 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
         ? `<details class="uitklap">
             <summary>${openOpdracht.rit_id ? 'Stoppen of rit afronden' : 'Uren stoppen'}</summary>
             <form method="post" action="${actiePrefix}/opdracht/afsluiten" class="form">
-              <label>Eindplaats
-                <input type="text" data-locatie name="eind_plaats" placeholder="Waar stop je?">
+              <label>Stopplaats
+                <input type="text" data-locatie name="eind_plaats" placeholder="Waar stop je? Bijv. thuis">
               </label>
+              <label>Tijd van stoppen <span class="muted small">(leeg = nu)</span>
+                <input type="time" name="stop_tijd">
+              </label>
+              <p class="muted small" style="margin:-4px 0 0">Betaalt de klant tot je thuis bent? Vul dan je thuisplaats en de tijd van thuiskomst in, ook als die later is en je onderweg al een nieuwe rit start.</p>
               <label>Kilometerstand bij einde
                 <input type="number" step="1" min="${openOpdracht.start_km || 0}" name="eind_km"${openOpdracht.rit_id ? ' required' : ''} inputmode="numeric">
               </label>
@@ -2006,7 +2022,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
   const dagKopAf = `<div class="dagkop">
       <div>
         <div class="hero-label"><span class="hero-dot klaar"></span>${vandaag ? 'Vandaag · afgerond' : escapeHtml(langeDatum(werkdag.datum))}</div>
-        <div class="dagkop-titel">${vandaag ? 'Dag afgerond' : werkdag.status === 'bezig' ? 'Dag niet afgesloten' : 'Gewerkte dag'}${werkdag.start_tijd ? ` <span class="dagkop-tijd">${escapeHtml(werkdag.start_tijd)}${werkdag.eind_tijd ? '–' + escapeHtml(werkdag.eind_tijd === '00:00' && werkdag.start_tijd !== '00:00' ? '24:00' : werkdag.eind_tijd) : ''}</span>` : ''}</div>
+        <div class="dagkop-titel">${vandaag ? 'Dag afgerond' : werkdag.status === 'bezig' ? 'Dag niet afgesloten' : 'Gewerkte dag'}${werkdag.start_tijd ? ` <span class="dagkop-tijd">${escapeHtml(werkdag.start_tijd)}${werkdag.eind_tijd ? '–' + escapeHtml(werkdag.eind_tijd === '00:00' && werkdag.start_tijd !== '00:00' ? '24:00' : werkdag.eind_tijd) : ''}${(opdrachten || []).some((o) => Number(o.start_tv) || Number(o.eind_tv)) ? ' <small>NL-tijd</small>' : ''}</span>` : ''}</div>
         ${opdrachtgevers ? `<div class="dagkop-sub">${escapeHtml(opdrachtgevers)}</div>` : ''}
       </div>
       <div class="dagkop-cijfers">
@@ -2175,6 +2191,7 @@ export function pagUrenregistratie({
     vandaagOpdrachten.some((o) => o.status === 'bezig') ? 'Meld per stop je aankomst en vertrek. Scan je documenten en boek je kosten op de rit.' : 'Kies of je uren op een rit, een klant of intern komen.'
   }</p></div>${ritStart && ritStart.magAanmaken ? `<div class="actions"><a class="btn" href="/rit">${ICO.lijst}Alle ritten</a></div>` : ''}</div>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
+<div class="melding melding-info" data-tv-melding hidden></div>
 ${geboekt ? `<div class="melding melding-succes">Uren geboekt: ${escapeHtml(geboekt)}</div>` : ''}
 <div class="dagblok">
   ${werkdagBlokHtml(vandaagWerkdag, vandaagOpdrachten, vandaagTotalen, {

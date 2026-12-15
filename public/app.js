@@ -1528,24 +1528,30 @@ document.addEventListener('click', async (e) => {
   function blokVan(el) { return el.closest('.opdracht-blok') || el.closest('.dagform-opdracht'); }
   function bereken(b, auto) {
     if (!b) return;
-    var start = min((b.querySelector('[name="opdracht_start_tijd"]') || {}).value);
+    // Tijdverschil t.o.v. NL (V73): rekenen in NL-tijd, datum in lokale klok.
+    function tv(el) { return el ? Number(el.value) || 0 : 0; }
+    function mod(a, n) { return ((a % n) + n) % n; }
+    var st = min((b.querySelector('[name="opdracht_start_tijd"]') || {}).value);
+    var start = st == null ? null : st - tv(b.querySelector('[name="opdracht_start_tv"]'));
     var vorige = start;
     var punten = [];
     b.querySelectorAll('.stop-rij').forEach(function (r) {
       if (r.closest('template')) return;
-      punten.push({ sel: r.querySelector('[data-stop-dag]'), t: min((r.querySelector('[name="stop_aankomst"]') || {}).value) });
-      punten.push({ sel: r.querySelector('[data-stop-dag-vertrek]'), t: min((r.querySelector('[name="stop_vertrek"]') || {}).value) });
+      var z = tv(r.querySelector('[name="stop_tv"]'));
+      punten.push({ sel: r.querySelector('[data-stop-dag]'), t: min((r.querySelector('[name="stop_aankomst"]') || {}).value), tv: z });
+      punten.push({ sel: r.querySelector('[data-stop-dag-vertrek]'), t: min((r.querySelector('[name="stop_vertrek"]') || {}).value), tv: z });
     });
-    punten.push({ sel: b.querySelector('[data-eind-dag]'), t: min((b.querySelector('[name="opdracht_eind_tijd"]') || {}).value) });
+    punten.push({ sel: b.querySelector('[data-eind-dag]'), t: min((b.querySelector('[name="opdracht_eind_tijd"]') || {}).value), tv: tv(b.querySelector('[name="opdracht_eind_tv"]')) });
     punten.forEach(function (p) {
       if (!p.sel) return;
       var fout = '';
       if (p.t != null && vorige != null) {
+        var ref = p.t - p.tv;
         if (auto && !p.sel.dataset.handmatig) {
-          var abs = vorige + ((p.t - (vorige % 1440) + 1440) % 1440);
-          p.sel.value = String(Math.min(p.sel.options.length - 1, Math.floor(abs / 1440)));
+          var abs = vorige + mod(ref - vorige, 1440);
+          p.sel.value = String(Math.max(0, Math.min(p.sel.options.length - 1, Math.floor((abs + p.tv) / 1440))));
         }
-        var eigen = Number(p.sel.value) * 1440 + p.t;
+        var eigen = Number(p.sel.value) * 1440 + ref;
         if (eigen < vorige) fout = 'Deze tijd ligt vóór de vorige. Kies een latere datum.';
         vorige = eigen;
       }
@@ -1572,7 +1578,7 @@ document.addEventListener('click', async (e) => {
       t.dataset.handmatig = '1';
       return bereken(blokVan(t), false);
     }
-    if (/^(opdracht_start_tijd|opdracht_eind_tijd|stop_aankomst|stop_vertrek)$/.test(t.name)) bereken(blokVan(t), true);
+    if (/^(opdracht_start_tijd|opdracht_eind_tijd|stop_aankomst|stop_vertrek|opdracht_start_tv|opdracht_eind_tv|stop_tv)$/.test(t.name)) bereken(blokVan(t), true);
   });
   // Nieuwe stop toegevoegd: labels en datum bijwerken.
   document.addEventListener('click', function (ev) {
@@ -1819,3 +1825,36 @@ document.addEventListener('change', function (ev) {
   var klant = form && form.querySelector('select[data-tarief-klant]');
   if (klant) filterTarieven(klant);
 });
+
+// ---- Tijdverschil van de telefoon t.o.v. Nederland (V73) ----
+// Bijv. in Engeland -60. Wordt bij elke registratie (start, stop, stoppen,
+// uren boeken) meegestuurd, zodat tijden in de lokale klok worden vastgelegd
+// en de app toch in Nederlandse tijd rekent.
+function tijdverschilTelefoon() {
+  try {
+    var nu = new Date();
+    var p = {};
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(nu).forEach(function (x) { p[x.type] = x.value; });
+    var ams = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+    var lokaal = Date.UTC(nu.getFullYear(), nu.getMonth(), nu.getDate(), nu.getHours(), nu.getMinutes());
+    var v = Math.round((lokaal - ams) / 60000 / 30) * 30;
+    return v >= -180 && v <= 180 ? v : 0;
+  } catch (e) { return 0; }
+}
+(function () {
+  var tv = tijdverschilTelefoon();
+  document.querySelectorAll('form[method="post"]').forEach(function (f) {
+    var actie = f.getAttribute('action') || '';
+    if (!/^\/chauffeur\/uren/.test(actie) || f.querySelector('input[name="tijdverschil"]')) return;
+    var i = document.createElement('input');
+    i.type = 'hidden'; i.name = 'tijdverschil'; i.value = String(tv);
+    f.appendChild(i);
+  });
+  var m = document.querySelector('[data-tv-melding]');
+  if (m && tv) {
+    var u = tv / 60;
+    m.textContent = 'Je telefoon staat op lokale tijd (' + (u > 0 ? '+' : '−') + Math.abs(u) + ' uur t.o.v. Nederland). Tijden worden in die tijd vastgelegd; de uren worden goed omgerekend.';
+    m.hidden = false;
+  }
+})();

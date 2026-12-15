@@ -1550,3 +1550,5 @@ table.sorteerbaar th[data-sorteer] { cursor: pointer; user-select: none; white-s
 table.sorteerbaar th[data-sorteer]:hover { color: var(--basic); }
 table.sorteerbaar th[aria-sort="ascending"]::after { content: ' ▲'; font-size: .75em; }
 table.sorteerbaar th[aria-sort="descending"]::after { content: ' ▼'; font-size: .75em; }
+.tv-label { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 6px; background: #FFF4D6; color: #8A5A00; font-size: 11px; font-weight: 600; }
+.dagform-velden .v-tv select { font-size: 13px; }

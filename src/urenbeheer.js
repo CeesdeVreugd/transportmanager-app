@@ -6,7 +6,7 @@
 // - /planner/uren/kaart/:id: de urenregels van die week (één regel per
 //   geregistreerd deel), met per regel het ritnummer om aan te passen.
 import db, { nieuweId } from './db.js';
-import { addDagen, weekBereikVanDatum } from './tijd.js';
+import { addDagen, weekBereikVanDatum, opdrachtTijdlijn, dubbeleMinuten } from './tijd.js';
 import { escapeHtml as e, layout } from './render.js';
 import { logActie } from './inloggen.js';
 import { kostenplaatsOptiesHtml } from './pages.js';
@@ -121,6 +121,19 @@ function naamDelen(naam) {
   const voornaam = delen.shift() || '';
   return { voornaam, achternaam: delen.join(' '), init: voornaam ? `${voornaam.split('-').map((x) => x.charAt(0).toUpperCase()).join('.')}.` : '' };
 }
+// Minuten die dubbel tellen omdat delen van één dag overlappen (V73, klant betaalt tot thuis).
+function dubbelOpKaart(regels) {
+  const perDag = new Map();
+  for (const r of regels) {
+    if (!r.o.start_tijd) continue;
+    const tl = opdrachtTijdlijn(r.o, r.o.dagregels || []);
+    if (!perDag.has(r.werkdag.id)) perDag.set(r.werkdag.id, []);
+    perDag.get(r.werkdag.id).push([tl.start, tl.eind != null ? tl.eind : tl.start + ((r.t && r.t.diensttijdMinuten) || 0)]);
+  }
+  let som = 0;
+  for (const lijst of perDag.values()) som += dubbeleMinuten(lijst);
+  return som;
+}
 const urenDec = (min) => (min / 60).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const maandVan = (iso) => Number(String(iso).slice(5, 7));
 
@@ -143,7 +156,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     for (const k of alle) {
       const n = naamDelen(k.naam);
       const regels = urenregels(k, h);
-      const netto = regels.reduce((t, r) => t + (r.t.nettoMinuten || 0), 0);
+      const netto = Math.max(0, regels.reduce((t, r) => t + (r.t.nettoMinuten || 0), 0) - dubbelOpKaart(regels));
       const rij = { ...k, ...n, maand: maandVan(k.van), netto, zonderRit: regels.filter((r) => !r.o.kostenplaats).length };
       if (
         bevat(k.kaartnummer, q.kaart) && bevat(k.jaar, q.jaar) && bevat(rij.maand, q.maand) && bevat(k.week, q.week) &&
@@ -225,6 +238,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     `<select name="kp" data-auto-submit-leeg aria-label="Kostenplaats">${kostenplaatsOptiesHtml(o, { ritten, klanten, ritLabel: (r) => `${r.ritnummer}${r.klant ? ` – ${r.klant}` : ''}` })}</select>`;
   let totaal = 0;
   let totaalKm = 0;
+  const dubbel = dubbelOpKaart(regels);
   const ritInfo = (id) => (id ? db.prepare('SELECT * FROM ritten WHERE id = ?').get(id) : null);
   const rijen = regels
     .map(({ werkdag, o, t }) => {
@@ -287,6 +301,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
       : '';
   const vorige = db.prepare('SELECT id FROM uurkaarten WHERE gebruiker_id = ? AND van < ? ORDER BY van DESC LIMIT 1').get(kaart.gebruiker_id, kaart.van);
   const volgende = db.prepare('SELECT id FROM uurkaarten WHERE gebruiker_id = ? AND van > ? ORDER BY van LIMIT 1').get(kaart.gebruiker_id, kaart.van);
+  totaal = Math.max(0, totaal - dubbel); // overlap één keer tellen (V73)
   const n = naamDelen(kaart.naam);
   const persoon = db.prepare('SELECT email FROM gebruikers WHERE id = ?').get(kaart.gebruiker_id) || {};
   const kv = (k, v) => `<div class="kv-rij"><span>${k}</span><b>${v}</b></div>`;
@@ -296,7 +311,7 @@ ${melding}
 <div class="uurkaart-panelen">
   <section class="card"><div class="card-head"><h2>Urenkaart</h2></div>
     ${kv('Kaartnummer', e(kaart.kaartnummer))}${kv('Jaar', kaart.jaar)}${kv('Maand', maandVan(kaart.van))}${kv('Week', kaart.week)}${kv('Periode', `${fmtDatum(kaart.van)} t/m ${fmtDatum(kaart.tot)}`)}
-    <div class="kv-rij kv-totaal"><span>Uren totaal</span><b>${urenDec(totaal)}</b></div>
+    <div class="kv-rij kv-totaal"><span>Uren totaal</span><b>${urenDec(totaal)}</b></div>${dubbel ? kv('Overlap (niet dubbel geteld)', `${urenDec(dubbel)} u`) : ''}
     ${kv('Km totaal', totaalKm ? totaalKm.toLocaleString('nl-NL') : '—')}
   </section>
   <section class="card"><div class="card-head"><h2>Persoon</h2><a class="btn sm" href="/planner/chauffeurs/${e(kaart.gebruiker_id)}/uren">Urenregistratie</a></div>
