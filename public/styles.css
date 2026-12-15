@@ -1557,3 +1557,4 @@ table.sorteerbaar th[aria-sort="descending"]::after { content: ' ▼'; font-size
 .stop-trein .stop-ico { background: #EEE8FF; color: #5B3FC4; }
 .fchip-ico { display: inline-flex; align-items: center; gap: 6px; }
 .fchip-ico svg { width: 18px; height: 18px; }
+.stop-lossenladen .stop-ico { background: #E6F6EE; color: #157347; }

@@ -491,7 +491,7 @@ function verzamelRitStops(v) {
     if (!String(adres || '').trim()) return;
     stops.push({
       id: ids[i] || null,
-      type: ['laden', 'lossen', 'overig'].includes(types[i]) ? types[i] : 'overig',
+      type: ['laden', 'lossen', 'lossenladen', 'overig'].includes(types[i]) ? types[i] : 'overig',
       naam: (namen[i] || '').trim() || null,
       adres: adres.trim(),
       datum: datums[i] || null,
@@ -4689,7 +4689,7 @@ const server = http.createServer(async (req, res) => {
         const afgerondNu = db
           .prepare("UPDATE taken SET status = 'afgerond', afgerond_op = datetime('now'), chauffeur_opmerking = ? WHERE id = ? AND status != 'afgerond'")
           .run(velden.chauffeur_opmerking || null, taakId).changes;
-        if (afgerondNu && taak.type === 'lossen' && taak.klant_email) {
+        if (afgerondNu && (taak.type === 'lossen' || taak.type === 'lossenladen') && taak.klant_email) {
           const onderwerp = 'Uw zending is afgeleverd';
           const tekst = `Beste ${taak.klant_naam || 'klant'},\n\nUw zending op adres ${taak.adres} is afgeleverd.\n\nMet vriendelijke groet,\n${branding.bedrijfsnaam}`;
           stuurKlantEmail({ naar: taak.klant_email, onderwerp, tekst }).catch(() => {});

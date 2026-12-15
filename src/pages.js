@@ -83,6 +83,7 @@ function ritStopRijHtml(st = {}) {
       <select name="stop_type" class="ritstop-type">
         <option value="laden"${type === 'laden' ? ' selected' : ''}>Laden</option>
         <option value="lossen"${type === 'lossen' ? ' selected' : ''}>Lossen</option>
+        <option value="lossenladen"${type === 'lossenladen' ? ' selected' : ''}>Lossen en laden</option>
         <option value="overig"${type === 'overig' ? ' selected' : ''}>Overig</option>
       </select>
       <div class="ritstop-knoppen">
@@ -951,7 +952,7 @@ const ICO = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   euro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6.5A7 7 0 1 0 18 17.5M4 10h10M4 14h10"/></svg>',
 };
-const TAAK_LABEL = { laden: 'Laden', lossen: 'Lossen', ophalen: 'Ophalen', afleveren: 'Afleveren', pauze: 'Pauze', tanken: 'Tanken' };
+const TAAK_LABEL = { laden: 'Laden', lossen: 'Lossen', lossenladen: 'Lossen en laden', ophalen: 'Ophalen', afleveren: 'Afleveren', pauze: 'Pauze', tanken: 'Tanken' };
 
 export function pagChauffeurDashboard({
   begroeting,
@@ -1105,6 +1106,7 @@ const STOP_TYPE = {
   start: { label: 'Start', ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9H3z"/></svg>' },
   laden: { label: 'Laden', ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15M6 13l6 6 6-6"/></svg>' },
   lossen: { label: 'Lossen', ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V5M6 11l6-6 6 6"/></svg>' },
+  lossenladen: { label: 'Lossen en laden', ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19V5M4 9l4-4 4 4"/><path d="M16 5v14M12 15l4 4 4-4"/></svg>' },
   overig: { label: 'Stop', ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/></svg>' },
 };
 const NAV_ICO = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 3L3 10.5l7.5 2.9L13.4 21z"/></svg>';
@@ -1300,7 +1302,7 @@ ${weekoverzichtDagKaartenHtml(dagen)}`;
 // Vrij invulbare activiteit per stop (laden/lossen/pauze/tanken/koppelen/...):
 // een tekstveld met klikbare suggesties, geen vaste keuzelijst. "pauze"
 // (exact dat woord, hoofdletterongevoelig) telt mee in de urenberekening.
-const ACTIVITEIT_SUGGESTIES = ['Laden', 'Lossen', 'Pauze', 'Tanken', 'Bootovertocht', 'Treinovertocht', 'Koppelen', 'Ontkoppelen', 'Wachten', 'Overig'];
+const ACTIVITEIT_SUGGESTIES = ['Laden', 'Lossen', 'Lossen en laden', 'Pauze', 'Tanken', 'Bootovertocht', 'Treinovertocht', 'Koppelen', 'Ontkoppelen', 'Wachten', 'Overig'];
 
 function activiteitDatalistHtml() {
   return `<datalist id="activiteiten-lijst">${ACTIVITEIT_SUGGESTIES.map((a) => `<option value="${escapeHtml(a)}">`).join('')}</datalist>`;
@@ -1359,12 +1361,15 @@ const DAG_ICO = {
   pauze: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 3v3M12 3v3"/></svg>',
   tanken: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M4 10h10M14 8l3 2v7a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg>',
   overig: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/></svg>',
+  // Lossen en laden op één adres (V75): pijl omlaag en omhoog.
+  lossenladen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19V5M4 9l4-4 4 4"/><path d="M16 5v14M12 15l4 4 4-4"/></svg>',
   // Bootovertocht en treinovertocht (V74).
   boot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l1.6 4.2c.2.5.7.8 1.2.8h12.4c.5 0 1-.3 1.2-.8L21 15H3z"/><path d="M5 15V11h14v4"/><path d="M8 11V7h7l2 4"/><path d="M11 7V4"/><path d="M2 21c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1" stroke-width="1.6"/></svg>',
   trein: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="13" rx="3"/><path d="M5 10h14"/><path d="M12 3v7"/><circle cx="8.5" cy="13" r="1" fill="currentColor"/><circle cx="15.5" cy="13" r="1" fill="currentColor"/><path d="M8 16l-2.5 4M16 16l2.5 4M7 19h10"/></svg>',
 };
 function activiteitType(activiteit) {
   const a = String(activiteit || '').toLowerCase();
+  if (a.includes('lossen') && a.includes('laden')) return 'lossenladen';
   if (a.includes('lossen')) return 'lossen';
   if (a.includes('laden')) return 'laden';
   if (a.includes('pauze') || a.includes('rust')) return 'pauze';
@@ -1457,12 +1462,12 @@ function dagOverzichtHtml(opdracht, dagregels = [], { bewerkbaar = false, actieP
       </div>
     </li>`);
   });
-  // V51: het einde heet "Thuiskomst" (niet bij een deel dat om middernacht doorloopt).
+  // V51/V75: het einde heet "Stop" (niet bij een deel dat om middernacht doorloopt).
   if (opdracht.status === 'afgerond' && opdracht.eind_tijd && tl.eind !== 1440) {
     const thuisMeta = [`Aankomst ${escapeHtml(opdracht.eind_tijd)}${dagLabel(datum, tl.eindDag || 0)}${tvTekst(opdracht.eind_tv)}`, kmFmt(opdracht.eind_km)].filter(Boolean).join(' · ');
     items.push(`<li class="stop stop-eind klaar">
       <div class="stop-ico">${DAG_ICO.start}</div>
-      <div class="stop-inhoud"><div class="stop-label">Thuiskomst</div>
+      <div class="stop-inhoud"><div class="stop-label">Stop</div>
         <div class="stop-titel">${escapeHtml(opdracht.eind_plaats || '—')}</div>
         <div class="stop-meta">${thuisMeta}</div></div>
     </li>`);
@@ -1891,6 +1896,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
               <h3>Aankomst bij volgende stop</h3>
               <div class="activiteit-keuze" role="group" aria-label="Activiteit">
                 ${['Laden', 'Lossen', 'Pauze', 'Tanken', 'Wachten'].map((a) => `<button type="button" class="fchip" data-zet-activiteit="${a}">${a}</button>`).join('')}
+                <button type="button" class="fchip fchip-ico" data-zet-activiteit="Lossen en laden">${DAG_ICO.lossenladen}Lossen en laden</button>
                 <button type="button" class="fchip fchip-ico" data-zet-activiteit="Bootovertocht">${DAG_ICO.boot}Bootovertocht</button>
                 <button type="button" class="fchip fchip-ico" data-zet-activiteit="Treinovertocht">${DAG_ICO.trein}Treinovertocht</button>
               </div>
@@ -2741,7 +2747,7 @@ ${weekoverzichtDagKaartenHtml(perDag)}
 
 // ==================== Routes & taken ====================
 
-const TAAK_TYPE_LABEL = { laden: 'Laden', lossen: 'Lossen' };
+const TAAK_TYPE_LABEL = { laden: 'Laden', lossen: 'Lossen', lossenladen: 'Lossen en laden' };
 const DOCUMENT_TYPE_LABEL = { cmr: 'CMR', pakbon: 'Pakbon', foto_schade: 'Foto schade', handtekening: 'Handtekening' };
 
 function taakIsTeLaat(taak) {
