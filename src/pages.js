@@ -1300,7 +1300,7 @@ ${weekoverzichtDagKaartenHtml(dagen)}`;
 // Vrij invulbare activiteit per stop (laden/lossen/pauze/tanken/koppelen/...):
 // een tekstveld met klikbare suggesties, geen vaste keuzelijst. "pauze"
 // (exact dat woord, hoofdletterongevoelig) telt mee in de urenberekening.
-const ACTIVITEIT_SUGGESTIES = ['Laden', 'Lossen', 'Pauze', 'Tanken', 'Koppelen', 'Ontkoppelen', 'Wachten', 'Overig'];
+const ACTIVITEIT_SUGGESTIES = ['Laden', 'Lossen', 'Pauze', 'Tanken', 'Bootovertocht', 'Treinovertocht', 'Koppelen', 'Ontkoppelen', 'Wachten', 'Overig'];
 
 function activiteitDatalistHtml() {
   return `<datalist id="activiteiten-lijst">${ACTIVITEIT_SUGGESTIES.map((a) => `<option value="${escapeHtml(a)}">`).join('')}</datalist>`;
@@ -1359,6 +1359,9 @@ const DAG_ICO = {
   pauze: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 3v3M12 3v3"/></svg>',
   tanken: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M4 10h10M14 8l3 2v7a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg>',
   overig: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/></svg>',
+  // Bootovertocht en treinovertocht (V74).
+  boot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l1.6 4.2c.2.5.7.8 1.2.8h12.4c.5 0 1-.3 1.2-.8L21 15H3z"/><path d="M5 15V11h14v4"/><path d="M8 11V7h7l2 4"/><path d="M11 7V4"/><path d="M2 21c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1" stroke-width="1.6"/></svg>',
+  trein: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="13" rx="3"/><path d="M5 10h14"/><path d="M12 3v7"/><circle cx="8.5" cy="13" r="1" fill="currentColor"/><circle cx="15.5" cy="13" r="1" fill="currentColor"/><path d="M8 16l-2.5 4M16 16l2.5 4M7 19h10"/></svg>',
 };
 function activiteitType(activiteit) {
   const a = String(activiteit || '').toLowerCase();
@@ -1366,6 +1369,8 @@ function activiteitType(activiteit) {
   if (a.includes('laden')) return 'laden';
   if (a.includes('pauze') || a.includes('rust')) return 'pauze';
   if (a.includes('tank')) return 'tanken';
+  if (a.includes('boot') || a.includes('veer') || a.includes('ferry')) return 'boot';
+  if (a.includes('trein') || a.includes('tunnel') || a.includes('shuttle')) return 'trein';
   return 'overig';
 }
 // Datum bij een stop/einde op een latere dag dan de werkdag (V45): "(wo 9 dec)".
@@ -1886,6 +1891,8 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
               <h3>Aankomst bij volgende stop</h3>
               <div class="activiteit-keuze" role="group" aria-label="Activiteit">
                 ${['Laden', 'Lossen', 'Pauze', 'Tanken', 'Wachten'].map((a) => `<button type="button" class="fchip" data-zet-activiteit="${a}">${a}</button>`).join('')}
+                <button type="button" class="fchip fchip-ico" data-zet-activiteit="Bootovertocht">${DAG_ICO.boot}Bootovertocht</button>
+                <button type="button" class="fchip fchip-ico" data-zet-activiteit="Treinovertocht">${DAG_ICO.trein}Treinovertocht</button>
               </div>
               <label>Activiteit
                 <input type="text" name="activiteit" list="activiteiten-lijst" placeholder="Kies hierboven of typ zelf">
