@@ -246,7 +246,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
       totaalKm += t.kmTotaal || 0;
       const opFactuur = o.factuur_id || h.dagOpFactuur(werkdag.id);
       const rit = ritInfo(o.rit_id);
-      const eind = o.status === 'bezig' ? 'nu' : o.eind_tijd === '00:00' && o.start_tijd !== '00:00' ? '24:00' : o.eind_tijd || '—';
+      const eind = o.status === 'bezig' ? 'nu' : o.eind_tijd === '00:00' && (o.start_tijd !== '00:00' || Number(o.eind_dag) > 0) ? '24:00' : o.eind_tijd || '—';
       const intern = o.kostenplaats === 'intern';
       const tarief = !rit && !intern && o.tariefafspraak_id ? db.prepare('SELECT naam, type, tarief_per_uur FROM tariefafspraken WHERE id = ?').get(o.tariefafspraak_id) : null;
       const uursoort = rit

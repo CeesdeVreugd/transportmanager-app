@@ -25,6 +25,34 @@ import { leesMultipart } from './multipart.js';
 import { bestandTypeUitInhoud, documentTypeUitInhoud, slaBestandOp, bestandPad, bestandBestaat, verwijderBestand, UPLOAD_FOUT, DOCUMENT_FOUT } from './opslag.js';
 import { registreerBron, viewerVoorNaam, viewerAttr } from './viewers.js';
 import { huidigeDatum } from './tijd.js';
+
+// Plaats uit een adres (V77): "Industrieweg 5, 5000 AB Tilburg" → "Tilburg".
+// Slaat postcodes (NL, BE/DE, Ierland, UK) en een land achteraan over.
+const LANDEN = /^(nederland|the netherlands|netherlands|belgi[eë]|belgium|duitsland|germany|deutschland|frankrijk|france|ierland|ireland|engeland|england|uk|united kingdom|verenigd koninkrijk|nl|be|de|fr|ie|gb)$/i;
+function plaatsKort(adres) {
+  const delen = String(adres || '').split(/[,\n]/).map((d) => d.trim()).filter(Boolean);
+  for (let i = delen.length - 1; i >= 0; i--) {
+    let d = delen[i];
+    if (LANDEN.test(d) || /^(co\.?|county)\s/i.test(d)) continue; // land of Iers graafschap overslaan
+    d = d
+      .replace(/^\d{4}\s?[A-Z]{2}\s+/i, '') // NL
+      .replace(/^[A-Z]?-?\d{4,5}\s+/i, '') // BE/DE/FR
+      .replace(/^[A-Z]\d{2}\s?[A-Z0-9]{4}\s*/i, '') // Ierland (Eircode)
+      .replace(/^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\s*/i, '') // UK
+      .trim();
+    d = d.replace(/\s+[A-Z]\d{2}\s?[A-Z0-9]{4}$/i, '').replace(/\s+[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i, '').trim(); // postcode achteraan
+    if (d && /[a-z]/i.test(d) && !/^\d/.test(d)) return d;
+  }
+  return delen[0] || '';
+}
+// Tekst voor de zendingkeuze bij documenten (V77): klant, van → naar, pallets, referentie.
+function zendingKeuzeTekst(z, i) {
+  const van = plaatsKort(z.laad_adres);
+  const naar = plaatsKort(z.los_adres);
+  const route = van || naar ? `${van || '?'} → ${naar || '?'}` : '';
+  const extra = [route, z.pallets ? `${z.pallets} pl.` : '', z.referentie ? `ref. ${z.referentie}` : '', z.omschrijving || ''].filter(Boolean).join(' · ');
+  return `${i + 1}. ${z.klant_naam || 'Zending'}${extra ? ` — ${extra}` : ''}`.slice(0, 160);
+}
 import { euro } from './factuurdocument.js';
 
 export const DOC_SOORTEN = [
@@ -686,7 +714,7 @@ function pagRit(gebruiker, rit, url, h) {
       ${
         zendingen.length
           ? `<label>Bij zending<select name="zending_id"><option value="">— Hele rit —</option>${zendingen
-              .map((z, i) => `<option value="${e(z.id)}">${i + 1}. ${e(z.klant_naam || 'Zending')}${z.referentie ? ` (${e(z.referentie)})` : ''}</option>`)
+              .map((z, i) => `<option value="${e(z.id)}">${e(zendingKeuzeTekst(z, i))}</option>`)
               .join('')}</select></label>`
           : ''
       }

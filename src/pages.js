@@ -2035,7 +2035,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
   const dagKopAf = `<div class="dagkop">
       <div>
         <div class="hero-label"><span class="hero-dot klaar"></span>${vandaag ? 'Vandaag · afgerond' : escapeHtml(langeDatum(werkdag.datum))}</div>
-        <div class="dagkop-titel">${vandaag ? 'Dag afgerond' : werkdag.status === 'bezig' ? 'Dag niet afgesloten' : 'Gewerkte dag'}${werkdag.start_tijd ? ` <span class="dagkop-tijd">${escapeHtml(werkdag.start_tijd)}${werkdag.eind_tijd ? '–' + escapeHtml(werkdag.eind_tijd === '00:00' && werkdag.start_tijd !== '00:00' ? '24:00' : werkdag.eind_tijd) : ''}${(opdrachten || []).some((o) => Number(o.start_tv) || Number(o.eind_tv)) ? ' <small>NL-tijd</small>' : ''}</span>` : ''}</div>
+        <div class="dagkop-titel">${vandaag ? 'Dag afgerond' : werkdag.status === 'bezig' ? 'Dag niet afgesloten' : 'Gewerkte dag'}${werkdag.start_tijd ? ` <span class="dagkop-tijd">${escapeHtml(werkdag.start_tijd)}${werkdag.eind_tijd ? '–' + escapeHtml(werkdag.eind_tijd === '00:00' && (werkdag.start_tijd !== '00:00' || werkdag.status === 'afgerond') ? '24:00' : werkdag.eind_tijd) : ''}${(opdrachten || []).some((o) => Number(o.start_tv) || Number(o.eind_tv)) ? ' <small>NL-tijd</small>' : ''}</span>` : ''}</div>
         ${opdrachtgevers ? `<div class="dagkop-sub">${escapeHtml(opdrachtgevers)}</div>` : ''}
       </div>
       <div class="dagkop-cijfers">

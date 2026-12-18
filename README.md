@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 75 (75.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 77 (77.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V75.zip
-└── transportmanager-app-V75\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V77.zip
+└── transportmanager-app-V77\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,24 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Zending kiezen bij documenten: van → naar (V77)
+
+- Keuzelijst "Bij zending" (document scannen op een groupage-rit) toont per
+  zending: klant — laadplaats → losplaats · pallets · referentie · omschrijving.
+  plaatsKort() in ritten.js haalt de plaats uit het adres (slaat NL/BE/DE/
+  Ierse/UK-postcodes, landen en "Co. …" over).
+
+## Lopende rit over middernacht per dag gesplitst (V76)
+
+- splitsLopendeOverMiddernacht(): een deel dat nog loopt en over middernacht
+  (NL) gaat, wordt bij opstarten en elke 2 minuten gesplitst: oude dag tot
+  24:00 (afgerond), nieuwe dag vanaf 00:00 en loopt door. Meerdere nachten =
+  meerdere dagen. Een open stop (bijv. pauze) loopt mee en staat op de nieuwe dag
+  weer open. Uurkaart en dagpagina's tonen zo per dag de juiste uren, ook
+  terwijl de rit nog loopt.
+- Afgesplitste stop over middernacht onthoudt zijn vertrekdag (dag_vertrek).
+- Hele dag wordt getoond als 00:00–24:00.
 
 ## Stoptype "Lossen en laden"; einde heet "Stop" (V75)
 

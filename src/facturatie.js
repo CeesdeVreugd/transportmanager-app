@@ -221,7 +221,7 @@ function xmlWaarschuwing(f) {
 const PAUZE_WOORD = { nl: 'pauze', de: 'Pause', en: 'break', fr: 'pause' };
 function tijdenTekst(d, taal = 'nl') {
   if (!d || !d.start_tijd) return '';
-  const tot = d.eind_tijd === '00:00' && d.start_tijd !== '00:00' ? '24:00' : d.eind_tijd || '';
+  const tot = d.eind_tijd === '00:00' && (d.start_tijd !== '00:00' || Number(d.eind_dag) > 0) ? '24:00' : d.eind_tijd || '';
   const pauze = Math.round(Number(d.pauze) || 0);
   const pw = PAUZE_WOORD[taal] || PAUZE_WOORD.nl;
   return `${d.start_tijd}${tot ? `–${tot}` : ''}${Number(d.eind_dag) > 0 && tot !== '24:00' ? ' (+1)' : ''}${pauze ? `, ${pw} ${pauze} min` : ''}`;

@@ -684,9 +684,9 @@ function splitsOverMiddernacht(opdrachtId) {
       const grensLokaal = grens + tvS;
       db.prepare('UPDATE dagregels SET tijd_vertrek = ?, dag_vertrek = ? WHERE id = ?').run(hhmm(grensLokaal), Math.floor(grensLokaal / 1440), d.id);
       db.prepare(
-        `INSERT INTO dagregels (id, werkdag_id, opdracht_id, volgorde, plaats, activiteit, tijd_aankomst, tijd_vertrek, km_stand, dag, tv)
-         VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, NULL, ?)`
-      ).run(nieuweId(), wd.id, nieuwId, d.plaats, d.activiteit, hhmm(grensLokaal), hhmm(v + tvS), d.km_stand, tvS || null);
+        `INSERT INTO dagregels (id, werkdag_id, opdracht_id, volgorde, plaats, activiteit, tijd_aankomst, tijd_vertrek, km_stand, dag, dag_vertrek, tv)
+         VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      ).run(nieuweId(), wd.id, nieuwId, d.plaats, d.activiteit, hhmm(grensLokaal), hhmm(v + tvS), d.km_stand, Math.max(0, Math.floor((v + tvS) / 1440) - 1), tvS || null);
       // (dag_vertrek van de nieuwe regel: afgeleid; meer dan één nacht pakt de volgende splitsing op)
     }
   });
@@ -4756,12 +4756,93 @@ function herstelOnmogelijkRijden() {
 }
 try {
   herstelOnmogelijkRijden();
+  splitsLopendeOverMiddernacht();
   for (const w of db.prepare("SELECT id FROM werkdagen WHERE status = 'afgerond'").all()) herberekenWerkdagTijden(w.id);
 } catch (fout) {
   console.error('Herstel rijdt-nu mislukt:', fout.message);
 }
 
+// Lopende delen over middernacht splitsen (V76): loopt een rit nog door na
+// 00:00 (NL), dan eindigt het deel om 24:00 op de oude dag en loopt een nieuw
+// deel vanaf 00:00 door op de nieuwe dag. Zo staan uren per dag goed op de
+// uurkaart, ook terwijl de rit nog loopt. Hergebruikt splitsOverMiddernacht().
+function splitsLopendeOverMiddernacht() {
+  const vandaag = vandaagIso();
+  const lopend = db
+    .prepare(
+      `SELECT o.*, w.datum AS werkdag_datum FROM opdrachten o JOIN werkdagen w ON w.id = o.werkdag_id
+       WHERE o.status = 'bezig' AND w.datum < ? AND o.start_tijd IS NOT NULL AND o.factuur_id IS NULL`
+    )
+    .all(vandaag);
+  let aantal = 0;
+  for (const o of lopend) {
+    if (o.kostenplaats === 'klant' || o.kostenplaats === 'intern') continue;
+    if (dagOpFactuur(o.werkdag_id)) continue;
+    const nuTv = Number(o.start_tv) || 0;
+    const nuLokaal = lokaleTijd(nuTv);
+    const dagen = Math.max(0, Math.round((new Date(`${lokaleDatum(nuTv)}T12:00:00Z`) - new Date(`${o.werkdag_datum}T12:00:00Z`)) / 86400000));
+    // Open stop tijdelijk "vertrek = nu", zodat de splitsing hem meeneemt.
+    const open = haalOpenDagregel(o.id);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (open) {
+        const otv = Number(open.tv) || 0;
+        const odag = Math.max(0, Math.round((new Date(`${lokaleDatum(otv)}T12:00:00Z`) - new Date(`${o.werkdag_datum}T12:00:00Z`)) / 86400000));
+        db.prepare('UPDATE dagregels SET tijd_vertrek = ?, dag_vertrek = ? WHERE id = ?').run(lokaleTijd(otv), odag, open.id);
+      }
+      db.prepare("UPDATE opdrachten SET status = 'afgerond', eind_tijd = ?, eind_dag = ?, eind_tv = ? WHERE id = ?").run(nuLokaal, dagen, nuTv || null, o.id);
+      const n = splitsOverMiddernacht(o.id);
+      // Het laatste deel (met "nu" als einde) loopt gewoon door.
+      const keten = [o.id];
+      let laatste = o.id;
+      if (n > 0) {
+        const r = db.prepare('SELECT * FROM opdrachten WHERE id = ?').get(o.id);
+        const opvolgers = db
+          .prepare(
+            `SELECT o2.id FROM opdrachten o2 JOIN werkdagen w2 ON w2.id = o2.werkdag_id
+             WHERE o2.rit_id IS ? AND w2.chauffeur_id = (SELECT chauffeur_id FROM werkdagen WHERE id = ?) AND o2.start_tijd = '00:00'
+               AND w2.datum > ? AND w2.datum <= ? ORDER BY w2.datum DESC LIMIT 1`
+          )
+          .get(r.rit_id, o.werkdag_id, o.werkdag_datum, vandaag);
+        if (opvolgers) laatste = opvolgers.id;
+        keten.push(laatste);
+      }
+      if (laatste === o.id) {
+        // Niet gesplitst (nog niet over middernacht): terugzetten.
+        db.prepare("UPDATE opdrachten SET status = 'bezig', eind_tijd = NULL, eind_dag = NULL, eind_tv = NULL WHERE id = ?").run(o.id);
+        if (open) db.prepare('UPDATE dagregels SET tijd_vertrek = NULL, dag_vertrek = NULL WHERE id = ?').run(open.id);
+      } else {
+        db.prepare("UPDATE opdrachten SET status = 'bezig', eind_tijd = NULL, eind_dag = NULL, eind_tv = NULL, eind_km = NULL, eind_plaats = NULL WHERE id = ?").run(laatste);
+        // Was er een open stop: de laatste stop van het nieuwe deel weer open zetten.
+        if (open) {
+          const st = db.prepare('SELECT id FROM dagregels WHERE opdracht_id = ? ORDER BY volgorde DESC LIMIT 1').get(laatste);
+          if (st) db.prepare('UPDATE dagregels SET tijd_vertrek = NULL, dag_vertrek = NULL WHERE id = ?').run(st.id);
+        }
+        const wdNieuw = db.prepare('SELECT werkdag_id FROM opdrachten WHERE id = ?').get(laatste).werkdag_id;
+        db.prepare("UPDATE werkdagen SET status = 'bezig', eind_tijd = NULL WHERE id = ?").run(wdNieuw);
+        // Oude dag(en) zijn klaar.
+        db.prepare(
+          `UPDATE werkdagen SET status = 'afgerond' WHERE chauffeur_id = (SELECT chauffeur_id FROM werkdagen WHERE id = ?) AND datum < (SELECT datum FROM werkdagen WHERE id = ?)
+             AND status = 'bezig' AND NOT EXISTS (SELECT 1 FROM opdrachten x WHERE x.werkdag_id = werkdagen.id AND x.status = 'bezig')`
+        ).run(wdNieuw, wdNieuw);
+        aantal++;
+      }
+      db.exec('COMMIT');
+    } catch (fout) {
+      db.exec('ROLLBACK');
+      console.error('Splitsen lopend deel mislukt:', fout.message);
+    }
+    if (o.rit_id) herberekenRit(o.rit_id);
+  }
+  return aantal;
+}
+
 function controleerRijtijden() {
+  try {
+    splitsLopendeOverMiddernacht();
+  } catch (fout) {
+    console.error('Middernacht-splitsing:', fout.message);
+  }
   try {
     const dagen = db
       .prepare("SELECT w.* FROM werkdagen w WHERE w.status = 'bezig' AND EXISTS (SELECT 1 FROM opdrachten o WHERE o.werkdag_id = w.id AND o.status = 'bezig')")
