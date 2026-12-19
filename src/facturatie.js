@@ -29,7 +29,7 @@ import { stuurPushNaarGebruiker } from './push.js';
 import { verstuurMailMetBijlagen, mailIngesteld, zakelijkeMailHtml } from './mail.js';
 import { TALEN, taalCode, tekst, datumT } from './talen.js';
 import { regieSoort, DOC_SOORTEN } from './ritten.js';
-import { maakFactuurPdf, maakFactuurUbl, maakReeleezeeXml, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode, straatEnNummer } from './factuurdocument.js';
+import { maakFactuurPdf, maakFactuurUbl, maakReeleezeeXml, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode, straatEnNummer, metRegelDatum } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
 import { beheerTabs } from './beheer.js';
 import { randomUUID } from 'node:crypto';
@@ -941,7 +941,7 @@ function rlzRegels(f) {
     .prepare('SELECT r.*, g.nummer AS gb_nummer FROM factuurregels r LEFT JOIN grootboekrekeningen g ON g.id = r.grootboek_id WHERE r.factuur_id = ? ORDER BY r.volgorde, r.rowid')
     .all(f.id);
   const mist = new Set();
-  const uit = regels.map((r) => {
+  const uit = metRegelDatum(regels, taalCode(f.taal)).map((r) => {
     const tariefId = btwKaart[r.btw_code] || '';
     if (!tariefId) mist.add(`btw-tarief voor "${(BTW[r.btw_code] || BTW.hoog).label}"`);
     const rekeningId = (r.grootboek_id && rekKaart[r.grootboek_id]) || standaardRek;
@@ -1375,7 +1375,9 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
 </section>
 <section class="card form"><h2>Controle</h2>
   <p class="hint">Haalt de nieuwste verkoopfacturen uit Reeleezee op (alleen lezen) en vergelijkt ze met de laatst via de app verstuurde factuur.</p>
-  <form method="post" action="/beheer/koppelingen/reeleezee" class="form"><input type="hidden" name="stap" value="voorbeeld"><button class="btn ghost">Voorbeeld ophalen</button></form>
+  <form method="post" action="/beheer/koppelingen/reeleezee" class="form"><input type="hidden" name="stap" value="voorbeeld">
+    <label class="f">Factuurnummer om te bekijken (leeg = laatst verstuurde)<input type="text" name="nummer" maxlength="20" placeholder="bijv. 20260111"></label>
+    <button class="btn ghost">Voorbeeld ophalen</button></form>
   ${voorbeeld ? `<pre class="codeblok">${e(voorbeeld)}</pre>` : ''}
   ${appInstelling('rlz_laatste') ? `<details class="uitklap licht"><summary>Laatste verzending naar Reeleezee (wat de app stuurde en wat Reeleezee terugstuurde)</summary><pre class="codeblok">${e(appInstelling('rlz_laatste'))}</pre></details>` : ''}
 </section>` : ''}
@@ -2290,7 +2292,8 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
         const kort = (x) => Object.fromEntries(velden.filter((k) => k in x).map((k) => [k, x[k]]));
         let tekst = `// Nieuwste ${rijen.length} verkoopfacturen in Reeleezee (kort)\n${JSON.stringify(rijen.map(kort), null, 1)}`;
         // De laatst via de app verstuurde factuur: details en toegestane acties.
-        const laatste = db.prepare('SELECT rlz_id, nummer FROM facturen WHERE rlz_id IS NOT NULL ORDER BY rlz_op DESC LIMIT 1').get();
+        const gekozenNr = String(v.nummer || '').trim();
+        const laatste = (gekozenNr && db.prepare('SELECT rlz_id, nummer FROM facturen WHERE rlz_id IS NOT NULL AND nummer = ?').get(gekozenNr)) || db.prepare('SELECT rlz_id, nummer FROM facturen WHERE rlz_id IS NOT NULL ORDER BY rlz_op DESC LIMIT 1').get();
         if (laatste) {
           const d = await rlz.rlzVraag('GET', `/${a}/SalesInvoices/${encodeURIComponent(laatste.rlz_id)}`);
           tekst += `\n\n// Factuur ${laatste.nummer} (via app), status ${d.status}\n${JSON.stringify(d.data ? kort(d.data) : d.tekst, null, 1)}`;
@@ -2309,17 +2312,18 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
           const ex = await rlz.rlzVraag('GET', `${basis}?$expand=*`);
           tekst += `\n\n// Factuur met $expand=* (status ${ex.status}): velden\n${ex.ok && ex.data ? Object.keys(ex.data).join(', ') : ex.tekst}`;
           if (ex.ok && ex.data) {
+            tekst += `\n// UploadList (bijlagen)\n${JSON.stringify(ex.data.UploadList ?? null, null, 1).slice(0, 4000)}`;
             const extra = Object.fromEntries(Object.entries(ex.data).filter(([k, w]) => w && typeof w === 'object' && !Array.isArray(w)).map(([k, w]) => [k, Object.keys(w).slice(0, 15)]));
             tekst += `\n// Objecten daarin: ${JSON.stringify(extra)}`;
           }
           const proef = [];
-          for (const deel of ['Download', 'Pdf', 'Print', 'Document', 'Files', 'Attachments', 'Documents', 'Scans', 'DocumentFiles']) {
+          for (const deel of ['Download', 'Uploads', 'UploadList', 'Files', 'Attachments']) {
             const r = await rlz.rlzBestand(`${basis}/${deel}`, '*/*');
             proef.push(`${deel}: ${r.status || 0}${r.type ? ` (${r.type.split(';')[0]}, ${r.buf ? r.buf.length : 0} bytes)` : ''}`);
           }
           tekst += `\n\n// Onderdelen van de factuur\n${proef.join('\n')}`;
           const adm = [];
-          for (const deel of ['Files', 'Documents', 'Attachments', 'Scans', 'Inbox']) {
+          for (const deel of ['Uploads', 'Files', 'Documents', 'Inbox']) {
             const r = await rlz.rlzVraag('GET', `/${a}/${deel}?$top=1`);
             adm.push(`${deel}: ${r.status}${r.ok && r.data ? ` ${JSON.stringify(r.data).slice(0, 300)}` : ''}`);
           }

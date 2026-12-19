@@ -243,6 +243,26 @@ function datumNl(iso) {
 }
 
 // Afronden op centen, "half van nul af" (ook voor negatieve creditbedragen).
+/**
+ * Regeldatum in de omschrijving (V99): bij facturen die niet uit een rit of
+ * zending komen, komt de datum van de regel vóór de omschrijving, tenzij die
+ * datum er al in staat (zoals bij urenregels).
+ */
+export function metRegelDatum(regels, taal = 'nl') {
+  if (!Array.isArray(regels) || regels.some((r) => r.bron_type === 'rit' || r.bron_type === 'zending')) return regels;
+  return regels.map((r) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(r.datum || ''));
+    if (!m) return r;
+    const [, j, mm, d] = m;
+    const sep = taal === 'de' ? '.' : taal === 'en' ? '/' : '-';
+    const datum = `${d}${sep}${mm}${sep}${j}`;
+    const oms = String(r.omschrijving || '');
+    const varianten = [`${d}-${mm}-${j}`, `${d}.${mm}.${j}`, `${d}/${mm}/${j}`, `${Number(d)}-${Number(mm)}-${j}`, `${Number(d)}-${Number(mm)}`, `${d}-${mm}`];
+    if (varianten.some((v) => oms.includes(v))) return r;
+    return { ...r, omschrijving: oms ? `${datum} – ${oms}` : datum };
+  });
+}
+
 export function rond(n) {
   const v = Number(n) || 0;
   return (Math.sign(v) * Math.round(Math.abs(v) * 100 + 1e-9)) / 100;
@@ -296,6 +316,7 @@ export function berekenTotalen(regels) {
 export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, creditVanNummer = null, rit = null, voorbeeld = false }) {
   const pdf = new Pdf();
   const taal = taalCode(f.taal || (klant && klant.taal));
+  regels = metRegelDatum(regels, taal);
   const t = tekst(taal);
   // Bedragen en korte datums in Nederlandse notatie (zoals de huisstijl), teksten vertaald.
   const euro = (n) => euroT(n, 'nl');
@@ -585,6 +606,7 @@ function adresXml(a0) {
  * boekhoudpakket (Reeleezee, SnelStart) de factuur exact kan overnemen.
  */
 export function maakFactuurUbl({ f, klant, bedrijf, regels, pdf, creditVanNummer = null }) {
+  regels = metRegelDatum(regels, taalCode(f.taal || (klant && klant.taal)));
   const isCredit = f.soort === 'credit';
   const teken = isCredit ? -1 : 1; // creditnota: bedragen positief
   const t = berekenTotalen(regels);
@@ -760,6 +782,7 @@ function rlzBtwCategorie(code, pct, metId) {
 }
 
 export function maakReeleezeeXml({ f, klant, bedrijf, regels }) {
+  regels = metRegelDatum(regels, taalCode(f.taal || (klant && klant.taal)));
   const teken = f.soort === 'credit' ? -1 : 1;
   const t = berekenTotalen(regels);
   const kvk = String(bedrijf.kvk || '').replace(/\D/g, '');

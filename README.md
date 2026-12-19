@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 97 (97.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 99 (99.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V97.zip
-└── transportmanager-app-V97\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V99.zip
+└── transportmanager-app-V99\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Factuurregels met datum buiten ritten om (V99)
+- Bij facturen die niet uit een rit of zending komen, staat de datum van de regel vóór de omschrijving ("18-12-2026 – Huur trailer"), op de PDF, in de e-factuur en in Reeleezee. Staat de datum al in de omschrijving (urenregels), dan niet dubbel. Duits: 18.12.2026, Engels: 18/12/2026.
+
+## Reeleezee: bijlagen onderzoeken (V98)
+- "Voorbeeld ophalen" kan een gekozen factuurnummer bekijken en toont de UploadList (bijlagen) van die factuur volledig, plus Uploads-onderdelen. Nodig om de app-PDF als bijlage aan de Reeleezee-factuur te koppelen.
 
 ## Verkoopfacturen: sync met Reeleezee in twee richtingen (V97)
 - App → Reeleezee: zoals V95/V96 (na versturen, direct definitief).
