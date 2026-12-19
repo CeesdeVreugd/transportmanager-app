@@ -1,0 +1,208 @@
+// Reeleezee REST API-koppeling (V78).
+//
+// Documentatie: https://portal.reeleezee.nl/api/v1/Help. Inloggen met HTTP Basic
+// (dezelfde gebruiker als de webapp). Nieuwe records maak je met PUT op een
+// zelfgekozen GUID. Reeleezee staat ±60 aanroepen per minuut toe en blokkeert
+// een login 10 minuten na 3 mislukte schrijfacties binnen een minuut. Daarom:
+// aanroepen één voor één met ruim een seconde ertussen, nooit automatisch
+// opnieuw proberen, en na 2 mislukte schrijfacties binnen een minuut stoppen.
+import { randomUUID } from 'node:crypto';
+import { appInstelling, zetAppInstelling } from './db.js';
+import { versleutel, ontsleutel } from './inloggen.js';
+
+export const RLZ_BASIS = (process.env.REELEEZEE_API_URL || 'https://portal.reeleezee.nl/api/v1').replace(/\/+$/, '');
+const TUSSENPOZE_MS = Number(process.env.REELEEZEE_TUSSENPOZE_MS || 1100);
+
+let laatsteAanroep = 0;
+let keten = Promise.resolve();
+const mislukteSchrijf = [];
+
+export function rlzInlog() {
+  const gebruiker = appInstelling('rlz_gebruiker');
+  const wachtwoord = ontsleutel(appInstelling('rlz_wachtwoord') || '');
+  return gebruiker && wachtwoord ? { gebruiker, wachtwoord } : null;
+}
+export function rlzZetInlog(gebruiker, wachtwoord) {
+  zetAppInstelling('rlz_gebruiker', String(gebruiker || '').trim().slice(0, 200) || null);
+  if (wachtwoord) zetAppInstelling('rlz_wachtwoord', versleutel(String(wachtwoord).slice(0, 200)));
+}
+export function rlzOntkoppel() {
+  for (const k of ['rlz_gebruiker', 'rlz_wachtwoord', 'rlz_admin_id', 'rlz_admin_naam', 'rlz_cache', 'rlz_auto']) zetAppInstelling(k, null);
+}
+export const rlzAdmin = () => appInstelling('rlz_admin_id') || '';
+export const rlzIngesteld = () => !!(rlzInlog() && rlzAdmin());
+export function rlzCache() {
+  try {
+    return JSON.parse(appInstelling('rlz_cache') || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+function zetCache(deel) {
+  zetAppInstelling('rlz_cache', JSON.stringify({ ...rlzCache(), ...deel, bijgewerkt: new Date().toISOString() }));
+}
+
+// Leesbare foutmelding uit een Reeleezee-antwoord.
+function foutTekst(status, data, tekst) {
+  if (status === 401 || status === 403) return 'Inloggen bij Reeleezee mislukt: gebruikersnaam/wachtwoord onjuist of geen API-rechten (abonnement).';
+  if (status === 429) return 'Reeleezee: te veel aanroepen. Wacht een minuut en probeer het opnieuw.';
+  const delen = [];
+  const pak = (x) => {
+    if (!x) return;
+    if (typeof x === 'string') delen.push(x);
+    else if (Array.isArray(x)) x.forEach(pak);
+    else if (typeof x === 'object') {
+      if (x.Message || x.message) delen.push(x.Message || x.message);
+      if (x.ExceptionMessage) delen.push(x.ExceptionMessage);
+      if (x.error_description) delen.push(x.error_description);
+      if (x.ModelState) Object.values(x.ModelState).forEach(pak);
+      if (x.error && typeof x.error === 'object') pak(x.error);
+    }
+  };
+  pak(data);
+  const t = [...new Set(delen.filter(Boolean))].join(' ').trim() || String(tekst || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return `Reeleezee (${status}): ${t.slice(0, 600) || 'onbekende fout'}`;
+}
+
+// Eén aanroep naar Reeleezee, netjes in de rij.
+export function rlzVraag(methode, pad, body, inlog = rlzInlog()) {
+  const schrijf = methode !== 'GET';
+  const uitvoeren = async () => {
+    if (!inlog) return { ok: false, status: 0, tekst: 'Reeleezee-koppeling is niet ingesteld (Facturatie → Instellingen).' };
+    const nu = Date.now();
+    while (mislukteSchrijf.length && nu - mislukteSchrijf[0] > 60000) mislukteSchrijf.shift();
+    if (schrijf && mislukteSchrijf.length >= 2)
+      return { ok: false, status: 0, tekst: 'Twee mislukte opdrachten aan Reeleezee binnen een minuut. Wacht een minuut voordat je het opnieuw probeert (anders blokkeert Reeleezee de login 10 minuten).' };
+    const wacht = laatsteAanroep + TUSSENPOZE_MS - Date.now();
+    if (wacht > 0) await new Promise((r) => setTimeout(r, wacht));
+    let antwoord;
+    try {
+      antwoord = await fetch(RLZ_BASIS + pad, {
+        method: methode,
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${inlog.gebruiker}:${inlog.wachtwoord}`).toString('base64')}`,
+          Accept: 'application/json',
+          'Content-Type': 'application/json; charset=utf-8',
+          'Accept-Language': 'nl-NL',
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(25000),
+        redirect: 'error',
+      });
+    } catch (fout) {
+      laatsteAanroep = Date.now();
+      return { ok: false, status: 0, tekst: `Reeleezee niet bereikbaar: ${fout.message}` };
+    }
+    laatsteAanroep = Date.now();
+    const tekst = await antwoord.text().catch(() => '');
+    let data = null;
+    try {
+      data = tekst ? JSON.parse(tekst) : null;
+    } catch {
+      data = null;
+    }
+    if (!antwoord.ok && schrijf) mislukteSchrijf.push(Date.now());
+    return { ok: antwoord.ok, status: antwoord.status, data, tekst: antwoord.ok ? '' : foutTekst(antwoord.status, data, tekst) };
+  };
+  const p = keten.then(uitvoeren, uitvoeren);
+  keten = p.catch(() => {});
+  return p;
+}
+
+const items = (data) => (Array.isArray(data) ? data : data && Array.isArray(data.value) ? data.value : []);
+
+// Lijst ophalen; probeert alternatieve paden (namen verschillen per versie).
+async function lijst(paden, inlog) {
+  let laatste = null;
+  for (const pad of paden) {
+    const r = await rlzVraag('GET', pad, undefined, inlog);
+    if (r.ok) return { ok: true, items: items(r.data) };
+    laatste = r;
+    if (r.status === 401 || r.status === 403 || r.status === 0) break;
+  }
+  return { ok: false, items: [], tekst: laatste ? laatste.tekst : 'Onbekende fout' };
+}
+
+export async function rlzAdministraties(inlog = rlzInlog()) {
+  const r = await lijst(['/Administrations'], inlog);
+  if (!r.ok) return r;
+  const admins = r.items.map((a) => ({ id: a.id, naam: a.Name || a.Description || a.CompanyName || a.id }));
+  zetCache({ admins });
+  return { ok: true, items: admins };
+}
+
+// Btw-tarieven en grootboekrekeningen van de gekozen administratie ophalen.
+export async function rlzLijstenVerversen(admin = rlzAdmin()) {
+  if (!admin) return { ok: false, tekst: 'Kies eerst een administratie.' };
+  const a = encodeURIComponent(admin);
+  const t = await lijst([`/${a}/TaxRates`, `/${a}/VatRates`]);
+  if (!t.ok) return t;
+  const tarieven = t.items.map((x) => ({
+    id: x.id,
+    naam: x.Description || x.Name || (x.DescriptionTranslations && Object.values(x.DescriptionTranslations)[0]) || x.id,
+    pct: x.Percentage ?? (x.CurrentPeriodicVatRate && x.CurrentPeriodicVatRate.Percentage) ?? null,
+    verlegd: !!x.IsRelayed,
+    vrij: !!x.IsExcempt,
+  }));
+  const rek = await lijst([`/${a}/Accounts`, `/${a}/LedgerAccounts`]);
+  const rekeningen = rek.ok
+    ? rek.items
+        .filter((x) => !x.IsTotalAccount)
+        .map((x) => ({ id: x.id, nummer: x.AccountNumber || x.Number || '', naam: x.Description || x.Name || '' }))
+        .sort((x, y) => String(x.nummer).localeCompare(String(y.nummer), 'nl', { numeric: true }))
+    : [];
+  zetCache({ tarieven, rekeningen });
+  return { ok: true, tarieven, rekeningen, rekeningenFout: rek.ok ? '' : rek.tekst };
+}
+
+// Voorstel: welk Reeleezee-tarief hoort bij welke btw-code van de app.
+export function rlzTariefVoorstel(code, tarieven) {
+  const pct = (x) => Number(x.pct);
+  if (code === 'verlegd') return (tarieven.find((x) => x.verlegd) || {}).id || '';
+  if (code === 'vrij') return (tarieven.find((x) => x.vrij) || {}).id || '';
+  const doel = { hoog: 21, laag: 9, nul: 0 }[code];
+  return (tarieven.find((x) => pct(x) === doel && !x.verlegd && !x.vrij) || {}).id || '';
+}
+
+// Klant in Reeleezee zoeken op (exacte) naam; anders aanmaken. Geeft { id } of { fout }.
+export async function rlzKlant(klant) {
+  const a = encodeURIComponent(rlzAdmin());
+  const naam = String(klant.naam || '').trim();
+  if (!naam) return { fout: 'De klant heeft geen naam.' };
+  const zoek = await rlzVraag('GET', `/${a}/Customers?search=${encodeURIComponent(naam)}`);
+  if (zoek.ok) {
+    const gelijk = items(zoek.data).filter((c) => String(c.Name || '').trim().toLowerCase() === naam.toLowerCase());
+    if (gelijk.length === 1) return { id: gelijk[0].id, gevonden: true };
+    if (gelijk.length > 1) return { fout: `In Reeleezee staan meerdere klanten met de naam "${naam}". Koppel de juiste bij de klant (Reeleezee-klant-id).` };
+  } else if (zoek.status === 401 || zoek.status === 403 || zoek.status === 0) return { fout: zoek.tekst };
+  const id = randomUUID();
+  const body = { id, Name: naam.slice(0, 200) };
+  const r = await rlzVraag('PUT', `/${a}/Customers/${id}`, body);
+  if (!r.ok) return { fout: r.tekst };
+  return { id, aangemaakt: true };
+}
+
+// Verkoopfactuur als concept in Reeleezee zetten (PUT op een vaste GUID, dus
+// opnieuw versturen werkt de concept-factuur bij in plaats van te verdubbelen).
+export async function rlzFactuur({ id, klantId, datum, vervaldatum, nummer, referentie, omschrijving, regels }) {
+  const a = encodeURIComponent(rlzAdmin());
+  const iso = (d) => (d ? `${String(d).slice(0, 10)}T00:00:00` : undefined);
+  const body = {
+    id,
+    Entity: { id: klantId },
+    Date: iso(datum),
+    DueDate: iso(vervaldatum),
+    Reference: String(nummer || '').slice(0, 100),
+    Description: String(omschrijving || `Factuur ${nummer}${referentie ? ` – uw ref. ${referentie}` : ''}`).slice(0, 250),
+    DocumentLineList: regels.map((r, i) => ({
+      id: r.id || randomUUID(),
+      Sequence: i + 1,
+      Description: String(r.omschrijving || '').slice(0, 500),
+      Quantity: r.aantal,
+      Price: r.prijs,
+      TaxRate: { id: r.tariefId },
+      ...(r.rekeningId ? { Account: { id: r.rekeningId } } : {}),
+    })),
+  };
+  return rlzVraag('PUT', `/${a}/SalesInvoices/${id}`, body);
+}

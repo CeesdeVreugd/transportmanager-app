@@ -257,11 +257,13 @@ function isOpenbaarIp(ip) {
     if (a === 172 && b >= 16 && b <= 31) return false;
     if (a === 192 && b === 168) return false;
     if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 198 && (b === 18 || b === 19)) return false;
+    if (a === 192 && b === 0) return false;
     return true;
   }
   if (net.isIPv6(ip)) {
     const l = ip.toLowerCase();
-    if (l === '::1' || l === '::' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe80')) return false;
+    if (l === '::1' || l === '::' || l.startsWith('fc') || l.startsWith('fd') || /^fe[89ab]/.test(l) || l.startsWith('ff') || l.startsWith('64:ff9b') || l.startsWith('2001:db8')) return false;
     if (l.startsWith('::ffff:')) return isOpenbaarIp(l.slice(7));
     return true;
   }

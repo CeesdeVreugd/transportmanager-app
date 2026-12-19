@@ -963,6 +963,11 @@ CREATE INDEX IF NOT EXISTS idx_klant_contactpersonen_klant ON klant_contactperso
 // Taal van facturen per klant en per factuur (V16): nl, de, en, fr.
 voegKolomToeIndienNodig('klanten', 'taal', "TEXT NOT NULL DEFAULT 'nl'");
 voegKolomToeIndienNodig('facturen', 'taal', "TEXT NOT NULL DEFAULT 'nl'");
+// V78: Reeleezee API-koppeling
+voegKolomToeIndienNodig('facturen', 'rlz_id', 'TEXT');
+voegKolomToeIndienNodig('facturen', 'rlz_op', 'TEXT');
+voegKolomToeIndienNodig('facturen', 'rlz_fout', 'TEXT');
+voegKolomToeIndienNodig('klanten', 'rlz_id', 'TEXT');
 db.exec(`
 CREATE INDEX IF NOT EXISTS idx_opdrachten_rit ON opdrachten(rit_id);
 CREATE TABLE IF NOT EXISTS rit_documenten (

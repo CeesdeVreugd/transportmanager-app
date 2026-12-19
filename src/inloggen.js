@@ -15,7 +15,7 @@
 //  rondes, eigen salt per apparaat. Wie SECRET_KEY wijzigt, logt iedereen uit.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHmac, randomBytes, randomInt, pbkdf2Sync, timingSafeEqual } from 'node:crypto';
+import { createHmac, createHash, createCipheriv, createDecipheriv, randomBytes, randomInt, pbkdf2Sync, timingSafeEqual } from 'node:crypto';
 import db, { DATA_DIR, appInstelling, nieuweId } from './db.js';
 import { parseCookies } from './auth.js';
 import { clientIp, binnenLimiet, limietBereikt } from './beveiliging.js';
@@ -411,7 +411,11 @@ export async function behandelInloggen(req, res, url, h) {
       // Per account én netwerk maximaal 15 foute codes per dag. Per netwerk, zodat
       // een vreemde het account van iemand anders niet kan blokkeren.
       const foutSleutel = `codefout:${gebruiker ? gebruiker.id : login.email}:${clientIp(req)}`;
-      if (limietBereikt(foutSleutel, 15)) {
+      // Daarnaast per account over álle netwerken samen max. 40 foute codes per
+      // dag (tegen raden vanaf heel veel adressen tegelijk). Pincode-inloggen op
+      // bekende apparaten blijft gewoon werken.
+      const accountSleutel = `codefout-totaal:${gebruiker ? gebruiker.id : login.email}`;
+      if (limietBereikt(foutSleutel, 15) || limietBereikt(accountSleutel, 40)) {
         html(codeScherm({ email: login.email, melding: flash('error', 'Te veel onjuiste codes voor dit account. Probeer het morgen opnieuw of neem contact op met de beheerder.') }), 429);
         return true;
       }
@@ -425,6 +429,9 @@ export async function behandelInloggen(req, res, url, h) {
       if (!timingSafeEqual(Buffer.from(hashGeheim(ingevuld)), Buffer.from(String(rij.code_hash)).subarray(0, 64)) || ingevuld.length !== 6) {
         db.prepare('UPDATE login_codes SET pogingen = pogingen + 1 WHERE id = ?').run(rij.id);
         binnenLimiet(foutSleutel, 15, 864e5);
+        binnenLimiet(accountSleutel, 40, 864e5);
+        if (limietBereikt(accountSleutel, 40) && gebruiker)
+          logActie(gebruiker, 'Inloggen met code 24 uur geblokkeerd: te veel foute codes vanaf verschillende netwerken', 'gebruiker', gebruiker.id, clientIp(req));
         if (rij.pogingen + 1 >= MAX_CODE_POGINGEN) logActie(gebruiker, 'Inlogcode geblokkeerd na te veel pogingen', 'gebruiker', gebruiker.id, clientIp(req));
         const over = MAX_CODE_POGINGEN - rij.pogingen - 1;
         html(
@@ -579,3 +586,27 @@ export async function behandelInloggen(req, res, url, h) {
 }
 
 export { nieuweId };
+
+// ---- Versleutelen van opgeslagen wachtwoorden van koppelingen (V78) ----
+// AES-256-GCM met een sleutel afgeleid van de geheime sleutel van de app.
+function koppelingSleutel() {
+  return createHash('sha256').update(`${geheim}:koppelingen`).digest();
+}
+export function versleutel(tekst) {
+  if (!tekst) return '';
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', koppelingSleutel(), iv);
+  const data = Buffer.concat([c.update(String(tekst), 'utf8'), c.final()]);
+  return `v1:${iv.toString('base64')}:${c.getAuthTag().toString('base64')}:${data.toString('base64')}`;
+}
+export function ontsleutel(waarde) {
+  try {
+    const [v, iv, tag, data] = String(waarde || '').split(':');
+    if (v !== 'v1') return '';
+    const d = createDecipheriv('aes-256-gcm', koppelingSleutel(), Buffer.from(iv, 'base64'));
+    d.setAuthTag(Buffer.from(tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(data, 'base64')), d.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}

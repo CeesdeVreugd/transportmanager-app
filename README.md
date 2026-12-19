@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 77 (77.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 78 (78.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V77.zip
-└── transportmanager-app-V77\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V78.zip
+└── transportmanager-app-V78\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,21 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Reeleezee API-koppeling en veiligheidscontrole (V78)
+
+**Reeleezee (Facturatie → Reeleezee, alleen Beheer)**
+1. Inloggen met een Reeleezee-gebruiker met API-toegang. Het wachtwoord wordt versleuteld opgeslagen (AES-256-GCM, sleutel afgeleid van `/data/secret_key`) en nooit meer getoond.
+2. Administratie kiezen; de app haalt btw-tarieven en grootboekrekeningen op.
+3. Btw-soorten en omzetrekeningen koppelen (voorstel staat al klaar). Optioneel: facturen na versturen automatisch naar Reeleezee.
+4. Per definitieve factuur: knop **Naar Reeleezee (API)**. De factuur komt als concept-verkoopfactuur in Reeleezee; de klant wordt op naam gezocht of aangemaakt. Opnieuw versturen werkt hetzelfde concept bij (vaste id), geen dubbele facturen.
+- "Voorbeeld ophalen" toont (alleen lezen) de nieuwste verkoopfactuur uit Reeleezee, om veldnamen te controleren.
+- Netjes voor Reeleezee: aanroepen één voor één met ruim een seconde ertussen, nooit automatisch opnieuw proberen, na 2 mislukte opdrachten binnen een minuut even stoppen (Reeleezee blokkeert anders de login 10 minuten).
+- De e-mail naar de Reeleezee-inbox en de XML-download blijven bestaan.
+
+**Veiligheidscontrole**
+- Volledige controle: inloggen/sessies, rechten per pagina en per record, CSRF, SQL, XSS (aanvalstekst in alle tekstvelden + crawler over alle pagina's), uploads/viewers, SSRF, headers, afhankelijkheden (npm audit: 0 kwetsbaarheden), Docker-afscherming.
+- Aangescherpt: inlogcodes raden vanaf veel netwerken tegelijk wordt na 40 foute codes per account per dag geblokkeerd (pincode-inloggen blijft werken); website-opzoeken weigert nog meer interne/speciale adresreeksen.
 
 ## Zending kiezen bij documenten: van → naar (V77)
 
