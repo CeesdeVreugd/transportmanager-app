@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 94 (94.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 95 (95.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V94.zip
-└── transportmanager-app-V94\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V95.zip
+└── transportmanager-app-V95\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,11 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Facturatie klaar met Reeleezee (V95)
+- Standaard: facturen gaan na versturen (of "definitief maken" zonder mail) automatisch naar Reeleezee en worden daar direct definitief. De melding na versturen zegt of dat gelukt is.
+- Betaalstatus uit Reeleezee: elk half uur en met de knop "Betaalstatus uit Reeleezee" op Facturatie. Betaald in Reeleezee → betaald in de app (ook oudere facturen, gevonden op factuurnummer + bedrag).
+- Hele route getest: losse factuur → regels → aanbieden → goedkeuren → versturen → Reeleezee definitief → betaald.
 
 ## Relaties-sync: gearchiveerd in Reeleezee (V94)
 - Reeleezee laat gearchiveerde relaties weg uit de lijst. Ontbreekt een gekoppelde relatie, dan vraagt de app hem apart op; gearchiveerd of verwijderd in Reeleezee → ook gearchiveerd in de app (niet meer opnieuw aanmaken).
