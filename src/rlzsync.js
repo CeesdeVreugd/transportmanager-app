@@ -18,7 +18,7 @@ export const VELDEN = [
   ['postcode', 'Postcode'],
   ['plaats', 'Plaats'],
   ['kvk', 'KvK-nummer'],
-  ['email', 'Factuur-e-mail'],
+  ['email', 'Factuur-e-mail (alleen van Reeleezee naar de app)'],
 ];
 const LABEL = Object.fromEntries(VELDEN);
 
@@ -62,7 +62,7 @@ export async function maakPlan() {
   const perId = new Map(rk.map((c) => [c.id, c]));
   const app = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
   const gebruikt = new Set(app.filter((k) => k.rlz_id && perId.has(k.rlz_id)).map((k) => k.rlz_id));
-  const plan = { koppelen: [], naarApp: [], naarRlz: [], conflicten: [], nieuwInRlz: [], nieuwInApp: [], verdwenen: [], nietSchrijfbaar: [] };
+  const plan = { koppelen: [], naarApp: [], naarRlz: [], conflicten: [], nieuwInRlz: [], nieuwInApp: [], verdwenen: [], nietSchrijfbaar: [], alleenApp: [] };
 
   const vergelijk = (k, c, snap) => {
     const a = appWaarden(k);
@@ -73,6 +73,14 @@ export async function maakPlan() {
       if (na === nr) continue;
       const s = snap && veld in snap ? snap[veld] : undefined;
       const item = { klantId: k.id, rlzId: c.id, naam: k.naam, veld, app: a[veld], rlz: r[veld] };
+      // E-mail staat in Reeleezee bij een contactpersoon en is via de API niet te schrijven:
+      // alleen van Reeleezee naar de app.
+      if (veld === 'email') {
+        if (!nr) continue;
+        if (!na || (s !== undefined && na === s)) plan.naarApp.push(item);
+        else plan.alleenApp.push(item);
+        continue;
+      }
       // Een leeg veld wist nooit iets aan de andere kant: de lege kant wordt gevuld.
       if (!na) plan.naarApp.push(item);
       else if (!nr && appInstelling(`rlz_veld_niet_schrijfbaar_${veld}`) === '1') plan.nietSchrijfbaar.push(item);
@@ -313,6 +321,7 @@ ${lijst('Van Reeleezee naar de app', plan.naarApp, (x) => wijz(x, 'app'))}
 ${lijst('Van de app naar Reeleezee', plan.naarRlz, (x) => wijz(x, 'rlz'))}
 ${lijst('Nieuw in Reeleezee aanmaken', plan.nieuwInRlz, (x) => `<b>${e(x.naam)}</b>`)}
 ${lijst('Nieuw in de app aanmaken', plan.nieuwInApp, (x) => `<b>${e(x.naam)}</b>${x.plaats ? ` <span class="muted">${e(x.plaats)}</span>` : ''}`)}
+${lijst('E-mail verschilt (de app houdt zijn eigen adres; e-mail gaat niet naar Reeleezee)', plan.alleenApp, (x) => `<b>${e(x.naam)}</b>: app ${e(x.app)} · Reeleezee ${e(x.rlz)}`)}
 ${lijst('Nog niet mogelijk: Reeleezee neemt dit veld via de koppeling (nog) niet over', plan.nietSchrijfbaar, (x) => `<b>${e(x.naam)}</b> – ${e(LABEL[x.veld])}: ${e(x.app)}`)}
 ${lijst('Gekoppeld, maar niet meer in Reeleezee (gearchiveerd of verwijderd) – blijft ongemoeid', plan.verdwenen, (x) => e(x.naam))}
 ${conflicten}
