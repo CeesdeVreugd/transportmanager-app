@@ -554,13 +554,14 @@ document.addEventListener('DOMContentLoaded', herNummerOpdrachten);
 // bedrijfsgegevens invullen zonder de pagina te verlaten. Geeft {id, naam}
 // terug, of null bij annuleren.
 // ---------------------------------------------------------------------------
-window.openKlantPopup = function (naamVooraf) {
+window.openKlantPopup = function (naamVooraf, soort) {
+  soort = soort === 'leverancier' ? 'leverancier' : 'klant';
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.className = 'klantpopup';
     dlg.innerHTML =
       '<form method="dialog" class="form vrij">' +
-      '<div class="klantpopup-kop"><h2>Nieuwe relatie</h2><button type="button" class="klantpopup-sluit" aria-label="Sluiten">×</button></div>' +
+      '<div class="klantpopup-kop"><h2>' + (soort === 'leverancier' ? 'Nieuwe leverancier' : 'Nieuwe klant') + '</h2><button type="button" class="klantpopup-sluit" aria-label="Sluiten">×</button></div>' +
       '<div class="melding melding-fout" hidden></div>' +
       '<div class="fgrid">' +
       '<label class="f breed adreszoek-label">Zoek bedrijf of adres (Google Maps)<input type="search" data-adres-zoek="klant" placeholder="Typ bedrijfsnaam of adres…"></label>' +
@@ -619,6 +620,7 @@ window.openKlantPopup = function (naamVooraf) {
       fout.hidden = true;
       const data = {};
       ['naam', 'adres', 'postcode', 'plaats', 'land', 'taal', 'telefoon', 'email', 'btw_nummer', 'kvk_nummer', 'website'].forEach((k) => (data[k] = form.elements[k].value));
+      data.type = soort;
       try {
         const resp = await fetch('/planner/klanten/snel', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
         const res = await resp.json().catch(() => ({}));
@@ -638,7 +640,7 @@ document.addEventListener('click', async (e) => {
   const knop = e.target.closest('[data-klant-nieuw]');
   if (!knop) return;
   e.preventDefault();
-  const r = await window.openKlantPopup('');
+  const r = await window.openKlantPopup('', knop.getAttribute('data-klant-nieuw'));
   if (r) window.location.href = '/planner/klanten/' + encodeURIComponent(r.id);
 });
 

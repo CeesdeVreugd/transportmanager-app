@@ -515,7 +515,9 @@ const TYPE_OPDRACHTGEVER_LABEL = { klant: 'Klant', leverancier: 'Leverancier' };
 export function pagKlanten({ klanten: alleRelaties, fout, soort = '' }) {
   const telKlant = alleRelaties.filter((k) => k.type !== 'leverancier').length;
   const telLev = alleRelaties.filter((k) => k.type === 'leverancier').length;
-  const klanten = soort === 'klant' ? alleRelaties.filter((k) => k.type !== 'leverancier') : soort === 'leverancier' ? alleRelaties.filter((k) => k.type === 'leverancier') : alleRelaties;
+  soort = soort === 'leverancier' ? 'leverancier' : 'klant';
+  const lev = soort === 'leverancier';
+  const klanten = alleRelaties.filter((k) => (k.type === 'leverancier') === lev);
   const rijen = klanten.length
     ? klanten
         .map(
@@ -539,15 +541,15 @@ export function pagKlanten({ klanten: alleRelaties, fout, soort = '' }) {
 
   return `
 <h1>Relaties</h1>
-<p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 1rem;">Klanten (ook transporteurs waarvoor je rijdt) en leveranciers. Klik op een naam om gegevens en tariefafspraken te beheren.</p>
-<div class="subtabs" style="margin-bottom:12px"><a href="/planner/klanten" class="${soort ? '' : 'active'}">Alle (${alleRelaties.length})</a><a href="/planner/klanten?soort=klant" class="${soort === 'klant' ? 'active' : ''}">Klanten (${telKlant})</a><a href="/planner/klanten?soort=leverancier" class="${soort === 'leverancier' ? 'active' : ''}">Leveranciers (${telLev})</a></div>
+<p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 1rem;">Klanten (ook transporteurs waarvoor je rijdt) en leveranciers. Klik op een naam om de gegevens${lev ? '' : ' en tariefafspraken'} te beheren.</p>
+<div class="tabs"><a href="/planner/klanten" class="${lev ? '' : 'active'}">Klanten (${telKlant})</a><a href="/planner/klanten?soort=leverancier" class="${lev ? 'active' : ''}">Leveranciers (${telLev})</a></div>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
-<div class="knoppenrij" style="margin-bottom:14px"><button type="button" class="btn primary" data-klant-nieuw>+ Nieuwe relatie</button><a class="btn" href="/planner/klanten/reeleezee">Sync met Reeleezee</a></div>
+<div class="knoppenrij" style="margin-bottom:14px"><button type="button" class="btn primary" data-klant-nieuw="${soort}">+ Nieuwe ${lev ? 'leverancier' : 'klant'}</button><a class="btn" href="/planner/klanten/reeleezee">Sync met Reeleezee</a></div>
 <div class="kaart tabel-wrap">
   <table>
     <thead><tr><th>Naam</th><th>Type</th><th>Adres</th><th>Telefoon</th><th>E-mail</th><th>Tarieven</th><th></th></tr></thead>
     <tbody>${rijen}</tbody>
-    <tfoot><tr><td colspan="7"><b>Totaal: ${alleRelaties.length} relaties</b> · ${telKlant} klanten · ${telLev} leveranciers${soort ? ` <span class="muted">(getoond: ${klanten.length})</span>` : ''}</td></tr></tfoot>
+    <tfoot><tr><td colspan="7"><b>Totaal: ${klanten.length} ${lev ? 'leveranciers' : 'klanten'}</b> <span class="muted">· alle relaties samen: ${alleRelaties.length}</span></td></tr></tfoot>
   </table>
 </div>`;
 }
