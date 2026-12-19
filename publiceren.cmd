@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V80: Reeleezee btw-voorstellen (fracties)"
+set "OMSCHRIJVING=Transport Manager V81: Reeleezee controle na versturen"
 
 echo.
 echo ============================================

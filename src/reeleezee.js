@@ -219,5 +219,14 @@ export async function rlzFactuur({ id, klantId, datum, vervaldatum, nummer, refe
       ...(r.rekeningId ? { Account: { id: r.rekeningId } } : {}),
     })),
   };
-  return rlzVraag('PUT', `/${a}/SalesInvoices/${id}`, body);
+  const put = await rlzVraag('PUT', `/${a}/SalesInvoices/${id}`, body);
+  const verslag = { verstuurd: body, antwoordStatus: put.status, antwoord: put.data };
+  if (!put.ok) return { ...put, verslag };
+  // Controle: staat de factuur nu echt in Reeleezee?
+  const terug = await rlzVraag('GET', `/${a}/SalesInvoices/${id}`);
+  verslag.controleStatus = terug.status;
+  verslag.controle = terug.data;
+  if (terug.status === 404)
+    return { ok: false, status: 404, verslag, tekst: `Reeleezee antwoordde ${put.status} op het aanmaken, maar de factuur is daarna niet te vinden in Reeleezee. Zie Facturatie → Reeleezee → "Laatste verzending" voor details.` };
+  return { ...put, verslag };
 }

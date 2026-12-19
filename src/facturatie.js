@@ -976,6 +976,7 @@ export async function stuurNaarReeleezeeApi(f, gebruiker) {
     omschrijving: `${f.soort === 'credit' ? 'Creditfactuur' : 'Factuur'} ${f.nummer}${f.uw_referentie ? ` – uw ref. ${f.uw_referentie}` : ''}`,
     regels,
   });
+  if (r.verslag) zetAppInstelling('rlz_laatste', JSON.stringify({ factuur: f.nummer, op: new Date().toISOString(), ...r.verslag }, null, 2).slice(0, 30000));
   if (!r.ok) {
     // Klant bestaat misschien niet meer in Reeleezee: koppeling vergeten, volgende keer opnieuw zoeken.
     if (r.status === 400 && /entity|customer|relatie|klant/i.test(r.tekst)) db.prepare('UPDATE klanten SET rlz_id = NULL WHERE id = ?').run(klant.id);
@@ -1042,6 +1043,7 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
   <p class="hint">Haalt de nieuwste verkoopfactuur uit Reeleezee op (alleen lezen), om te zien welke velden Reeleezee gebruikt.</p>
   <form method="post" action="/facturatie/reeleezee" class="form"><input type="hidden" name="stap" value="voorbeeld"><button class="btn ghost">Voorbeeld ophalen</button></form>
   ${voorbeeld ? `<pre class="codeblok">${e(voorbeeld)}</pre>` : ''}
+  ${appInstelling('rlz_laatste') ? `<details class="uitklap licht"><summary>Laatste verzending naar Reeleezee (wat de app stuurde en wat Reeleezee terugstuurde)</summary><pre class="codeblok">${e(appInstelling('rlz_laatste'))}</pre></details>` : ''}
 </section>` : ''}
 </div>`;
 }
