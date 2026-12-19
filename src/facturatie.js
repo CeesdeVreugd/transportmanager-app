@@ -958,7 +958,13 @@ export async function stuurNaarReeleezeeApi(f, gebruiker) {
   if (mist.length) return { ok: false, fout: `Instelling Reeleezee mist nog: ${mist.join(', ')}.` };
   const klant = f.klant_id ? db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id) : null;
   if (!klant) return { ok: false, fout: 'De factuur heeft geen klant.' };
-  if (f.rlz_status === 'definitief') return { ok: false, fout: 'Deze factuur staat al definitief in Reeleezee en kan daar niet meer worden bijgewerkt.' };
+  if (f.rlz_status === 'definitief' && f.rlz_id) {
+    // Bestaat hij nog in Reeleezee? Verwijderd → opnieuw versturen mag.
+    const st = await rlzStatusVanFactuur(f, gebruiker);
+    if (st.bestaat !== false)
+      return { ok: false, fout: `Deze factuur staat al definitief in Reeleezee${st.boekstuk ? ` (boekstuk ${st.boekstuk})` : ''}. Wil je hem opnieuw sturen, verwijder hem dan eerst in Reeleezee.` };
+    f = haalFactuur(f.id);
+  }
   let klantId = klant.rlz_id;
   if (!klantId) {
     // Alleen een zekere match (KvK of exact dezelfde naam) koppelen; nooit zelf een klant aanmaken.
@@ -994,6 +1000,7 @@ export async function stuurNaarReeleezeeApi(f, gebruiker) {
     return { ok: false, fout: r.tekst };
   }
   db.prepare("UPDATE facturen SET rlz_id = ?, rlz_op = ?, rlz_fout = NULL, rlz_status = 'concept' WHERE id = ?").run(rlzId, new Date().toISOString(), f.id);
+  if (r.verslag && r.verslag.controle) zetRlzStatus(f.id, r.verslag.controle);
   log(f, gebruiker, f.rlz_id ? 'Bijgewerkt in Reeleezee (API)' : 'Naar Reeleezee (API)', 'concept-verkoopfactuur');
   if (appInstelling('rlz_definitief') !== '0') {
     const d = await rlz.rlzFactuurActie(rlzId, 17);
@@ -1007,6 +1014,7 @@ export async function stuurNaarReeleezeeApi(f, gebruiker) {
     }
     db.prepare("UPDATE facturen SET rlz_status = 'definitief' WHERE id = ?").run(f.id);
     log(f, gebruiker, 'Definitief gemaakt in Reeleezee (API)', '');
+    await rlzStatusVanFactuur(haalFactuur(f.id), gebruiker).catch(() => {});
     return { ok: true, definitief: true };
   }
   return { ok: true };
@@ -1060,60 +1068,89 @@ ${flash(url)}
 </section>`;
 }
 
-/**
- * Betaalstatus uit Reeleezee: open facturen (verstuurd/definitief) die daar
- * betaald zijn (Status 3, of niets meer open) komen in de app op betaald.
- * Koppelt op Reeleezee-id, anders op factuurnummer + bedrag (oudere facturen).
- */
-// Korte toevoeging aan de melding na versturen: staat hij ook in Reeleezee?
-function rlzMelding(id) {
-  if (!rlz.rlzIngesteld() || appInstelling('rlz_auto') === '0') return '';
-  const f = haalFactuur(id);
-  if (!f) return '';
-  if (f.rlz_status === 'definitief') return ' Hij staat ook definitief in Reeleezee.';
-  if (f.rlz_fout) return ` Let op: naar Reeleezee lukte niet (zie de melding op de factuur).`;
-  if (f.rlz_status === 'concept') return ' Hij staat als concept in Reeleezee.';
-  return '';
+// ---- Status en boekstuknummer uit Reeleezee ----
+const RLZ_STATUS_TEKST = { 1: 'Concept', 2: 'Openstaand', 3: 'Betaald' };
+export function rlzStatusTekst(f) {
+  if (f.rlz_status === 'verwijderd') return 'Niet meer in Reeleezee';
+  if (f.rlz_rlzstatus === null || f.rlz_rlzstatus === undefined) return '';
+  const open = Number(f.rlz_open);
+  if (Number(f.rlz_rlzstatus) === 2 && Number.isFinite(open) && Math.abs(open) > 0.004 && Math.abs(open) < Math.abs(Number(f.bedrag_incl)) - 0.004) return 'Deels betaald';
+  return RLZ_STATUS_TEKST[f.rlz_rlzstatus] || `Status ${f.rlz_rlzstatus}`;
+}
+const isBetaaldInRlz = (x) => Number(x.Status) === 3 || (Number(x.Status) >= 2 && x.BaseRemainingAmount !== undefined && x.BaseRemainingAmount !== null && Math.abs(Number(x.BaseRemainingAmount)) < 0.005 && Math.abs(Number(x.TotalPaidAmount || 0)) > 0);
+function zetRlzStatus(factuurId, x) {
+  db.prepare(
+    `UPDATE facturen SET rlz_rlzstatus = ?, rlz_boekstuk = COALESCE(?, rlz_boekstuk), rlz_open = ?, rlz_gecontroleerd = ?,
+       rlz_status = CASE WHEN ? >= 2 THEN 'definitief' ELSE COALESCE(rlz_status, 'concept') END WHERE id = ?`
+  ).run(Number(x.Status) || null, x.ReceiptNumber || null, x.BaseRemainingAmount ?? null, new Date().toISOString(), Number(x.Status) || 0, factuurId);
+}
+function zetBetaaldUitRlz(f, gebruiker) {
+  if (!['verstuurd', 'definitief'].includes(f.status)) return false;
+  const vandaag = huidigeDatum();
+  db.prepare("UPDATE facturen SET status = 'betaald', betaald_op = ? WHERE id = ? AND status IN ('verstuurd', 'definitief')").run(vandaag, f.id);
+  log(f, gebruiker, 'Betaald (volgens Reeleezee)', datumNl(vandaag));
+  return true;
+}
+/** Eén factuur opvragen in Reeleezee. { bestaat: true|false|null (onbekend), boekstuk, betaald } */
+async function rlzStatusVanFactuur(f, gebruiker = null) {
+  if (!f.rlz_id || !rlz.rlzIngesteld()) return { bestaat: null };
+  const a = encodeURIComponent(rlz.rlzAdmin());
+  const r = await rlz.rlzVraag('GET', `/${a}/SalesInvoices/${encodeURIComponent(f.rlz_id)}`);
+  if (r.status === 404) {
+    db.prepare("UPDATE facturen SET rlz_id = NULL, rlz_status = 'verwijderd', rlz_rlzstatus = NULL, rlz_boekstuk = NULL, rlz_open = NULL, rlz_gecontroleerd = ? WHERE id = ?").run(new Date().toISOString(), f.id);
+    log(f, gebruiker, 'Niet meer in Reeleezee', 'verwijderd in Reeleezee; kan opnieuw worden verstuurd');
+    return { bestaat: false };
+  }
+  if (!r.ok || !r.data) return { bestaat: null, fout: r.tekst };
+  zetRlzStatus(f.id, r.data);
+  const betaald = isBetaaldInRlz(r.data) && zetBetaaldUitRlz(f, gebruiker);
+  return { bestaat: true, boekstuk: r.data.ReceiptNumber || f.rlz_boekstuk, betaald };
 }
 
+/**
+ * Status, boekstuknummer en betaling uit Reeleezee voor alle facturen die
+ * daar staan (of horen te staan). Facturen zonder Reeleezee-id (ouder) worden
+ * gezocht op factuurnummer + bedrag. Elke 30 minuten en met een knop.
+ */
 export async function rlzBetaalstatus(gebruiker = null) {
   if (!rlz.rlzIngesteld()) return { ok: false, fout: 'De Reeleezee-koppeling is niet ingesteld.' };
-  const open = db.prepare("SELECT * FROM facturen WHERE nummer IS NOT NULL AND status IN ('verstuurd', 'definitief')").all();
-  if (!open.length) {
-    zetAppInstelling('rlz_betaal_op', new Date().toISOString());
-    return { ok: true, aantal: 0 };
-  }
-  const a = encodeURIComponent(rlz.rlzAdmin());
-  const oudste = open.map((f) => f.factuurdatum).filter(Boolean).sort()[0] || '2000-01-01';
-  const lijst = [];
-  for (let skip = 0; skip < 5000; skip += 500) {
-    const r = await rlz.rlzVraag('GET', `/${a}/SalesInvoices?$orderby=Date%20desc&$top=500&$skip=${skip}`);
-    if (!r.ok) return { ok: false, fout: r.tekst };
-    const rij = Array.isArray(r.data) ? r.data : (r.data && r.data.value) || [];
-    lijst.push(...rij);
-    if (rij.length < 500 || rij.some((x) => String(x.Date || '').slice(0, 10) < oudste)) break;
-  }
-  const perId = new Map(lijst.map((x) => [x.id, x]));
-  const perNummer = new Map();
-  for (const x of lijst) if (x.InvoiceNumber) perNummer.set(String(x.InvoiceNumber), [...(perNummer.get(String(x.InvoiceNumber)) || []), x]);
   let aantal = 0;
-  const vandaag = huidigeDatum();
-  for (const f of open) {
-    let x = f.rlz_id && perId.get(f.rlz_id);
-    if (!x) {
-      const kand = (perNummer.get(String(f.nummer)) || []).filter((y) => Math.abs(Number(y.TotalPayableAmount) - Number(f.bedrag_incl)) < 0.02);
-      if (kand.length === 1) x = kand[0];
+  let verwijderd = 0;
+  // 1. Oudere facturen zonder koppeling: zoeken in de lijst op nummer + bedrag.
+  const zonder = db.prepare("SELECT * FROM facturen WHERE nummer IS NOT NULL AND rlz_id IS NULL AND COALESCE(rlz_status, '') != 'verwijderd' AND status IN ('verstuurd', 'definitief')").all();
+  if (zonder.length) {
+    const a = encodeURIComponent(rlz.rlzAdmin());
+    const oudste = zonder.map((f) => f.factuurdatum).filter(Boolean).sort()[0] || '2000-01-01';
+    const lijst = [];
+    for (let skip = 0; skip < 5000; skip += 500) {
+      const r = await rlz.rlzVraag('GET', `/${a}/SalesInvoices?$orderby=Date%20desc&$top=500&$skip=${skip}`);
+      if (!r.ok) return { ok: false, fout: r.tekst };
+      const rij = Array.isArray(r.data) ? r.data : (r.data && r.data.value) || [];
+      lijst.push(...rij);
+      if (rij.length < 500 || rij.some((x) => String(x.Date || '').slice(0, 10) < oudste)) break;
     }
-    if (!x) continue;
-    if (!f.rlz_id || f.rlz_id !== x.id) db.prepare('UPDATE facturen SET rlz_id = ?, rlz_status = ? WHERE id = ?').run(x.id, Number(x.Status) >= 2 ? 'definitief' : 'concept', f.id);
-    const betaald = Number(x.Status) === 3 || (Number(x.Status) >= 2 && Math.abs(Number(x.BaseRemainingAmount ?? 1)) < 0.005 && Math.abs(Number(x.TotalPaidAmount || 0)) > 0);
-    if (!betaald) continue;
-    db.prepare("UPDATE facturen SET status = 'betaald', betaald_op = ? WHERE id = ? AND status IN ('verstuurd', 'definitief')").run(vandaag, f.id);
-    log(f, gebruiker, 'Betaald (volgens Reeleezee)', datumNl(vandaag));
-    aantal++;
+    const perNummer = new Map();
+    for (const x of lijst) if (x.InvoiceNumber) perNummer.set(String(x.InvoiceNumber), [...(perNummer.get(String(x.InvoiceNumber)) || []), x]);
+    const gebruikt = new Set(db.prepare('SELECT rlz_id FROM facturen WHERE rlz_id IS NOT NULL').all().map((x) => x.rlz_id));
+    for (const f of zonder) {
+      const kand = (perNummer.get(String(f.nummer)) || []).filter((y) => !gebruikt.has(y.id) && Math.abs(Number(y.TotalPayableAmount) - Number(f.bedrag_incl)) < 0.02);
+      if (kand.length !== 1) continue;
+      db.prepare('UPDATE facturen SET rlz_id = ? WHERE id = ?').run(kand[0].id, f.id);
+      gebruikt.add(kand[0].id);
+    }
+  }
+  // 2. Alle gekoppelde facturen die nog niet betaald zijn, of nog geen boekstuknummer hebben: één voor één opvragen.
+  const te = db
+    .prepare("SELECT * FROM facturen WHERE rlz_id IS NOT NULL AND (status IN ('verstuurd', 'definitief') OR rlz_boekstuk IS NULL OR COALESCE(rlz_rlzstatus, 0) < 3) ORDER BY factuurdatum DESC LIMIT 200")
+    .all();
+  for (const f of te) {
+    const st = await rlzStatusVanFactuur(f, gebruiker);
+    if (st.bestaat === null && st.fout && /niet bereikbaar|Inloggen|te veel/i.test(st.fout)) return { ok: false, fout: st.fout };
+    if (st.bestaat === false) verwijderd++;
+    if (st.betaald) aantal++;
   }
   zetAppInstelling('rlz_betaal_op', new Date().toISOString());
-  return { ok: true, aantal };
+  return { ok: true, aantal, verwijderd, bekeken: te.length };
 }
 
 function pagReeleezee(gebruiker, url) {
@@ -1312,7 +1349,7 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
       (f) => `<tr class="link" data-href="/facturatie/${e(f.id)}">
     <td><b>${e(f.nummer || 'Concept')}</b>${f.soort === 'credit' ? ' <span class="badge b-dark">Credit</span>' : ''}</td>
     <td>${e(f.klant_naam || klantVoorFactuur(f).naam)}</td><td>${datumNl(f.factuurdatum) || datumNl(f.aangemaakt_op)}</td>
-    <td class="hide-m">${f.soort === 'credit' ? '—' : datumNl(f.vervaldatum) || '—'}</td><td class="num">${euro(f.bedrag_incl)}</td><td>${statusBadge(f)}</td></tr>`
+    <td class="hide-m">${f.soort === 'credit' ? '—' : datumNl(f.vervaldatum) || '—'}</td><td class="num">${euro(f.bedrag_incl)}</td><td>${statusBadge(f)}${f.rlz_boekstuk ? `<br><small class="muted" title="Reeleezee: ${e(rlzStatusTekst(f))}">${e(f.rlz_boekstuk)}</small>` : f.rlz_status === 'verwijderd' ? '<br><small class="muted">niet in Reeleezee</small>' : ''}</td></tr>`
     )
     .join('')}</tbody></table></div>`
       : `<div class="card"><div class="empty">Geen facturen in deze lijst.</div></div>`;
@@ -1332,7 +1369,7 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
       <label class="f">Van<input type="date" name="van" value="${huidigeDatum().slice(0, 8)}01" required></label>
       <label class="f">Tot en met<input type="date" name="tot" value="${huidigeDatum()}" required></label>
       <button class="btn primary">${icoon('download')}Zip downloaden</button></form></details>
-    ${rlz.rlzIngesteld() ? `<form method="post" action="/facturatie/betaalstatus" class="inline-form"><button class="btn" title="Laatst: ${e(appInstelling('rlz_betaal_op') ? new Date(appInstelling('rlz_betaal_op')).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam' }) : 'nog niet')}">Betaalstatus uit Reeleezee</button></form>` : ''}</div>`
+    ${rlz.rlzIngesteld() ? `<form method="post" action="/facturatie/betaalstatus" class="inline-form"><button class="btn" title="Laatst: ${e(appInstelling('rlz_betaal_op') ? new Date(appInstelling('rlz_betaal_op')).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam' }) : 'nog niet')}">Status uit Reeleezee</button></form>` : ''}</div>`
       : ''
   }</div>
 ${tabs('facturen', gebruiker)}
@@ -1435,8 +1472,18 @@ function pagFactuur(f, gebruiker, url) {
     );
   }
   if (f.status === 'betaald' && magBewerken) knoppen.push(form('open', 'Terug naar open'));
-  if (f.nummer && magBewerken && rlz.rlzIngesteld() && f.rlz_status !== 'definitief') {
-    knoppen.push(form('rlzapi', f.rlz_op ? 'Opnieuw naar Reeleezee (API)' : 'Naar Reeleezee (API)', f.rlz_op ? 'btn ghost' : 'btn primary', '', f.rlz_op ? 'Deze factuur staat al in Reeleezee. Het concept bijwerken? (Lukt alleen zolang hij daar nog niet geboekt is.)' : ''));
+  if (f.nummer && magBewerken && rlz.rlzIngesteld() && f.rlz_id) knoppen.push(form('rlzstatus', 'Status uit Reeleezee ophalen', 'btn ghost'));
+  if (f.nummer && magBewerken && rlz.rlzIngesteld()) {
+    const staatErIn = !!f.rlz_id;
+    knoppen.push(
+      form(
+        'rlzapi',
+        staatErIn || f.rlz_status === 'verwijderd' ? 'Opnieuw naar Reeleezee (API)' : 'Naar Reeleezee (API)',
+        staatErIn ? 'btn ghost' : 'btn primary',
+        '',
+        staatErIn ? 'Deze factuur staat al in Reeleezee. Opnieuw sturen kan alleen als hij daar verwijderd is (de app controleert dat eerst) of nog een concept is. Doorgaan?' : ''
+      )
+    );
   }
   if (f.nummer && magBewerken && splitsAdressen(inst('reeleezee_inbox')).length) {
     knoppen.push(form('reeleezee', f.reeleezee_op ? 'Opnieuw naar Reeleezee' : 'Naar Reeleezee sturen', f.reeleezee_op ? 'btn ghost' : 'btn', '', f.reeleezee_op ? 'Deze factuur is al naar Reeleezee gestuurd. Toch nog een keer?' : ''));
@@ -1517,7 +1564,7 @@ ${credits.length ? `<div class="flash info">Gecrediteerd met ${credits.map((c) =
     <h2>Klant</h2>
     <div class="small">${e(klant.naam || '')}<br>T.a.v. Crediteurenadministratie${klant.adres ? `<br>${e(klant.adres).replace(/\n/g, '<br>')}` : ''}${klant.postcode || klant.plaats ? `<br>${e([klant.postcode, klant.plaats].filter(Boolean).join(' '))}` : ''}
     <br><span class="muted">Factuur naar:</span> ${naar.length ? e(naar.join(', ')) : '<b style="color:var(--bad)">geen e-mailadres</b>'}
-    ${f.verstuurd_op ? `<br><span class="muted">Verstuurd:</span> ${datumNl(f.verstuurd_op)}` : ''}${f.reeleezee_op ? `<br><span class="muted">Naar Reeleezee:</span> ${datumNl(f.reeleezee_op)}` : ''}${f.rlz_op ? `<br><span class="muted">In Reeleezee (API):</span> ${datumNl(f.rlz_op)} (${f.rlz_status === 'definitief' ? 'definitief' : 'concept'})` : ''}${f.betaald_op ? `<br><span class="muted">Betaald:</span> ${datumNl(f.betaald_op)}` : ''}</div>
+    ${f.verstuurd_op ? `<br><span class="muted">Verstuurd:</span> ${datumNl(f.verstuurd_op)}` : ''}${f.reeleezee_op ? `<br><span class="muted">Naar Reeleezee:</span> ${datumNl(f.reeleezee_op)}` : ''}${f.rlz_id || f.rlz_status === 'verwijderd' ? `<br><span class="muted">Reeleezee:</span> <b>${e(rlzStatusTekst(f) || (f.rlz_status === 'definitief' ? 'Definitief' : 'Concept'))}</b>${f.rlz_boekstuk ? ` · boekstuk ${e(f.rlz_boekstuk)}` : ''}${f.rlz_open !== null && f.rlz_open !== undefined && Number(f.rlz_rlzstatus) === 2 ? ` · nog open ${euro(f.rlz_open)}` : ''}${f.rlz_gecontroleerd ? ` <span class="muted small">(bijgewerkt ${new Date(f.rlz_gecontroleerd).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})</span>` : ''}` : ''}${f.betaald_op ? `<br><span class="muted">Betaald:</span> ${datumNl(f.betaald_op)}` : ''}</div>
     ${concept && f.klant_id && kan(gebruiker, 'relaties', BEWERKEN) ? `<p style="margin:8px 0 0"><a class="small" href="/planner/klanten/${e(f.klant_id)}#factuurgegevens">Klantgegevens aanpassen</a></p>` : ''}
   </section>
   <section class="card form factuur-acties vrij"><h2>${concept ? 'Versturen' : 'Acties'}</h2>${goedkeuringHtml}${knoppen.join('') || '<div class="small muted">Geen acties.</div>'}</section>
@@ -1878,7 +1925,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   if (pathname === '/facturatie/betaalstatus' && methode === 'POST') {
     if (!kan(gebruiker, 'facturatie', BEWERKEN)) return geenToegang(), true;
     const r = await rlzBetaalstatus(gebruiker);
-    return terugNaar('/facturatie', r.ok ? { ok: r.aantal ? `${r.aantal} factu${r.aantal === 1 ? 'ur' : 'ren'} op betaald gezet volgens Reeleezee.` : 'Geen nieuwe betalingen in Reeleezee.' } : { fout: r.fout }), true;
+    return terugNaar('/facturatie', r.ok ? { ok: `Status bijgewerkt uit Reeleezee (${r.bekeken} factu${r.bekeken === 1 ? 'ur' : 'ren'}): ${r.aantal} nieuw betaald${r.verwijderd ? `, ${r.verwijderd} niet meer in Reeleezee (kunnen opnieuw worden verstuurd)` : ''}.` } : { fout: r.fout }), true;
   }
   if (pathname === '/facturatie/los' && methode === 'POST') {
     const v = await h.leesFormulier(req);
@@ -2332,6 +2379,12 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     }
   }
 
+  if (actie === 'rlzstatus') {
+    const st = await rlzStatusVanFactuur(f, gebruiker);
+    if (st.bestaat === false) return terugNaar(hier, { ok: 'Deze factuur staat niet meer in Reeleezee. Je kunt hem opnieuw sturen.' }), true;
+    if (st.bestaat === null) return terugNaar(hier, { fout: st.fout || 'Status ophalen lukte niet.' }), true;
+    return terugNaar(hier, { ok: `Status bijgewerkt: ${rlzStatusTekst(haalFactuur(f.id))}${st.boekstuk ? `, boekstuk ${st.boekstuk}` : ''}.${st.betaald ? ' Op betaald gezet.' : ''}` }), true;
+  }
   if (actie === 'rlzapi') {
     if (!f.nummer) return terugNaar(hier, { fout: 'De factuur is nog niet definitief.' }), true;
     const r = await stuurNaarReeleezeeApi(haalFactuur(f.id), gebruiker);

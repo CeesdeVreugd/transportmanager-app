@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 95 (95.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 96 (96.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V95.zip
-└── transportmanager-app-V95\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V96.zip
+└── transportmanager-app-V96\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,11 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Facturatie: status en boekstuknummer uit Reeleezee (V96)
+- Per factuur: "Reeleezee: Openstaand · boekstuk RLZ-01-… · nog open € …" (Concept / Openstaand / Deels betaald / Betaald / Niet meer in Reeleezee). Boekstuknummer ook in het facturenoverzicht.
+- Knop "Status uit Reeleezee ophalen" per factuur; "Status uit Reeleezee" op Facturatie werkt alle facturen bij (ook elk half uur).
+- In Reeleezee verwijderd → de app ziet dat en de factuur kan opnieuw worden verstuurd ("Opnieuw naar Reeleezee"). Staat hij er nog definitief, dan meldt de app het boekstuknummer en stuurt niets.
 
 ## Facturatie klaar met Reeleezee (V95)
 - Standaard: facturen gaan na versturen (of "definitief maken" zonder mail) automatisch naar Reeleezee en worden daar direct definitief. De melding na versturen zegt of dat gelukt is.

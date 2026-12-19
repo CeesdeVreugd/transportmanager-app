@@ -969,6 +969,10 @@ voegKolomToeIndienNodig('facturen', 'rlz_op', 'TEXT');
 voegKolomToeIndienNodig('facturen', 'rlz_fout', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'rlz_id', 'TEXT');
 voegKolomToeIndienNodig('facturen', 'rlz_status', 'TEXT');
+voegKolomToeIndienNodig('facturen', 'rlz_boekstuk', 'TEXT');
+voegKolomToeIndienNodig('facturen', 'rlz_rlzstatus', 'INTEGER');
+voegKolomToeIndienNodig('facturen', 'rlz_open', 'REAL');
+voegKolomToeIndienNodig('facturen', 'rlz_gecontroleerd', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'rlz_sync', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'gearchiveerd', 'INTEGER NOT NULL DEFAULT 0');
 // V89: relatiesoorten zijn klant en leverancier. "Transporteur" (opdrachtgever waarvoor we rijden) = klant.
