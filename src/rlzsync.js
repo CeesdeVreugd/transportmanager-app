@@ -127,7 +127,20 @@ export async function maakPlan() {
         zoeknaamGelijk(k, perId.get(k.rlz_id));
         continue;
       }
-      if (k.rlz_id) plan.verdwenen.push({ soort, klantId: k.id, naam: k.naam });
+      if (k.rlz_id) {
+        // Niet in de lijst: Reeleezee laat gearchiveerde relaties weg. Apart opvragen.
+        if (k.gearchiveerd) continue;
+        const a = encodeURIComponent(rlz.rlzAdmin());
+        const r = await rlz.rlzVraag('GET', `/${a}/${rlz.RLZ_PAD[soort]}/${encodeURIComponent(k.rlz_id)}`);
+        if ((r.ok && r.data && r.data.IsArchived) || r.status === 404) {
+          plan.naarApp.push({ soort, klantId: k.id, rlzId: k.rlz_id, naam: k.naam, veld: 'archief', app: 'actief', rlz: r.status === 404 ? 'gearchiveerd' : 'gearchiveerd' });
+        } else {
+          plan.verdwenen.push({ soort, klantId: k.id, naam: k.naam });
+        }
+        continue;
+      }
+      // Gearchiveerd in de app en nooit gekoppeld: niets aanmaken in Reeleezee.
+      if (k.gearchiveerd) continue;
       const vrij = rk.filter((c) => !gebruikt.has(c.id));
       const v = rlz.rlzKlantVoorstel(k, vrij);
       if (v) {
@@ -372,7 +385,7 @@ ${lijst('Nieuw in Reeleezee aanmaken', plan.nieuwInRlz, (x) => `<b>${e(x.naam)}<
 ${lijst('Nieuw in de app aanmaken', plan.nieuwInApp, (x) => `<b>${e(x.naam)}</b>${tag(x)}${x.gearchiveerd ? ' <span class="badge">gearchiveerd</span>' : ''}${x.plaats ? ` <span class="muted">${e(x.plaats)}</span>` : ''}`)}
 ${lijst('E-mail verschilt (de app houdt zijn eigen adres; e-mail gaat niet naar Reeleezee)', plan.alleenApp, (x) => `<b>${e(x.naam)}</b>: app ${e(x.app)} · Reeleezee ${e(x.rlz)}`)}
 ${lijst('Nog niet mogelijk: Reeleezee neemt dit veld via de koppeling (nog) niet over', plan.nietSchrijfbaar, (x) => `<b>${e(x.naam)}</b> – ${e(LABEL[x.veld])}: ${e(x.app)}`)}
-${lijst('Gekoppeld, maar niet meer in Reeleezee (gearchiveerd of verwijderd) – blijft ongemoeid', plan.verdwenen, (x) => e(x.naam))}
+${lijst('Gekoppeld, maar Reeleezee geeft deze relatie nu niet terug – blijft ongemoeid', plan.verdwenen, (x) => e(x.naam))}
 ${conflicten}
 ${magBewerken && !leeg ? `<div class="actions"><button class="btn primary">${icoon('check')}Synchronisatie uitvoeren</button><a class="btn ghost" href="/planner/klanten">Annuleren</a></div>` : ''}
 </form>`;
