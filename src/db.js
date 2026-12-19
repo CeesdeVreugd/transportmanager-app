@@ -968,6 +968,7 @@ voegKolomToeIndienNodig('facturen', 'rlz_id', 'TEXT');
 voegKolomToeIndienNodig('facturen', 'rlz_op', 'TEXT');
 voegKolomToeIndienNodig('facturen', 'rlz_fout', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'rlz_id', 'TEXT');
+voegKolomToeIndienNodig('facturen', 'rlz_status', 'TEXT');
 db.exec(`
 CREATE INDEX IF NOT EXISTS idx_opdrachten_rit ON opdrachten(rit_id);
 CREATE TABLE IF NOT EXISTS rit_documenten (

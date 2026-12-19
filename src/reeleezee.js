@@ -179,22 +179,95 @@ export function rlzTariefVoorstel(code, tarieven) {
   return (tarieven.find((x) => pct(x) === doel && !x.verlegd && !x.vrij) || {}).id || '';
 }
 
-// Klant in Reeleezee zoeken op (exacte) naam; anders aanmaken. Geeft { id } of { fout }.
-export async function rlzKlant(klant) {
+// ---- Relaties (klanten) ----
+// Naam vergelijkbaar maken: kleine letters, zonder leestekens en rechtsvorm.
+export function rlzNaamSleutel(naam) {
+  return String(naam || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' en ')
+    .replace(/\b(b\.?\s?v\.?|n\.?\s?v\.?|v\.?\s?o\.?\s?f\.?|gmbh|ltd|limited|bvba|sarl|s\.?a\.?|co\.? ?kg|kg|ag|vof|holding)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+const kvkSleutel = (k) => String(k || '').replace(/\D/g, '').replace(/^0+/, '');
+const pcSleutel = (p) => String(p || '').replace(/\s+/g, '').toUpperCase();
+
+/** Alle klanten uit Reeleezee ophalen (in pagina's) en bewaren. */
+export async function rlzKlantenOphalen() {
+  const a = encodeURIComponent(rlzAdmin());
+  const alle = [];
+  for (let skip = 0; skip < 5000; skip += 500) {
+    const r = await rlzVraag('GET', `/${a}/Customers?$top=500&$skip=${skip}`);
+    if (!r.ok) return { ok: false, tekst: r.tekst };
+    const rij = items(r.data);
+    alle.push(...rij);
+    if (rij.length < 500) break;
+  }
+  const klanten = alle
+    .filter((c) => !c.IsArchived)
+    .map((c) => ({
+      id: c.id,
+      naam: c.Name || c.SearchName || '',
+      nr: c.IdentifierNumber ?? '',
+      kvk: c.ChamberOfCommerceNumber || '',
+      plaats: c.City || '',
+      postcode: c.PostalCode || (String(c.FullAddress || '').match(/\b(\d{4}\s?[A-Z]{2})\b/) || [])[1] || '',
+      adres: String(c.FullAddress || '').split('\n')[0] || '',
+      email: c.EMail || '',
+    }))
+    .sort((x, y) => x.naam.localeCompare(y.naam, 'nl'));
+  zetCache({ klanten });
+  return { ok: true, klanten };
+}
+
+/** Beste Reeleezee-klant bij een klant van de app: KvK, dan naam (+ plaats/postcode). */
+export function rlzKlantVoorstel(klant, rlzKlanten = rlzCache().klanten || []) {
+  const kvk = kvkSleutel(klant.kvk_nummer);
+  if (kvk) {
+    const k = rlzKlanten.filter((c) => kvkSleutel(c.kvk) === kvk);
+    if (k.length === 1) return { id: k[0].id, op: 'KvK' };
+  }
+  const naam = rlzNaamSleutel(klant.naam);
+  if (!naam) return null;
+  const gelijk = rlzKlanten.filter((c) => rlzNaamSleutel(c.naam) === naam);
+  if (gelijk.length === 1) return { id: gelijk[0].id, op: 'naam' };
+  if (gelijk.length > 1) {
+    const pc = pcSleutel(klant.postcode);
+    const pl = String(klant.plaats || '').toLowerCase();
+    const beter = gelijk.filter((c) => (pc && pcSleutel(c.postcode) === pc) || (pl && c.plaats.toLowerCase() === pl));
+    if (beter.length === 1) return { id: beter[0].id, op: 'naam + plaats' };
+  }
+  return null;
+}
+
+/** Nieuwe klant in Reeleezee met de gegevens uit de app. Geeft { id } of { fout }. */
+export async function rlzKlantAanmaken(klant, { straat = '', nummer = '' } = {}) {
   const a = encodeURIComponent(rlzAdmin());
   const naam = String(klant.naam || '').trim();
   if (!naam) return { fout: 'De klant heeft geen naam.' };
-  const zoek = await rlzVraag('GET', `/${a}/Customers?search=${encodeURIComponent(naam)}`);
-  if (zoek.ok) {
-    const gelijk = items(zoek.data).filter((c) => String(c.Name || '').trim().toLowerCase() === naam.toLowerCase());
-    if (gelijk.length === 1) return { id: gelijk[0].id, gevonden: true };
-    if (gelijk.length > 1) return { fout: `In Reeleezee staan meerdere klanten met de naam "${naam}". Koppel de juiste bij de klant (Reeleezee-klant-id).` };
-  } else if (zoek.status === 401 || zoek.status === 403 || zoek.status === 0) return { fout: zoek.tekst };
   const id = randomUUID();
   const body = { id, Name: naam.slice(0, 200) };
+  if (straat) body.Street = straat.slice(0, 100);
+  if (nummer) body.StreetNumber = nummer.slice(0, 20);
+  if (klant.postcode) body.PostalCode = String(klant.postcode).slice(0, 20);
+  if (klant.plaats) body.City = String(klant.plaats).slice(0, 100);
+  const mail = String(klant.factuur_email || klant.email || '').split(/[;,\s]+/).find((x) => x.includes('@'));
+  if (mail) body.EMail = mail.slice(0, 200);
+  if (klant.kvk_nummer) body.ChamberOfCommerceNumber = String(klant.kvk_nummer).replace(/\s/g, '').slice(0, 20);
   const r = await rlzVraag('PUT', `/${a}/Customers/${id}`, body);
   if (!r.ok) return { fout: r.tekst };
-  return { id, aangemaakt: true };
+  const lijst = rlzCache().klanten || [];
+  lijst.push({ id, naam, nr: '', kvk: body.ChamberOfCommerceNumber || '', plaats: body.City || '', postcode: body.PostalCode || '', adres: [straat, nummer].filter(Boolean).join(' '), email: body.EMail || '' });
+  zetCache({ klanten: lijst.sort((x, y) => x.naam.localeCompare(y.naam, 'nl')) });
+  return { id };
+}
+
+/** Een actie op een verkoopfactuur uitvoeren (bijv. 17 = definitief maken). */
+export async function rlzFactuurActie(id, type) {
+  const a = encodeURIComponent(rlzAdmin());
+  return rlzVraag('POST', `/${a}/SalesInvoices/${encodeURIComponent(id)}/Actions`, { Type: type });
 }
 
 // Verkoopfactuur als concept in Reeleezee zetten (PUT op een vaste GUID, dus

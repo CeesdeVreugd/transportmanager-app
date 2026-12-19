@@ -29,7 +29,7 @@ import { stuurPushNaarGebruiker } from './push.js';
 import { verstuurMailMetBijlagen, mailIngesteld, zakelijkeMailHtml } from './mail.js';
 import { TALEN, taalCode, tekst, datumT } from './talen.js';
 import { regieSoort, DOC_SOORTEN } from './ritten.js';
-import { maakFactuurPdf, maakFactuurUbl, maakReeleezeeXml, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode } from './factuurdocument.js';
+import { maakFactuurPdf, maakFactuurUbl, maakReeleezeeXml, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode, straatEnNummer } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
 import { randomUUID } from 'node:crypto';
 import * as rlz from './reeleezee.js';
@@ -952,15 +952,18 @@ export async function stuurNaarReeleezeeApi(f, gebruiker) {
   if (mist.length) return { ok: false, fout: `Instelling Reeleezee mist nog: ${mist.join(', ')}.` };
   const klant = f.klant_id ? db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id) : null;
   if (!klant) return { ok: false, fout: 'De factuur heeft geen klant.' };
+  if (f.rlz_status === 'definitief') return { ok: false, fout: 'Deze factuur staat al definitief in Reeleezee en kan daar niet meer worden bijgewerkt.' };
   let klantId = klant.rlz_id;
   if (!klantId) {
-    const k = await rlz.rlzKlant(klantVoorFactuur(f));
-    if (k.fout) {
-      db.prepare('UPDATE facturen SET rlz_fout = ? WHERE id = ?').run(k.fout.slice(0, 1000), f.id);
-      log(f, gebruiker, 'Naar Reeleezee (API) mislukt', k.fout.slice(0, 300));
-      return { ok: false, fout: k.fout };
+    // Alleen een zekere match (KvK of exact dezelfde naam) koppelen; nooit zelf een klant aanmaken.
+    if (!(rlz.rlzCache().klanten || []).length) await rlz.rlzKlantenOphalen();
+    const v = rlz.rlzKlantVoorstel(klant);
+    if (!v) {
+      const fout = `Klant "${klant.naam}" is nog niet gekoppeld aan een relatie in Reeleezee. Koppel hem eerst bij Facturatie → Reeleezee → Relaties koppelen.`;
+      db.prepare('UPDATE facturen SET rlz_fout = ? WHERE id = ?').run(fout, f.id);
+      return { ok: false, fout };
     }
-    klantId = k.id;
+    klantId = v.id;
     db.prepare('UPDATE klanten SET rlz_id = ? WHERE id = ?').run(klantId, klant.id);
   }
   const rlzId = f.rlz_id || randomUUID();
@@ -984,9 +987,71 @@ export async function stuurNaarReeleezeeApi(f, gebruiker) {
     log(f, gebruiker, 'Naar Reeleezee (API) mislukt', r.tekst.slice(0, 300));
     return { ok: false, fout: r.tekst };
   }
-  db.prepare('UPDATE facturen SET rlz_id = ?, rlz_op = ?, rlz_fout = NULL WHERE id = ?').run(rlzId, new Date().toISOString(), f.id);
+  db.prepare("UPDATE facturen SET rlz_id = ?, rlz_op = ?, rlz_fout = NULL, rlz_status = 'concept' WHERE id = ?").run(rlzId, new Date().toISOString(), f.id);
   log(f, gebruiker, f.rlz_id ? 'Bijgewerkt in Reeleezee (API)' : 'Naar Reeleezee (API)', 'concept-verkoopfactuur');
+  if (appInstelling('rlz_definitief') === '1') {
+    const d = await rlz.rlzFactuurActie(rlzId, 17);
+    const laatste = rlzKaart('rlz_laatste');
+    zetAppInstelling('rlz_laatste', JSON.stringify({ ...laatste, definitiefMaken: { status: d.status, antwoord: d.data, fout: d.tekst || null } }, null, 2).slice(0, 30000));
+    if (!d.ok) {
+      const fout = `Factuur staat als concept in Reeleezee, maar definitief maken lukte niet: ${d.tekst}`;
+      db.prepare('UPDATE facturen SET rlz_fout = ? WHERE id = ?').run(fout.slice(0, 1000), f.id);
+      log(f, gebruiker, 'Definitief maken in Reeleezee mislukt', d.tekst.slice(0, 300));
+      return { ok: true, waarschuwing: fout };
+    }
+    db.prepare("UPDATE facturen SET rlz_status = 'definitief' WHERE id = ?").run(f.id);
+    log(f, gebruiker, 'Definitief gemaakt in Reeleezee (API)', '');
+    return { ok: true, definitief: true };
+  }
   return { ok: true };
+}
+
+
+function rlzAppKlanten() {
+  return db
+    .prepare(
+      `SELECT k.*, (SELECT COUNT(*) FROM facturen f WHERE f.klant_id = k.id) AS n_facturen
+       FROM klanten k WHERE k.type != 'transporteur' OR EXISTS (SELECT 1 FROM facturen f WHERE f.klant_id = k.id) ORDER BY k.naam`
+    )
+    .all();
+}
+function rlzKlantenStand() {
+  const k = rlzAppKlanten();
+  const gekoppeld = k.filter((x) => x.rlz_id).length;
+  return { gekoppeld, open: k.length - gekoppeld };
+}
+function pagRlzRelaties(gebruiker, url) {
+  const cache = rlz.rlzCache();
+  const rk = cache.klanten || [];
+  const perId = new Map(rk.map((c) => [c.id, c]));
+  const filter = url.searchParams.get('toon') || 'open';
+  const alle = rlzAppKlanten();
+  const rijen = alle.filter((k) => filter === 'alle' || !k.rlz_id || !perId.has(k.rlz_id));
+  const opties = rk.map((c) => `<option value="${e(c.id)}">${e(c.naam)}${c.plaats ? ` – ${e(c.plaats)}` : ''}${c.nr !== '' ? ` (#${e(c.nr)})` : ''}</option>`).join('');
+  const rijHtml = (k) => {
+    const huidig = k.rlz_id && perId.has(k.rlz_id) ? k.rlz_id : '';
+    const voorstel = huidig ? null : rlz.rlzKlantVoorstel(k, rk);
+    const gekozen = huidig || (voorstel && voorstel.id) || '';
+    const label = huidig ? '<span class="badge b-ok">gekoppeld</span>' : voorstel ? `<span class="badge b-blue">voorstel (${e(voorstel.op)})</span>` : k.rlz_id ? '<span class="badge b-warn">relatie niet meer gevonden</span>' : '<span class="badge b-warn">kies</span>';
+    return `<tr><td><b>${e(k.naam)}</b><br><small class="muted">${e([k.adres && String(k.adres).split('\n')[0], k.postcode, k.plaats].filter(Boolean).join(', '))}${k.kvk_nummer ? ` · KvK ${e(k.kvk_nummer)}` : ''}${k.n_facturen ? ` · ${k.n_facturen} factu${k.n_facturen === 1 ? 'ur' : 'ren'}` : ''}</small></td>
+      <td>${label}</td>
+      <td><input type="hidden" name="klant" value="${e(k.id)}"><select name="rlz" style="min-width:280px">
+        <option value="">— niet koppelen —</option><option value="nieuw">+ Nieuw aanmaken in Reeleezee</option>${opties.replace(`value="${e(gekozen)}"`, `value="${e(gekozen)}" selected`)}
+      </select></td></tr>`;
+  };
+  return `<div class="pagehead"><div><h1>Relaties koppelen</h1><p>Per klant de juiste relatie in Reeleezee. Voorstellen op KvK-nummer of naam staan al klaar; controleer ze en sla op.</p></div><div class="actions"><a class="btn ghost" href="/facturatie/reeleezee">Terug</a></div></div>
+${tabs('reeleezee', gebruiker)}
+${flash(url)}
+<section class="card">
+  <div class="card-head"><h2>${rk.length} relaties in Reeleezee</h2>
+    <form method="post" action="/facturatie/reeleezee/relaties" class="form"><input type="hidden" name="stap" value="ophalen"><button class="btn ghost sm">Opnieuw ophalen uit Reeleezee</button></form></div>
+  <div class="subtabs"><a href="?toon=open" class="${filter === 'open' ? 'active' : ''}">Nog te koppelen (${alle.filter((k) => !k.rlz_id || !perId.has(k.rlz_id)).length})</a><a href="?toon=alle" class="${filter === 'alle' ? 'active' : ''}">Alle klanten (${alle.length})</a></div>
+  ${rk.length ? '' : '<div class="flash info">Nog geen relaties opgehaald. Klik op "Opnieuw ophalen uit Reeleezee".</div>'}
+  ${rijen.length ? `<form method="post" action="/facturatie/reeleezee/relaties" class="form"><input type="hidden" name="stap" value="koppel"><input type="hidden" name="toon" value="${e(filter)}">
+    <div class="tabel-wrap"><table class="tabel"><thead><tr><th>Klant in de app</th><th>Stand</th><th>Relatie in Reeleezee</th></tr></thead><tbody>${rijen.map(rijHtml).join('')}</tbody></table></div>
+    <p class="hint">"Nieuw aanmaken" maakt de relatie in Reeleezee met naam, adres, postcode, plaats, e-mail en KvK uit de app. Kies dat alleen als hij er echt nog niet in staat.</p>
+    <div class="actions"><button class="btn primary">${icoon('check')}Koppelingen opslaan</button></div></form>` : '<p class="muted" style="padding:14px">Alle klanten zijn gekoppeld.</p>'}
+</section>`;
 }
 
 function pagReeleezee(gebruiker, url) {
@@ -1034,10 +1099,16 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
     ${rekeningen.length ? `<div class="fgrid">${omzet.map((g) => `<label class="f">${e(g.nummer)} ${e(g.naam)}<select name="rek_${g.id}">${opt(rekLijst, rekVoorstel(g), '— standaard —')}</select></label>`).join('')}
       <label class="f">Standaard (regels zonder rekening)<select name="rek_standaard">${opt(rekLijst, appInstelling('rlz_rek_standaard') || '', '— geen (Reeleezee kiest) —')}</select></label></div>`
       : `<p class="muted">Geen grootboekrekeningen ontvangen van Reeleezee. Reeleezee kiest dan zelf de omzetrekening.${cache.rekeningenFout ? `<br><small>Reden: ${e(cache.rekeningenFout)}</small>` : ''}</p>`}
-    <label class="check"><input type="checkbox" name="rlz_auto" value="1"${appInstelling('rlz_auto') === '1' ? ' checked' : ''}> Facturen na versturen automatisch als concept naar Reeleezee zetten</label>
+    <label class="check"><input type="checkbox" name="rlz_auto" value="1"${appInstelling('rlz_auto') === '1' ? ' checked' : ''}> Facturen na versturen automatisch naar Reeleezee zetten</label>
+    <label class="check"><input type="checkbox" name="rlz_definitief" value="1"${appInstelling('rlz_definitief') === '1' ? ' checked' : ''}> Facturen in Reeleezee direct definitief maken (de app verstuurt de factuur al naar de klant; Reeleezee mailt niets)</label>
     <div class="actions"><button class="btn primary">${icoon('check')}Opslaan</button></div>
   </form>
   <form method="post" action="/facturatie/reeleezee" class="form"><input type="hidden" name="stap" value="verversen"><button class="btn ghost">Lijsten opnieuw ophalen uit Reeleezee</button></form>
+</section>
+<section class="card form">${stap(4, 'Relaties koppelen', rlzKlantenStand().open === 0)}
+  <p class="hint">Koppel elke klant van de app aan de juiste relatie in Reeleezee. Een factuur gaat pas naar Reeleezee als de klant gekoppeld is.</p>
+  <p>${(() => { const st = rlzKlantenStand(); return `<b>${st.gekoppeld}</b> gekoppeld · <b>${st.open}</b> nog niet`; })()}</p>
+  <div class="actions"><a class="btn primary" href="/facturatie/reeleezee/relaties">Relaties koppelen</a></div>
 </section>
 <section class="card form"><h2>Controle</h2>
   <p class="hint">Haalt de nieuwste verkoopfacturen uit Reeleezee op (alleen lezen) en vergelijkt ze met de laatst via de app verstuurde factuur.</p>
@@ -1301,7 +1372,7 @@ function pagFactuur(f, gebruiker, url) {
     );
   }
   if (f.status === 'betaald' && magBewerken) knoppen.push(form('open', 'Terug naar open'));
-  if (f.nummer && magBewerken && rlz.rlzIngesteld()) {
+  if (f.nummer && magBewerken && rlz.rlzIngesteld() && f.rlz_status !== 'definitief') {
     knoppen.push(form('rlzapi', f.rlz_op ? 'Opnieuw naar Reeleezee (API)' : 'Naar Reeleezee (API)', f.rlz_op ? 'btn ghost' : 'btn primary', '', f.rlz_op ? 'Deze factuur staat al in Reeleezee. Het concept bijwerken? (Lukt alleen zolang hij daar nog niet geboekt is.)' : ''));
   }
   if (f.nummer && magBewerken && splitsAdressen(inst('reeleezee_inbox')).length) {
@@ -1383,7 +1454,7 @@ ${credits.length ? `<div class="flash info">Gecrediteerd met ${credits.map((c) =
     <h2>Klant</h2>
     <div class="small">${e(klant.naam || '')}<br>T.a.v. Crediteurenadministratie${klant.adres ? `<br>${e(klant.adres).replace(/\n/g, '<br>')}` : ''}${klant.postcode || klant.plaats ? `<br>${e([klant.postcode, klant.plaats].filter(Boolean).join(' '))}` : ''}
     <br><span class="muted">Factuur naar:</span> ${naar.length ? e(naar.join(', ')) : '<b style="color:var(--bad)">geen e-mailadres</b>'}
-    ${f.verstuurd_op ? `<br><span class="muted">Verstuurd:</span> ${datumNl(f.verstuurd_op)}` : ''}${f.reeleezee_op ? `<br><span class="muted">Naar Reeleezee:</span> ${datumNl(f.reeleezee_op)}` : ''}${f.rlz_op ? `<br><span class="muted">In Reeleezee (API):</span> ${datumNl(f.rlz_op)}` : ''}${f.betaald_op ? `<br><span class="muted">Betaald:</span> ${datumNl(f.betaald_op)}` : ''}</div>
+    ${f.verstuurd_op ? `<br><span class="muted">Verstuurd:</span> ${datumNl(f.verstuurd_op)}` : ''}${f.reeleezee_op ? `<br><span class="muted">Naar Reeleezee:</span> ${datumNl(f.reeleezee_op)}` : ''}${f.rlz_op ? `<br><span class="muted">In Reeleezee (API):</span> ${datumNl(f.rlz_op)} (${f.rlz_status === 'definitief' ? 'definitief' : 'concept'})` : ''}${f.betaald_op ? `<br><span class="muted">Betaald:</span> ${datumNl(f.betaald_op)}` : ''}</div>
     ${concept && f.klant_id && kan(gebruiker, 'relaties', BEWERKEN) ? `<p style="margin:8px 0 0"><a class="small" href="/planner/klanten/${e(f.klant_id)}#factuurgegevens">Klantgegevens aanpassen</a></p>` : ''}
   </section>
   <section class="card form factuur-acties vrij"><h2>${concept ? 'Versturen' : 'Acties'}</h2>${goedkeuringHtml}${knoppen.join('') || '<div class="small muted">Geen acties.</div>'}</section>
@@ -1792,6 +1863,57 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     }
   }
 
+  if (pathname === '/facturatie/reeleezee/relaties') {
+    if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
+    if (!rlz.rlzIngesteld()) return terugNaar('/facturatie/reeleezee', { fout: 'Stel eerst de koppeling in.' }), true;
+    if (methode === 'GET') {
+      if (!(rlz.rlzCache().klanten || []).length) {
+        const r = await rlz.rlzKlantenOphalen();
+        if (!r.ok) return terugNaar('/facturatie/reeleezee', { fout: r.tekst }), true;
+      }
+      return toon('Relaties koppelen', pagRlzRelaties(gebruiker, url)), true;
+    }
+    if (methode === 'POST') {
+      const v = await h.leesFormulier(req);
+      const hier = `/facturatie/reeleezee/relaties${v.toon === 'alle' ? '?toon=alle' : ''}`;
+      if (v.stap === 'ophalen') {
+        const r = await rlz.rlzKlantenOphalen();
+        return terugNaar(hier, r.ok ? { ok: `${r.klanten.length} relaties opgehaald.` } : { fout: r.tekst }), true;
+      }
+      if (v.stap === 'koppel') {
+        const ids = v._raw.getAll('klant');
+        const keuzes = v._raw.getAll('rlz');
+        const bestaand = new Set((rlz.rlzCache().klanten || []).map((c) => c.id));
+        let gekoppeld = 0;
+        let aangemaakt = 0;
+        const fouten = [];
+        for (let i = 0; i < ids.length; i++) {
+          const klant = db.prepare('SELECT * FROM klanten WHERE id = ?').get(ids[i]);
+          if (!klant) continue;
+          const keuze = keuzes[i] || '';
+          if (keuze === 'nieuw') {
+            if (fouten.length >= 2) break; // niet doorgaan na fouten (Reeleezee blokkeert anders de login)
+            const r = await rlz.rlzKlantAanmaken(klant, straatEnNummer(klant.adres));
+            if (r.fout) fouten.push(`${klant.naam}: ${r.fout}`);
+            else {
+              db.prepare('UPDATE klanten SET rlz_id = ? WHERE id = ?').run(r.id, klant.id);
+              aangemaakt++;
+            }
+          } else if (keuze && bestaand.has(keuze)) {
+            if (klant.rlz_id !== keuze) gekoppeld++;
+            db.prepare('UPDATE klanten SET rlz_id = ? WHERE id = ?').run(keuze, klant.id);
+          } else if (!keuze && klant.rlz_id) {
+            db.prepare('UPDATE klanten SET rlz_id = NULL WHERE id = ?').run(klant.id);
+          }
+        }
+        logActie(gebruiker, 'Reeleezee-relaties gekoppeld', 'facturatie', null, `${gekoppeld} gekoppeld, ${aangemaakt} aangemaakt`);
+        const melding = `${gekoppeld} gekoppeld, ${aangemaakt} nieuw aangemaakt in Reeleezee.`;
+        return terugNaar(hier, fouten.length ? { fout: `${melding} Niet gelukt: ${fouten.join(' | ')}` } : { ok: melding }), true;
+      }
+      return terugNaar(hier, {}), true;
+    }
+  }
+
   if (pathname === '/facturatie/reeleezee') {
     if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
     if (methode === 'GET') return toon('Reeleezee-koppeling', pagReeleezee(gebruiker, url)), true;
@@ -1828,6 +1950,9 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
         if (v.rlz_admin !== rlz.rlzAdmin()) {
           db.prepare('UPDATE klanten SET rlz_id = NULL').run();
           for (const k of ['rlz_btw', 'rlz_rekeningen', 'rlz_rek_standaard']) zetAppInstelling(k, null);
+          const c = rlz.rlzCache();
+          delete c.klanten;
+          zetAppInstelling('rlz_cache', JSON.stringify(c));
         }
         zetAppInstelling('rlz_admin_id', v.rlz_admin);
         const l = await rlz.rlzLijstenVerversen();
@@ -1850,6 +1975,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
         zetAppInstelling('rlz_rekeningen', JSON.stringify(rekeningen));
         zetAppInstelling('rlz_rek_standaard', rek.has(v.rek_standaard) ? v.rek_standaard : null);
         zetAppInstelling('rlz_auto', v.rlz_auto === '1' ? '1' : '0');
+        zetAppInstelling('rlz_definitief', v.rlz_definitief === '1' ? '1' : '0');
         logActie(gebruiker, 'Reeleezee-instellingen gewijzigd', 'facturatie');
         return terugNaar(hier, { ok: 'Opgeslagen.' }), true;
       }
@@ -2123,7 +2249,8 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   if (actie === 'rlzapi') {
     if (!f.nummer) return terugNaar(hier, { fout: 'De factuur is nog niet definitief.' }), true;
     const r = await stuurNaarReeleezeeApi(haalFactuur(f.id), gebruiker);
-    return terugNaar(hier, r.ok ? { ok: 'Als concept-verkoopfactuur in Reeleezee gezet.' } : { fout: r.fout }), true;
+    if (r.ok && r.waarschuwing) return terugNaar(hier, { fout: r.waarschuwing }), true;
+    return terugNaar(hier, r.ok ? { ok: r.definitief ? 'In Reeleezee gezet en definitief gemaakt.' : 'Als concept-verkoopfactuur in Reeleezee gezet.' } : { fout: r.fout }), true;
   }
   if (actie === 'reeleezee') {
     if (!f.nummer) return terugNaar(hier, { fout: 'De factuur is nog niet definitief.' }), true;
