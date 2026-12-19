@@ -100,7 +100,11 @@ function plusDagen(iso, n) {
   return d.toISOString().slice(0, 10);
 }
 function grootboekOpNummer(nummer) {
-  return db.prepare('SELECT * FROM grootboekrekeningen WHERE nummer = ?').get(String(nummer)) || null;
+  return (
+    db.prepare('SELECT * FROM grootboekrekeningen WHERE nummer = ? AND actief = 1').get(String(nummer)) ||
+    (String(nummer).startsWith('8') ? db.prepare("SELECT * FROM grootboekrekeningen WHERE soort = 'omzet' AND actief = 1 ORDER BY nummer LIMIT 1").get() : null) ||
+    null
+  );
 }
 const STATUS = {
   concept: ['Concept', ''],
@@ -1905,7 +1909,20 @@ export async function rlzGrootboekSync(gebruiker = null) {
     }
     db.prepare('UPDATE grootboekrekeningen SET naam = ?, rlz_id = ?, actief = 1 WHERE id = ?').run((x.naam || g.naam).slice(0, 120), x.id, g.id);
   }
-  for (const g of db.prepare('SELECT * FROM grootboekrekeningen WHERE actief = 1').all()) if (!gezien.has(g.id)) uit.alleenApp.push(`${g.nummer} ${g.naam}`);
+  // Rekeningen die alleen in de app staan, gaan weg: grootboeknummers komen uit Reeleezee.
+  // (Alleen als Reeleezee echt een rekeningschema gaf, anders zou alles verdwijnen.)
+  uit.verwijderd = [];
+  if (uit.totaal > 0) {
+    const kaartWeg = rlzKaart('rlz_rekeningen');
+    for (const g of db.prepare('SELECT * FROM grootboekrekeningen').all()) {
+      if (gezien.has(g.id)) continue;
+      db.prepare('UPDATE factuurregels SET grootboek_id = NULL WHERE grootboek_id = ?').run(g.id);
+      db.prepare('DELETE FROM grootboekrekeningen WHERE id = ?').run(g.id);
+      delete kaartWeg[g.id];
+      uit.verwijderd.push(`${g.nummer} ${g.naam}`);
+    }
+    zetAppInstelling('rlz_rekeningen', JSON.stringify(kaartWeg));
+  }
   // Omzetrekeningen meteen gebruiken voor de factuurregels naar Reeleezee.
   const kaart = rlzKaart('rlz_rekeningen');
   for (const g of db.prepare("SELECT id, rlz_id, actief FROM grootboekrekeningen WHERE soort = 'omzet' AND rlz_id IS NOT NULL").all()) {
@@ -1927,18 +1944,19 @@ function grootboekSyncHtml(magBeheer) {
   }
   const lijst = (titel, items) => (items && items.length ? `<details class="uitklap licht"><summary>${titel} (${items.length})</summary><ul class="synclijst" style="padding:0 18px 10px 36px">${items.slice(0, 300).map((x) => `<li>${e(x)}</li>`).join('')}</ul></details>` : '');
   return `<section class="card"><div class="card-head"><h2>Sync met Reeleezee</h2>${magBeheer ? '<form method="post" action="/facturatie/grootboek/rlzsync" class="inline-form"><button class="btn">Sync met Reeleezee</button></form>' : ''}</div>
-<p class="hint">Reeleezee is leidend voor het rekeningschema: rekeningen worden op nummer gekoppeld, namen overgenomen, nieuwe toegevoegd en in Reeleezee gearchiveerde rekeningen hier niet-actief gezet. Er wordt niets verwijderd. Gebeurt ook elk half uur.</p>
-${l ? (l.fout ? `<div class="flash fout">Laatste sync ${datumNl(l.op)}: ${e(l.fout)}</div>` : `<p>Laatste sync ${new Date(l.op).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}: <b>${l.totaal}</b> rekeningen in Reeleezee · ${l.nieuw.length} nieuw · ${l.hernoemd.length} gewijzigd · ${l.uitgezet.length} niet meer actief · ${l.alleenApp.length} alleen in de app</p>
-${lijst('Nieuw toegevoegd', l.nieuw)}${lijst('Gewijzigd', l.hernoemd)}${lijst('Niet meer actief (gearchiveerd in Reeleezee)', l.uitgezet)}${lijst('Alleen in de app (niet in Reeleezee)', l.alleenApp)}`) : '<p class="muted">Nog niet gesynchroniseerd.</p>'}
+<p class="hint">De grootboeknummers komen uit Reeleezee: rekeningen worden op nummer gekoppeld, namen overgenomen, nieuwe toegevoegd, in Reeleezee gearchiveerde rekeningen hier niet-actief gezet en rekeningen die alleen in de app staan verwijderd. Gebeurt ook elk half uur.</p>
+${l ? (l.fout ? `<div class="flash fout">Laatste sync ${datumNl(l.op)}: ${e(l.fout)}</div>` : `<p>Laatste sync ${new Date(l.op).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}: <b>${l.totaal}</b> rekeningen in Reeleezee · ${l.nieuw.length} nieuw · ${l.hernoemd.length} gewijzigd · ${l.uitgezet.length} niet meer actief · ${(l.verwijderd || []).length} verwijderd (alleen in de app)</p>
+${lijst('Nieuw toegevoegd', l.nieuw)}${lijst('Gewijzigd', l.hernoemd)}${lijst('Niet meer actief (gearchiveerd in Reeleezee)', l.uitgezet)}${lijst('Verwijderd (stond alleen in de app)', l.verwijderd || [])}`) : '<p class="muted">Nog niet gesynchroniseerd.</p>'}
 </section>`;
 }
 
 function pagGrootboek(gebruiker, url) {
   const lijst = db.prepare('SELECT g.*, (SELECT COUNT(*) FROM factuurregels r WHERE r.grootboek_id = g.id) AS gebruikt FROM grootboekrekeningen g ORDER BY nummer').all();
   const magBeheer = kan(gebruiker, 'facturatie', BEHEER);
+  const uitRlz = rlz.rlzIngesteld();
   const soortOpties = (s) => ['omzet', 'kosten', 'balans'].map((x) => `<option value="${x}" ${x === s ? 'selected' : ''}>${x[0].toUpperCase() + x.slice(1)}</option>`).join('');
   const btwOpt = (c) => Object.entries(BTW).map(([k, v]) => `<option value="${k}" ${k === c ? 'selected' : ''}>${v.label}</option>`).join('');
-  return `<div class="pagehead"><div><h1>Grootboek</h1><p>Rekeningen voor omzet en kosten. Houd de nummers gelijk aan het rekeningschema in Reeleezee.</p></div></div>
+  return `<div class="pagehead"><div><h1>Grootboek</h1><p>${uitRlz ? 'Rekeningen komen uit Reeleezee. Nummer en naam pas je aan in Reeleezee; hier stel je per rekening de soort, het standaard btw-tarief en een toelichting in.' : 'Rekeningen voor omzet en kosten. Houd de nummers gelijk aan het rekeningschema in Reeleezee.'}</p></div></div>
 ${tabs('grootboek', gebruiker)}
 ${flash(url)}
 ${grootboekSyncHtml(magBeheer)}
@@ -1948,15 +1966,15 @@ ${
   <thead><tr><th>Nummer</th><th>Naam</th><th>Soort</th><th>Btw</th><th>Toelichting</th><th>Actief</th></tr></thead><tbody>
   ${lijst
     .map(
-      (g) => `<tr><td><input type="hidden" name="gb_id" value="${g.id}"><input type="text" name="gb_nummer" value="${e(g.nummer)}" class="smal" required maxlength="20"></td>
-    <td><input type="text" name="gb_naam" value="${e(g.naam)}" required maxlength="100"></td><td><select name="gb_soort">${soortOpties(g.soort)}</select></td>
+      (g) => `<tr${g.actief ? '' : ' class="muted"'}><td><input type="hidden" name="gb_id" value="${g.id}"><input type="text" name="gb_nummer" value="${e(g.nummer)}" class="smal" required maxlength="20"${uitRlz ? ' readonly' : ''}></td>
+    <td><input type="text" name="gb_naam" value="${e(g.naam)}" required maxlength="100"${uitRlz ? ' readonly' : ''}></td><td><select name="gb_soort">${soortOpties(g.soort)}</select></td>
     <td><select name="gb_btw">${btwOpt(g.btw_code)}</select></td><td><input type="text" name="gb_toelichting" value="${e(g.toelichting || '')}" maxlength="200"></td>
-    <td><select name="gb_actief"><option value="1" ${g.actief ? 'selected' : ''}>Ja</option><option value="0" ${!g.actief ? 'selected' : ''}>Nee</option></select></td></tr>`
+    <td>${uitRlz ? `<input type="hidden" name="gb_actief" value="${g.actief ? 1 : 0}">${g.actief ? 'Ja' : 'Nee (gearchiveerd in Reeleezee)'}` : `<select name="gb_actief"><option value="1" ${g.actief ? 'selected' : ''}>Ja</option><option value="0" ${!g.actief ? 'selected' : ''}>Nee</option></select>`}</td></tr>`
     )
     .join('')}
-  <tr class="nieuw"><td><input type="hidden" name="gb_id" value=""><input type="text" name="gb_nummer" placeholder="Nieuw nr." class="smal" maxlength="20"></td><td><input type="text" name="gb_naam" placeholder="Naam nieuwe rekening" maxlength="100"></td>
-    <td><select name="gb_soort">${soortOpties('kosten')}</select></td><td><select name="gb_btw">${btwOpt('hoog')}</select></td><td><input type="text" name="gb_toelichting" maxlength="200"></td><td><select name="gb_actief"><option value="1">Ja</option></select></td></tr>
-  </tbody></table></div><div class="actions"><button class="btn primary">Grootboek opslaan</button><span class="hint">Een rekening die al gebruikt is kun je op "niet actief" zetten in plaats van verwijderen.</span></div></form>`
+  ${uitRlz ? '' : `<tr class="nieuw"><td><input type="hidden" name="gb_id" value=""><input type="text" name="gb_nummer" placeholder="Nieuw nr." class="smal" maxlength="20"></td><td><input type="text" name="gb_naam" placeholder="Naam nieuwe rekening" maxlength="100"></td>
+    <td><select name="gb_soort">${soortOpties('kosten')}</select></td><td><select name="gb_btw">${btwOpt('hoog')}</select></td><td><input type="text" name="gb_toelichting" maxlength="200"></td><td><select name="gb_actief"><option value="1">Ja</option></select></td></tr>`}
+  </tbody></table></div><div class="actions"><button class="btn primary">Grootboek opslaan</button>${uitRlz ? '<span class="hint">Nieuwe rekeningen maak je in Reeleezee; ze komen bij de volgende sync vanzelf hier.</span>' : '<span class="hint">Een rekening die al gebruikt is kun je op "niet actief" zetten in plaats van verwijderen.</span>'}</div></form>`
     : `<div class="card flush tablewrap"><table class="table"><thead><tr><th>Nummer</th><th>Naam</th><th>Soort</th><th>Btw</th><th>Toelichting</th></tr></thead><tbody>${lijst
         .map((g) => `<tr${g.actief ? '' : ' class="muted"'}><td><b>${e(g.nummer)}</b></td><td>${e(g.naam)}</td><td>${e(g.soort)}</td><td>${e((BTW[g.btw_code] || BTW.hoog).label)}</td><td>${e(g.toelichting || '')}</td></tr>`)
         .join('')}</tbody></table></div>`
@@ -2197,7 +2215,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   if (pathname === '/facturatie/grootboek/rlzsync' && methode === 'POST') {
     if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
     const r = await rlzGrootboekSync(gebruiker);
-    return terugNaar('/facturatie/grootboek', r.ok ? { ok: `Grootboek gesynchroniseerd: ${r.totaal} rekeningen in Reeleezee, ${r.nieuw.length} nieuw, ${r.hernoemd.length} gewijzigd.` } : { fout: r.fout }), true;
+    return terugNaar('/facturatie/grootboek', r.ok ? { ok: `Grootboek gesynchroniseerd: ${r.totaal} rekeningen uit Reeleezee, ${r.nieuw.length} nieuw, ${r.hernoemd.length} gewijzigd, ${r.verwijderd.length} verwijderd.` } : { fout: r.fout }), true;
   }
   if (pathname === '/facturatie/grootboek') {
     if (methode === 'GET') return toon('Grootboek', pagGrootboek(gebruiker, url)), true;
@@ -2224,6 +2242,11 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
           gezien.add(nummer);
           const soort = ['omzet', 'kosten', 'balans'].includes(soorten[i]) ? soorten[i] : 'kosten';
           const btw = BTW[btws[i]] ? btws[i] : 'hoog';
+          if (rlz.rlzIngesteld()) {
+            // Nummer, naam en actief komen uit Reeleezee: alleen soort, btw en toelichting opslaan.
+            if (ids[i]) db.prepare('UPDATE grootboekrekeningen SET soort = ?, btw_code = ?, toelichting = ? WHERE id = ?').run(soort, btw, String(toel[i] || '').slice(0, 200), Number(ids[i]));
+            continue;
+          }
           if (ids[i]) {
             db.prepare('UPDATE grootboekrekeningen SET nummer = ?, naam = ?, soort = ?, btw_code = ?, toelichting = ?, actief = ? WHERE id = ?').run(
               nummer, naam, soort, btw, String(toel[i] || '').slice(0, 200), actief[i] === '0' ? 0 : 1, Number(ids[i])
