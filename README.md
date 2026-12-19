@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 85 (85.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 86 (86.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V85.zip
-└── transportmanager-app-V85\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V86.zip
+└── transportmanager-app-V86\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,10 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Relaties-sync: e-mail onderzoeken (V86)
+- Reeleezee neemt het e-mailadres niet over via de relatie zelf. Een veld dat Reeleezee niet overneemt, wordt niet steeds opnieuw geprobeerd maar apart getoond ("Nog niet mogelijk").
+- "Voorbeeld ophalen" (Facturatie → Reeleezee) toont nu ook een relatie met e-mail volledig en de onderdelen Addresses, CommunicationChannels, EmailAddresses, Contacts, ContactPersons, om te zien waar Reeleezee het e-mailadres bewaart.
 
 ## Relaties-sync: lege velden wissen niets (V85)
 - Is een veld aan één kant leeg, dan wordt die kant gevuld; een leeg veld wist nooit iets aan de andere kant (zelfde regel als: verwijderen gaat niet mee).

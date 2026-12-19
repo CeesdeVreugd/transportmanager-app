@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V85: relaties-sync lege velden"
+set "OMSCHRIJVING=Transport Manager V86: relaties-sync e-mail onderzoeken"
 
 echo.
 echo ============================================

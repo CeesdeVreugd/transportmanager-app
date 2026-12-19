@@ -62,7 +62,7 @@ export async function maakPlan() {
   const perId = new Map(rk.map((c) => [c.id, c]));
   const app = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
   const gebruikt = new Set(app.filter((k) => k.rlz_id && perId.has(k.rlz_id)).map((k) => k.rlz_id));
-  const plan = { koppelen: [], naarApp: [], naarRlz: [], conflicten: [], nieuwInRlz: [], nieuwInApp: [], verdwenen: [] };
+  const plan = { koppelen: [], naarApp: [], naarRlz: [], conflicten: [], nieuwInRlz: [], nieuwInApp: [], verdwenen: [], nietSchrijfbaar: [] };
 
   const vergelijk = (k, c, snap) => {
     const a = appWaarden(k);
@@ -75,6 +75,7 @@ export async function maakPlan() {
       const item = { klantId: k.id, rlzId: c.id, naam: k.naam, veld, app: a[veld], rlz: r[veld] };
       // Een leeg veld wist nooit iets aan de andere kant: de lege kant wordt gevuld.
       if (!na) plan.naarApp.push(item);
+      else if (!nr && appInstelling(`rlz_veld_niet_schrijfbaar_${veld}`) === '1') plan.nietSchrijfbaar.push(item);
       else if (!nr) plan.naarRlz.push(item);
       else if (s !== undefined && na === s) plan.naarApp.push(item);
       else if (s !== undefined && nr === s) plan.naarRlz.push(item);
@@ -223,6 +224,7 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
             fouten.push(`${p.naam}: Reeleezee meldde "gelukt" maar heeft ${anders.map((v) => LABEL[v]).join(', ')} niet overgenomen.`);
             telling.naarRlz -= anders.length;
             for (const v of anders) nietOvergenomen.add(`${p.klantId}|${v}`);
+            for (const v of anders) zetAppInstelling(`rlz_veld_niet_schrijfbaar_${v}`, '1');
           }
         }
       }
@@ -311,6 +313,7 @@ ${lijst('Van Reeleezee naar de app', plan.naarApp, (x) => wijz(x, 'app'))}
 ${lijst('Van de app naar Reeleezee', plan.naarRlz, (x) => wijz(x, 'rlz'))}
 ${lijst('Nieuw in Reeleezee aanmaken', plan.nieuwInRlz, (x) => `<b>${e(x.naam)}</b>`)}
 ${lijst('Nieuw in de app aanmaken', plan.nieuwInApp, (x) => `<b>${e(x.naam)}</b>${x.plaats ? ` <span class="muted">${e(x.plaats)}</span>` : ''}`)}
+${lijst('Nog niet mogelijk: Reeleezee neemt dit veld via de koppeling (nog) niet over', plan.nietSchrijfbaar, (x) => `<b>${e(x.naam)}</b> – ${e(LABEL[x.veld])}: ${e(x.app)}`)}
 ${lijst('Gekoppeld, maar niet meer in Reeleezee (gearchiveerd of verwijderd) – blijft ongemoeid', plan.verdwenen, (x) => e(x.naam))}
 ${conflicten}
 ${magBewerken && !leeg ? `<div class="actions"><button class="btn primary">${icoon('check')}Synchronisatie uitvoeren</button><a class="btn ghost" href="/planner/klanten">Annuleren</a></div>` : ''}

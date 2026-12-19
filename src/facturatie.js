@@ -2010,6 +2010,17 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
           const k = await rlz.rlzVraag('GET', `/${a}/Customers/${encodeURIComponent(gekoppeld.rlz_id)}`);
           tekst += `\n\n// Klant ${gekoppeld.naam} (door de app gekoppeld/aangemaakt), status ${k.status}\n${JSON.stringify(k.ok ? k.data : k.tekst, null, 1)}`;
         }
+        // Waar bewaart Reeleezee het e-mailadres van een relatie? Een relatie mét e-mail volledig, plus mogelijke onderdelen.
+        const metMail = (rlz.rlzCache().klanten || []).find((c) => c.email);
+        if (metMail) {
+          const id = encodeURIComponent(metMail.id);
+          const d = await rlz.rlzVraag('GET', `/${a}/Customers/${id}`);
+          tekst += `\n\n// Relatie met e-mail in de lijst: ${metMail.naam} (${metMail.email}), volledig (status ${d.status})\n${JSON.stringify(d.ok ? d.data : d.tekst, null, 1)}`;
+          for (const deel of ['Addresses', 'CommunicationChannels', 'EmailAddresses', 'Contacts', 'ContactPersons']) {
+            const r = await rlz.rlzVraag('GET', `/${a}/Customers/${id}/${deel}`);
+            tekst += `\n\n// ${deel} (status ${r.status})\n${r.ok ? JSON.stringify(r.data, null, 1) : '–'}`;
+          }
+        }
         zetAppInstelling('rlz_voorbeeld', tekst.slice(0, 60000));
         return terugNaar(`${hier}?voorbeeld=1`, { ok: 'Voorbeeld opgehaald.' }), true;
       }
