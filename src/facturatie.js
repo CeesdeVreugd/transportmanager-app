@@ -1040,7 +1040,7 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
   <form method="post" action="/facturatie/reeleezee" class="form"><input type="hidden" name="stap" value="verversen"><button class="btn ghost">Lijsten opnieuw ophalen uit Reeleezee</button></form>
 </section>
 <section class="card form"><h2>Controle</h2>
-  <p class="hint">Haalt de nieuwste verkoopfactuur uit Reeleezee op (alleen lezen), om te zien welke velden Reeleezee gebruikt.</p>
+  <p class="hint">Haalt de nieuwste verkoopfacturen uit Reeleezee op (alleen lezen) en vergelijkt ze met de laatst via de app verstuurde factuur.</p>
   <form method="post" action="/facturatie/reeleezee" class="form"><input type="hidden" name="stap" value="voorbeeld"><button class="btn ghost">Voorbeeld ophalen</button></form>
   ${voorbeeld ? `<pre class="codeblok">${e(voorbeeld)}</pre>` : ''}
   ${appInstelling('rlz_laatste') ? `<details class="uitklap licht"><summary>Laatste verzending naar Reeleezee (wat de app stuurde en wat Reeleezee terugstuurde)</summary><pre class="codeblok">${e(appInstelling('rlz_laatste'))}</pre></details>` : ''}
@@ -1855,15 +1855,36 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       }
       if (v.stap === 'voorbeeld') {
         const a = encodeURIComponent(rlz.rlzAdmin());
-        const lijst = await rlz.rlzVraag('GET', `/${a}/SalesInvoices?$orderby=Date%20desc&$top=1`);
+        const lijst = await rlz.rlzVraag('GET', `/${a}/SalesInvoices?$orderby=Date%20desc&$top=15`);
         if (!lijst.ok) return terugNaar(hier, { fout: lijst.tekst }), true;
-        const eerste = (Array.isArray(lijst.data) ? lijst.data : (lijst.data && lijst.data.value) || [])[0];
-        let tekst = JSON.stringify(eerste || lijst.data, null, 2);
-        if (eerste && eerste.id) {
-          const r = await rlz.rlzVraag('GET', `/${a}/SalesInvoices/${encodeURIComponent(eerste.id)}/Lines`);
-          if (r.ok) tekst += `\n\n// Regels\n${JSON.stringify(r.data, null, 2)}`;
+        const rijen = Array.isArray(lijst.data) ? lijst.data : (lijst.data && lijst.data.value) || [];
+        const velden = ['InvoiceNumber', 'Reference', 'ReceiptNumber', 'Date', 'Status', 'DocumentType', 'Origin', 'Type', 'IsArchived', 'TotalPayableAmount'];
+        const kort = (x) => Object.fromEntries(velden.filter((k) => k in x).map((k) => [k, x[k]]));
+        let tekst = `// Nieuwste ${rijen.length} verkoopfacturen in Reeleezee (kort)\n${JSON.stringify(rijen.map(kort), null, 1)}`;
+        // De laatst via de app verstuurde factuur: details en toegestane acties.
+        const laatste = db.prepare('SELECT rlz_id, nummer FROM facturen WHERE rlz_id IS NOT NULL ORDER BY rlz_op DESC LIMIT 1').get();
+        if (laatste) {
+          const d = await rlz.rlzVraag('GET', `/${a}/SalesInvoices/${encodeURIComponent(laatste.rlz_id)}`);
+          tekst += `\n\n// Factuur ${laatste.nummer} (via app), status ${d.status}\n${JSON.stringify(d.data ? kort(d.data) : d.tekst, null, 1)}`;
+          const act = await rlz.rlzVraag('GET', `/${a}/SalesInvoices/${encodeURIComponent(laatste.rlz_id)}/Actions`);
+          tekst += `\n\n// Acties voor deze factuur (status ${act.status})\n${JSON.stringify(act.ok ? act.data : act.tekst, null, 1)}`;
         }
-        zetAppInstelling('rlz_voorbeeld', tekst.slice(0, 20000));
+        // Eén zichtbare (niet via de app gemaakte) factuur volledig, ter vergelijking.
+        const ander = rijen.find((x) => !laatste || x.id !== laatste.rlz_id);
+        if (ander) {
+          const d = await rlz.rlzVraag('GET', `/${a}/SalesInvoices/${encodeURIComponent(ander.id)}`);
+          if (d.ok) tekst += `\n\n// Ter vergelijking: factuur ${ander.InvoiceNumber || ander.Reference || ander.id}\n${JSON.stringify(d.data, null, 1)}`;
+        }
+        // Klanten: hoeveel, en één volledig (veldnamen voor het koppelen van relaties).
+        const kl = await rlz.rlzVraag('GET', `/${a}/Customers?$top=3`);
+        const klRijen = Array.isArray(kl.data) ? kl.data : (kl.data && kl.data.value) || [];
+        tekst += `\n\n// Klanten (status ${kl.status}), eerste ${klRijen.length} volledig\n${JSON.stringify(kl.ok ? klRijen : kl.tekst, null, 1)}`;
+        const gekoppeld = db.prepare('SELECT naam, rlz_id FROM klanten WHERE rlz_id IS NOT NULL ORDER BY naam LIMIT 1').get();
+        if (gekoppeld) {
+          const k = await rlz.rlzVraag('GET', `/${a}/Customers/${encodeURIComponent(gekoppeld.rlz_id)}`);
+          tekst += `\n\n// Klant ${gekoppeld.naam} (door de app gekoppeld/aangemaakt), status ${k.status}\n${JSON.stringify(k.ok ? k.data : k.tekst, null, 1)}`;
+        }
+        zetAppInstelling('rlz_voorbeeld', tekst.slice(0, 60000));
         return terugNaar(`${hier}?voorbeeld=1`, { ok: 'Voorbeeld opgehaald.' }), true;
       }
       return terugNaar(hier, {}), true;

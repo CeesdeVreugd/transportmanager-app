@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V81: Reeleezee controle na versturen"
+set "OMSCHRIJVING=Transport Manager V82: Reeleezee diagnose vergelijking"
 
 echo.
 echo ============================================

@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 81 (81.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 82 (82.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V81.zip
-└── transportmanager-app-V81\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V82.zip
+└── transportmanager-app-V82\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,9 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Reeleezee: vergelijking voor diagnose (V82)
+- "Voorbeeld ophalen" toont de 15 nieuwste verkoopfacturen kort (status, soort, herkomst), de laatst via de app verstuurde factuur met de toegestane acties, en één andere factuur volledig ter vergelijking.
 
 ## Reeleezee: controle na versturen (V81)
 - Na het aanmaken haalt de app de factuur direct terug uit Reeleezee. Niet gevonden = rode melding in plaats van groen.
