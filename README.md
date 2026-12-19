@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 99 (99.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 100 (100.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V99.zip
-└── transportmanager-app-V99\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V100.zip
+└── transportmanager-app-V100\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,11 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Grootboek-sync met Reeleezee (V100)
+- Facturatie → Grootboek → "Sync met Reeleezee" (en elk half uur). Reeleezee is leidend: rekeningen op nummer gekoppeld, namen overgenomen, nieuwe toegevoegd, in Reeleezee gearchiveerde rekeningen hier niet-actief. Niets wordt verwijderd; rekeningen die alleen in de app staan, worden apart getoond.
+- Actieve omzetrekeningen worden automatisch gekoppeld voor de factuurregels die naar Reeleezee gaan.
+- De app zoekt zelf het juiste adres van het rekeningschema in Reeleezee en onthoudt het.
 
 ## Factuurregels met datum buiten ritten om (V99)
 - Bij facturen die niet uit een rit of zending komen, staat de datum van de regel vóór de omschrijving ("18-12-2026 – Huur trailer"), op de PDF, in de e-factuur en in Reeleezee. Staat de datum al in de omschrijving (urenregels), dan niet dubbel. Duits: 18.12.2026, Engels: 18/12/2026.

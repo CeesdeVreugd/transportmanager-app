@@ -1863,6 +1863,76 @@ ${filterForm}
 }
 
 // ---- Grootboek ----
+
+// ---------------------------------------------------------------- Grootboek uit Reeleezee (V100)
+// Reeleezee is leidend voor het rekeningschema: rekeningen worden op nummer
+// gekoppeld, namen overgenomen, nieuwe toegevoegd en in Reeleezee
+// gearchiveerde rekeningen hier op niet-actief gezet. Er wordt niets verwijderd.
+export async function rlzGrootboekSync(gebruiker = null) {
+  if (!rlz.rlzIngesteld()) return { ok: false, fout: 'De Reeleezee-koppeling is niet ingesteld.' };
+  const r = await rlz.rlzGrootboekOphalen();
+  if (!r.ok) {
+    zetAppInstelling('rlz_gb_laatste', JSON.stringify({ op: new Date().toISOString(), fout: r.tekst }));
+    return { ok: false, fout: r.tekst };
+  }
+  const uit = { op: new Date().toISOString(), totaal: 0, nieuw: [], hernoemd: [], gekoppeld: 0, uitgezet: [], alleenApp: [] };
+  const gezien = new Set();
+  for (const x of r.rekeningen) {
+    const g = db.prepare('SELECT * FROM grootboekrekeningen WHERE rlz_id = ?').get(x.id) || db.prepare('SELECT * FROM grootboekrekeningen WHERE nummer = ?').get(x.nummer);
+    if (x.gearchiveerd) {
+      if (g && g.actief) {
+        db.prepare('UPDATE grootboekrekeningen SET actief = 0, rlz_id = ? WHERE id = ?').run(x.id, g.id);
+        uit.uitgezet.push(`${g.nummer} ${g.naam}`);
+      }
+      if (g) gezien.add(g.id);
+      continue;
+    }
+    uit.totaal++;
+    if (!g) {
+      const res = db
+        .prepare("INSERT INTO grootboekrekeningen (nummer, naam, soort, btw_code, toelichting, rlz_id) VALUES (?, ?, ?, 'hoog', 'Uit Reeleezee', ?)")
+        .run(x.nummer.slice(0, 20), (x.naam || x.nummer).slice(0, 120), x.soort, x.id);
+      gezien.add(Number(res.lastInsertRowid));
+      uit.nieuw.push(`${x.nummer} ${x.naam}`);
+      continue;
+    }
+    gezien.add(g.id);
+    if (g.rlz_id !== x.id) uit.gekoppeld++;
+    if (x.naam && g.naam !== x.naam) uit.hernoemd.push(`${g.nummer}: ${g.naam} → ${x.naam}`);
+    if (g.nummer !== x.nummer && !db.prepare('SELECT 1 FROM grootboekrekeningen WHERE nummer = ? AND id != ?').get(x.nummer, g.id)) {
+      uit.hernoemd.push(`nummer ${g.nummer} → ${x.nummer}`);
+      db.prepare('UPDATE grootboekrekeningen SET nummer = ? WHERE id = ?').run(x.nummer.slice(0, 20), g.id);
+    }
+    db.prepare('UPDATE grootboekrekeningen SET naam = ?, rlz_id = ?, actief = 1 WHERE id = ?').run((x.naam || g.naam).slice(0, 120), x.id, g.id);
+  }
+  for (const g of db.prepare('SELECT * FROM grootboekrekeningen WHERE actief = 1').all()) if (!gezien.has(g.id)) uit.alleenApp.push(`${g.nummer} ${g.naam}`);
+  // Omzetrekeningen meteen gebruiken voor de factuurregels naar Reeleezee.
+  const kaart = rlzKaart('rlz_rekeningen');
+  for (const g of db.prepare("SELECT id, rlz_id, actief FROM grootboekrekeningen WHERE soort = 'omzet' AND rlz_id IS NOT NULL").all()) {
+    if (g.actief) kaart[g.id] = g.rlz_id;
+    else delete kaart[g.id];
+  }
+  zetAppInstelling('rlz_rekeningen', JSON.stringify(kaart));
+  zetAppInstelling('rlz_gb_laatste', JSON.stringify(uit));
+  if (gebruiker) logActie(gebruiker, 'Grootboek gesynchroniseerd met Reeleezee', 'grootboek', null, `${uit.nieuw.length} nieuw, ${uit.hernoemd.length} gewijzigd, ${uit.uitgezet.length} uitgezet`);
+  return { ok: true, ...uit };
+}
+function grootboekSyncHtml(magBeheer) {
+  if (!rlz.rlzIngesteld()) return '';
+  let l = null;
+  try {
+    l = JSON.parse(appInstelling('rlz_gb_laatste') || 'null');
+  } catch {
+    l = null;
+  }
+  const lijst = (titel, items) => (items && items.length ? `<details class="uitklap licht"><summary>${titel} (${items.length})</summary><ul class="synclijst" style="padding:0 18px 10px 36px">${items.slice(0, 300).map((x) => `<li>${e(x)}</li>`).join('')}</ul></details>` : '');
+  return `<section class="card"><div class="card-head"><h2>Sync met Reeleezee</h2>${magBeheer ? '<form method="post" action="/facturatie/grootboek/rlzsync" class="inline-form"><button class="btn">Sync met Reeleezee</button></form>' : ''}</div>
+<p class="hint">Reeleezee is leidend voor het rekeningschema: rekeningen worden op nummer gekoppeld, namen overgenomen, nieuwe toegevoegd en in Reeleezee gearchiveerde rekeningen hier niet-actief gezet. Er wordt niets verwijderd. Gebeurt ook elk half uur.</p>
+${l ? (l.fout ? `<div class="flash fout">Laatste sync ${datumNl(l.op)}: ${e(l.fout)}</div>` : `<p>Laatste sync ${new Date(l.op).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}: <b>${l.totaal}</b> rekeningen in Reeleezee · ${l.nieuw.length} nieuw · ${l.hernoemd.length} gewijzigd · ${l.uitgezet.length} niet meer actief · ${l.alleenApp.length} alleen in de app</p>
+${lijst('Nieuw toegevoegd', l.nieuw)}${lijst('Gewijzigd', l.hernoemd)}${lijst('Niet meer actief (gearchiveerd in Reeleezee)', l.uitgezet)}${lijst('Alleen in de app (niet in Reeleezee)', l.alleenApp)}`) : '<p class="muted">Nog niet gesynchroniseerd.</p>'}
+</section>`;
+}
+
 function pagGrootboek(gebruiker, url) {
   const lijst = db.prepare('SELECT g.*, (SELECT COUNT(*) FROM factuurregels r WHERE r.grootboek_id = g.id) AS gebruikt FROM grootboekrekeningen g ORDER BY nummer').all();
   const magBeheer = kan(gebruiker, 'facturatie', BEHEER);
@@ -1871,6 +1941,7 @@ function pagGrootboek(gebruiker, url) {
   return `<div class="pagehead"><div><h1>Grootboek</h1><p>Rekeningen voor omzet en kosten. Houd de nummers gelijk aan het rekeningschema in Reeleezee.</p></div></div>
 ${tabs('grootboek', gebruiker)}
 ${flash(url)}
+${grootboekSyncHtml(magBeheer)}
 ${
   magBeheer
     ? `<form method="post" action="/facturatie/grootboek" class="form vrij"><div class="card flush tablewrap"><table class="table">
@@ -2123,6 +2194,11 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     return h.redirect(res, `/facturatie/${id}`), true;
   }
 
+  if (pathname === '/facturatie/grootboek/rlzsync' && methode === 'POST') {
+    if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
+    const r = await rlzGrootboekSync(gebruiker);
+    return terugNaar('/facturatie/grootboek', r.ok ? { ok: `Grootboek gesynchroniseerd: ${r.totaal} rekeningen in Reeleezee, ${r.nieuw.length} nieuw, ${r.hernoemd.length} gewijzigd.` } : { fout: r.fout }), true;
+  }
   if (pathname === '/facturatie/grootboek') {
     if (methode === 'GET') return toon('Grootboek', pagGrootboek(gebruiker, url)), true;
     if (methode === 'POST') {

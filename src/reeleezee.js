@@ -159,15 +159,10 @@ export async function rlzLijstenVerversen(admin = rlzAdmin()) {
     verlegd: !!x.IsRelayed || /verlegd/i.test(x.Description || x.Name || ''),
     vrij: !!x.IsExcempt || /vrijgesteld|geen btw/i.test(x.Description || x.Name || ''),
   }));
-  const rek = await lijst([`/${a}/Accounts`, `/${a}/LedgerAccounts`, `/${a}/GeneralLedgerAccounts`]);
-  const rekeningen = rek.ok
-    ? rek.items
-        .filter((x) => !x.IsTotalAccount)
-        .map((x) => ({ id: x.id, nummer: x.AccountNumber || x.Number || '', naam: x.Description || x.Name || '' }))
-        .sort((x, y) => String(x.nummer).localeCompare(String(y.nummer), 'nl', { numeric: true }))
-    : [];
-  zetCache({ tarieven, rekeningen, rekeningenFout: rek.ok ? (rek.items.length ? '' : 'Reeleezee gaf een lege lijst.') : rek.tekst });
-  return { ok: true, tarieven, rekeningen, rekeningenFout: rek.ok ? '' : rek.tekst };
+  const gb = await rlzGrootboekOphalen();
+  const rekeningen = gb.ok ? gb.rekeningen.filter((x) => !x.gearchiveerd) : [];
+  zetCache({ tarieven, rekeningen, rekeningenFout: gb.ok ? '' : gb.tekst });
+  return { ok: true, tarieven, rekeningen, rekeningenFout: gb.ok ? '' : gb.tekst };
 }
 
 // Voorstel: welk Reeleezee-tarief hoort bij welke btw-code van de app.
@@ -328,4 +323,58 @@ export async function rlzKlantBijwerken(id, velden, soort = 'klant') {
 /** Bestand (bijv. PDF) ophalen; geeft { ok, buf, type } of { ok: false }. */
 export function rlzBestand(pad, accept = 'application/pdf') {
   return rlzVraag('GET', pad, undefined, rlzInlog(), { binair: true, accept });
+}
+
+// ---- Grootboek (V100) ----
+// Het pad van het rekeningschema verschilt per versie; het werkende pad wordt onthouden.
+const GB_PADEN = ['Accounts', 'LedgerAccounts', 'GeneralLedgerAccounts', 'AccountPlan', 'ChartOfAccounts', 'Ledgers'];
+function gbSoort(x, nummer) {
+  const tekst = JSON.stringify([x.AccountType, x.Type, x.Category, x.ReportType, x.BalanceType]).toLowerCase();
+  if (x.IsBalanceSheet === true || /balans|balance/.test(tekst)) return 'balans';
+  if (/omzet|revenue|turnover|sales/.test(tekst)) return 'omzet';
+  const eerste = String(nummer || '').trim()[0];
+  if (eerste === '8') return 'omzet';
+  if (['0', '1', '2', '3'].includes(eerste)) return 'balans';
+  return 'kosten';
+}
+/** Rekeningschema uit Reeleezee. { ok, rekeningen: [{id, nummer, naam, soort, gearchiveerd}], pad } of { ok:false, tekst, proef } */
+export async function rlzGrootboekOphalen() {
+  const a = encodeURIComponent(rlzAdmin());
+  const bekend = appInstelling('rlz_gb_pad');
+  const paden = bekend ? [bekend, ...GB_PADEN.filter((p) => p !== bekend)] : GB_PADEN;
+  const proef = [];
+  for (const pad of paden) {
+    const alle = [];
+    let fout = null;
+    for (let skip = 0; skip < 10000; skip += 500) {
+      const r = await rlzVraag('GET', `/${a}/${pad}?$top=500&$skip=${skip}`);
+      if (!r.ok) {
+        fout = r;
+        break;
+      }
+      const rij = items(r.data);
+      alle.push(...rij);
+      if (rij.length < 500) break;
+    }
+    proef.push(`${pad}: ${fout ? fout.status : `${alle.length} rekeningen`}`);
+    if (fout) {
+      if (fout.status === 401 || fout.status === 0) return { ok: false, tekst: fout.tekst, proef };
+      continue;
+    }
+    const rekeningen = alle
+      .filter((x) => !x.IsTotalAccount)
+      .map((x) => {
+        const nummer = String(x.AccountNumber ?? x.Number ?? x.Code ?? x.ReferenceNumber ?? '').trim();
+        return { id: x.id, nummer, naam: String(x.Description || x.Name || '').trim(), soort: gbSoort(x, nummer), gearchiveerd: !!x.IsArchived };
+      })
+      .filter((x) => x.id && x.nummer)
+      .sort((p, q) => p.nummer.localeCompare(q.nummer, 'nl', { numeric: true }));
+    if (!rekeningen.length) continue;
+    zetAppInstelling('rlz_gb_pad', pad);
+    zetAppInstelling('rlz_gb_proef', proef.join(' · '));
+    zetCache({ rekeningen: rekeningen.filter((x) => !x.gearchiveerd) });
+    return { ok: true, rekeningen, pad, proef };
+  }
+  zetAppInstelling('rlz_gb_proef', proef.join(' · '));
+  return { ok: false, tekst: `Reeleezee gaf geen rekeningschema terug (${proef.join(' · ')}). Controleer of de API-gebruiker recht heeft op Financieel → Menu Grootboek.`, proef };
 }

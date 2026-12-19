@@ -14,7 +14,7 @@ import { behandelAdres } from './adres.js';
 import { behandelViewers, registreerBron } from './viewers.js';
 import { rijtijdStatus } from './rijtijden.js';
 import { behandelUrenbeheer, startUurkaartPlanner, uurkaartKopHtml, uurkaartVoorDag } from './urenbeheer.js';
-import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw, adresAangevuld, rlzBetaalstatus, rlzFacturenOphalen } from './facturatie.js';
+import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw, adresAangevuld, rlzBetaalstatus, rlzFacturenOphalen, rlzGrootboekSync } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
 import { berekenAfstandKm, routeBerekeningActief, plaatsBijCoordinaten } from './routing.js';
@@ -4724,7 +4724,8 @@ startSyncTimer();
 // Betaalstatus uit Reeleezee: elk half uur (alleen als de koppeling is ingesteld).
 setInterval(
   () =>
-    rlzFacturenOphalen({ max: 50 })
+    rlzGrootboekSync()
+      .then(() => rlzFacturenOphalen({ max: 50 }))
       .then(() => rlzBetaalstatus())
       .catch((fout) => console.error('[Reeleezee-facturen]', fout)),
   30 * 60e3
