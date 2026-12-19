@@ -30,6 +30,7 @@ import { binnenLimiet } from './beveiliging.js';
 import { routeBerekeningActief } from './routing.js';
 import { oneDriveGeconfigureerd, oneDriveGekoppeld } from './onedrive.js';
 import { lijstBackups } from './backup.js';
+import { rlzIngesteld, rlzInlog, rlzCache } from './reeleezee.js';
 import { escapeHtml, icoon, menuPaginaInhoud } from './render.js';
 
 const e = escapeHtml;
@@ -64,6 +65,7 @@ export function beheerTabs(actief) {
     ['/beheer/gebruikers', 'Gebruikers', 'gebruikers'],
     ['/beheer/rechten', 'Rechten per functierol', 'rechten'],
     ['/beheer/instellingen', 'Instellingen', 'instellingen'],
+    ['/beheer/koppelingen', "Koppelingen (API's)", 'koppelingen'],
     ['/planner/backups', 'Back-ups', 'backups'],
     ['/beheer/logboek', 'Logboek', 'logboek'],
   ];
@@ -374,24 +376,43 @@ ${flashUitUrl(url)}
     <div><button class="btn primary">Opslaan</button></div>
   </form>
   <section class="card">
-    <h2>Koppelingen &amp; status</h2>
+    <h2>Systeem</h2>
     <dl class="dl">
       <dt>App-adres</dt><dd>${e(process.env.APP_URL || 'APP_URL niet ingesteld')}</dd>
-      <dt>E-mail</dt><dd>${badge(!!methode, e(methode || ''), 'Niet ingesteld – codes in containerlog')}</dd>
-      <dt>Pushmeldingen</dt><dd>${badge(pushVapidGeconfigureerd(), 'Ingesteld', 'Niet ingesteld (VAPID-sleutels)')}</dd>
-      <dt>Routeberekening</dt><dd>${badge(routeBerekeningActief(), 'Ingesteld', 'Niet ingesteld (ORS_API_KEY)')}</dd>
-      <dt>Adres zoeken</dt><dd>${badge(adresZoekenActief(), adresBron(), 'Niet ingesteld (GOOGLE_MAPS_API_KEY of ORS_API_KEY)')}</dd>
-      <dt>KvK/btw via Google</dt><dd>${badge(googleNummersActief(), 'Ingesteld (Gemini)', 'Niet ingesteld (GEMINI_API_KEY) – alleen de website wordt doorzocht')}</dd>
-      <dt>OneDrive-back-ups</dt><dd>${badge(oneDriveGekoppeld(), 'Gekoppeld', oneDriveGeconfigureerd() ? 'Niet gekoppeld' : 'Niet ingesteld')}</dd>
       <dt>Database</dt><dd>${(dbGrootte / 1024 / 1024).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} MB</dd>
       <dt>Laatste back-ups</dt><dd style="font-weight:400">${backups.map((b) => e(b.bestandsnaam)).join('<br>') || 'Nog geen (elke 24 uur automatisch)'}</dd>
     </dl>
     <div class="actions" style="margin-top:14px">
-      <form method="post" action="/beheer/testmail"><button class="btn sm">Testmail naar mij</button></form>
+      <a class="btn sm" href="/beheer/koppelingen">Koppelingen (API's)</a>
       <a class="btn sm" href="/planner/backups">${icoon('download')}Back-ups</a>
     </div>
   </section>
 </div>`;
+}
+
+
+// ---------------------------------------------------------------- koppelingen (API's)
+function pagKoppelingen(url) {
+  const badge = (ok, tekstOk, tekstNiet) => `<span class="badge ${ok ? 'b-ok' : 'b-warn'}">${ok ? tekstOk : tekstNiet}</span>`;
+  const methode = mailMethode();
+  const inlog = rlzInlog();
+  const cache = rlzCache();
+  const admin = (cache.admins || []).find((a) => a.id === appInstelling('rlz_admin_id'));
+  const rij = (naam, wat, status, actie = '') => `<tr><td><b>${naam}</b><br><small class="muted">${wat}</small></td><td>${status}</td><td class="num">${actie}</td></tr>`;
+  const env = (sleutels) => `<small class="muted">Instellen via Portainer: ${sleutels}</small>`;
+  return `<div class="pagehead"><div><h1>Beheer</h1><p>Koppelingen met andere systemen (API's)</p></div></div>
+${beheerTabs('koppelingen')}
+${flashUitUrl(url)}
+<section class="card"><div class="tabel-wrap"><table class="tabel"><thead><tr><th>Koppeling</th><th>Status</th><th></th></tr></thead><tbody>
+${rij('Reeleezee', 'Boekhouding: verkoopfacturen en relaties', badge(rlzIngesteld(), `Gekoppeld${admin ? ` – ${e(admin.naam)}` : ''}`, inlog ? 'Administratie nog kiezen' : 'Niet gekoppeld'), '<a class="btn sm primary" href="/beheer/koppelingen/reeleezee">Instellen</a>')}
+${rij('E-mail', 'Inlogcodes, welkomstmail, facturen', badge(!!methode, e(methode || ''), 'Niet ingesteld – codes in containerlog'), '<form method="post" action="/beheer/testmail"><button class="btn sm">Testmail naar mij</button></form>')}
+${rij('OneDrive', 'Back-ups ook naar OneDrive', badge(oneDriveGekoppeld(), 'Gekoppeld', oneDriveGeconfigureerd() ? 'Niet gekoppeld' : 'Niet ingesteld'), '<a class="btn sm" href="/planner/backups">Instellen</a>')}
+${rij('Pushmeldingen', 'Meldingen naar telefoons', `${badge(pushVapidGeconfigureerd(), 'Ingesteld', 'Niet ingesteld')}<br>${env('VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY')}`)}
+${rij('Routeberekening', 'Afstand, kaart en volgorde (OpenRouteService)', `${badge(routeBerekeningActief(), 'Ingesteld', 'Niet ingesteld')}<br>${env('ORS_API_KEY')}`)}
+${rij('Adres zoeken', 'Bedrijf of adres opzoeken', `${badge(adresZoekenActief(), e(adresBron()), 'Niet ingesteld')}<br>${env('GOOGLE_MAPS_API_KEY of ORS_API_KEY')}`)}
+${rij('KvK/btw via Google', 'Nummers opzoeken (Gemini)', `${badge(googleNummersActief(), 'Ingesteld', 'Niet ingesteld – alleen de website wordt doorzocht')}<br>${env('GEMINI_API_KEY')}`)}
+</tbody></table></div>
+<p class="hint">Sleutels die via Portainer zijn ingesteld, staan nooit in de app en worden hier niet getoond.</p></section>`;
 }
 
 // ---------------------------------------------------------------- logboek
@@ -643,6 +664,7 @@ export async function behandelBeheer(req, res, url, gebruiker, h) {
     return h.redirect(res, '/beheer/instellingen?' + (ok ? 'ok=' + encodeURIComponent(`Testmail verstuurd naar ${gebruiker.email}.`) : 'fout=' + encodeURIComponent('Testmail versturen mislukt. Zie het containerlog.'))), true;
   }
 
+  if (pathname === '/beheer/koppelingen' && methode === 'GET') return toon('Koppelingen', 'beheer', pagKoppelingen(url)), true;
   if (pathname === '/beheer/logboek' && methode === 'GET') return toon('Logboek', 'beheer-logboek', pagLogboek()), true;
 
   return false;

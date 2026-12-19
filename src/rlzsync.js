@@ -369,7 +369,7 @@ export async function behandelRlzSync(req, res, url, gebruiker, h) {
   const magBewerken = kan(gebruiker, 'relaties', BEWERKEN);
   const kop = `<div class="pagehead"><div><h1>Sync met Reeleezee</h1><p>Relaties in de app en in Reeleezee gelijk houden, in beide richtingen. Verwijderen gaat nooit mee.</p></div><div class="actions"><a class="btn ghost" href="/planner/klanten">Terug naar klanten</a></div></div>`;
   if (!rlz.rlzIngesteld())
-    return toon(`${kop}<div class="flash info">De Reeleezee-koppeling is nog niet ingesteld. Dat doet een beheerder bij Facturatie → Reeleezee.</div>`), true;
+    return toon(`${kop}<div class="flash info">De Reeleezee-koppeling is nog niet ingesteld. Dat doet een beheerder bij Beheer → Koppelingen → Reeleezee.</div>`), true;
 
   if (req.method === 'POST') {
     if (!magBewerken) return h.stuurHtml(res, 403, 'Geen toegang.'), true;

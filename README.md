@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 90 (90.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 91 (91.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V90.zip
-└── transportmanager-app-V90\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V91.zip
+└── transportmanager-app-V91\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,11 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Koppelingen onder Beheer (V91)
+- Nieuw tabblad Beheer → "Koppelingen (API's)": status van Reeleezee, e-mail, OneDrive, pushmeldingen, routeberekening, adres zoeken en KvK/btw via Google, met knoppen om in te stellen.
+- De Reeleezee-instellingen en "Relaties koppelen" staan nu onder Beheer → Koppelingen → Reeleezee (recht: Beheer). Oude adressen onder Facturatie sturen automatisch door.
+- Beheer → Instellingen toont alleen nog de app-instellingen en systeeminfo.
 
 ## Relaties-sync: "Sorteer alfabetisch op" = naam (V90)
 - De sync zet in Reeleezee het veld "Sorteer alfabetisch op" (SearchName) gelijk aan de naam, ook bij nieuw aangemaakte relaties en bij elke naamswijziging.

@@ -31,6 +31,7 @@ import { TALEN, taalCode, tekst, datumT } from './talen.js';
 import { regieSoort, DOC_SOORTEN } from './ritten.js';
 import { maakFactuurPdf, maakFactuurUbl, maakReeleezeeXml, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode, straatEnNummer } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
+import { beheerTabs } from './beheer.js';
 import { randomUUID } from 'node:crypto';
 import * as rlz from './reeleezee.js';
 import branding from './branding.js';
@@ -144,7 +145,6 @@ function tabs(actief, gebruiker) {
     ['/facturatie/vrijgeven', 'Uren & ritten vrijgeven', 'vrijgeven', LEZEN],
     ['/facturatie/grootboek', 'Grootboek', 'grootboek', LEZEN],
     ['/facturatie/instellingen', 'Instellingen', 'instellingen', BEHEER],
-    ['/facturatie/reeleezee', 'Reeleezee', 'reeleezee', BEHEER],
   ].filter(([, , , n]) => kan(gebruiker, 'facturatie', n));
   return `<div class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === actief ? 'active' : ''}">${l}</a>`).join('')}</div>`;
 }
@@ -947,7 +947,7 @@ function rlzRegels(f) {
 /** Factuur als concept naar Reeleezee via de API. Geeft { ok, fout }. */
 export async function stuurNaarReeleezeeApi(f, gebruiker) {
   if (!f || !f.nummer) return { ok: false, fout: 'De factuur is nog niet definitief.' };
-  if (!rlz.rlzIngesteld()) return { ok: false, fout: 'De Reeleezee-koppeling is nog niet ingesteld (Facturatie → Reeleezee).' };
+  if (!rlz.rlzIngesteld()) return { ok: false, fout: 'De Reeleezee-koppeling is nog niet ingesteld (Beheer → Koppelingen → Reeleezee).' };
   const { regels, mist } = rlzRegels(f);
   if (mist.length) return { ok: false, fout: `Instelling Reeleezee mist nog: ${mist.join(', ')}.` };
   const klant = f.klant_id ? db.prepare('SELECT * FROM klanten WHERE id = ?').get(f.klant_id) : null;
@@ -959,7 +959,7 @@ export async function stuurNaarReeleezeeApi(f, gebruiker) {
     if (!(rlz.rlzCache().klanten || []).length) await rlz.rlzKlantenOphalen();
     const v = rlz.rlzKlantVoorstel(klant);
     if (!v) {
-      const fout = `Klant "${klant.naam}" is nog niet gekoppeld aan een relatie in Reeleezee. Koppel hem eerst bij Facturatie → Reeleezee → Relaties koppelen.`;
+      const fout = `Klant "${klant.naam}" is nog niet gekoppeld aan een relatie in Reeleezee. Koppel hem eerst bij Beheer → Koppelingen → Reeleezee → Relaties koppelen.`;
       db.prepare('UPDATE facturen SET rlz_fout = ? WHERE id = ?').run(fout, f.id);
       return { ok: false, fout };
     }
@@ -1039,15 +1039,15 @@ function pagRlzRelaties(gebruiker, url) {
         <option value="">— niet koppelen —</option><option value="nieuw">+ Nieuw aanmaken in Reeleezee</option>${opties.replace(`value="${e(gekozen)}"`, `value="${e(gekozen)}" selected`)}
       </select></td></tr>`;
   };
-  return `<div class="pagehead"><div><h1>Relaties koppelen</h1><p>Per klant de juiste relatie in Reeleezee. Voorstellen op KvK-nummer of naam staan al klaar; controleer ze en sla op.</p></div><div class="actions"><a class="btn ghost" href="/facturatie/reeleezee">Terug</a></div></div>
-${tabs('reeleezee', gebruiker)}
+  return `<div class="pagehead"><div><h1>Relaties koppelen</h1><p>Per klant de juiste relatie in Reeleezee. Voorstellen op KvK-nummer of naam staan al klaar; controleer ze en sla op.</p></div><div class="actions"><a class="btn ghost" href="/beheer/koppelingen/reeleezee">Terug</a></div></div>
+${beheerTabs('koppelingen')}<p class="small"><a href="/beheer/koppelingen">← Alle koppelingen</a></p>
 ${flash(url)}
 <section class="card">
   <div class="card-head"><h2>${rk.length} relaties in Reeleezee</h2>
-    <form method="post" action="/facturatie/reeleezee/relaties" class="form"><input type="hidden" name="stap" value="ophalen"><button class="btn ghost sm">Opnieuw ophalen uit Reeleezee</button></form></div>
+    <form method="post" action="/beheer/koppelingen/reeleezee/relaties" class="form"><input type="hidden" name="stap" value="ophalen"><button class="btn ghost sm">Opnieuw ophalen uit Reeleezee</button></form></div>
   <div class="subtabs"><a href="?toon=open" class="${filter === 'open' ? 'active' : ''}">Nog te koppelen (${alle.filter((k) => !k.rlz_id || !perId.has(k.rlz_id)).length})</a><a href="?toon=alle" class="${filter === 'alle' ? 'active' : ''}">Alle klanten (${alle.length})</a></div>
   ${rk.length ? '' : '<div class="flash info">Nog geen relaties opgehaald. Klik op "Opnieuw ophalen uit Reeleezee".</div>'}
-  ${rijen.length ? `<form method="post" action="/facturatie/reeleezee/relaties" class="form"><input type="hidden" name="stap" value="koppel"><input type="hidden" name="toon" value="${e(filter)}">
+  ${rijen.length ? `<form method="post" action="/beheer/koppelingen/reeleezee/relaties" class="form"><input type="hidden" name="stap" value="koppel"><input type="hidden" name="toon" value="${e(filter)}">
     <div class="tabel-wrap"><table class="tabel"><thead><tr><th>Klant in de app</th><th>Stand</th><th>Relatie in Reeleezee</th></tr></thead><tbody>${rijen.map(rijHtml).join('')}</tbody></table></div>
     <p class="hint">"Nieuw aanmaken" maakt de relatie in Reeleezee met naam, adres, postcode, plaats, e-mail en KvK uit de app. Kies dat alleen als hij er echt nog niet in staat.</p>
     <div class="actions"><button class="btn primary">${icoon('check')}Koppelingen opslaan</button></div></form>` : '<p class="muted" style="padding:14px">Alle klanten zijn gekoppeld.</p>'}
@@ -1071,29 +1071,29 @@ function pagReeleezee(gebruiker, url) {
   const stap = (n, titel, klaar) => `<h2>${klaar ? icoon('check') : `<span class="stapnr">${n}</span>`} ${titel}</h2>`;
   const voorbeeld = url.searchParams.get('voorbeeld') === '1' ? appInstelling('rlz_voorbeeld') || '' : '';
   return `<div class="pagehead"><div><h1>Reeleezee-koppeling</h1><p>Facturen gaan via de API als concept-verkoopfactuur naar Reeleezee. Daar boekt de boekhouder ze definitief.</p></div></div>
-${tabs('reeleezee', gebruiker)}
+${beheerTabs('koppelingen')}<p class="small"><a href="/beheer/koppelingen">← Alle koppelingen</a></p>
 ${flash(url)}
 <div style="max-width:900px">
 <section class="card form">${stap(1, 'Inloggen', !!inlog)}
   <p class="hint">Gebruik een Reeleezee-gebruiker met API-toegang (bij voorkeur een aparte gebruiker voor deze koppeling). Het wachtwoord wordt versleuteld opgeslagen en nooit meer getoond.</p>
-  <form method="post" action="/facturatie/reeleezee" class="form" autocomplete="off"><input type="hidden" name="stap" value="inlog">
+  <form method="post" action="/beheer/koppelingen/reeleezee" class="form" autocomplete="off"><input type="hidden" name="stap" value="inlog">
     <div class="fgrid">
       <label class="f">Gebruikersnaam<input type="text" name="rlz_gebruiker" value="${e(inlog ? inlog.gebruiker : appInstelling('rlz_gebruiker') || '')}" maxlength="200" autocomplete="off" required></label>
       <label class="f">Wachtwoord<input type="password" name="rlz_wachtwoord" maxlength="200" autocomplete="new-password" placeholder="${inlog ? '•••••••• (leeg = ongewijzigd)' : ''}"${inlog ? '' : ' required'}></label>
     </div>
     <div class="actions"><button class="btn primary">${icoon('check')}Opslaan en verbinding testen</button></div>
   </form>
-  ${inlog ? `<form method="post" action="/facturatie/reeleezee" class="form" data-confirm="Koppeling met Reeleezee verwijderen? Inlog en instellingen worden gewist."><input type="hidden" name="stap" value="ontkoppel"><button class="btn ghost">Ontkoppelen</button></form>` : ''}
+  ${inlog ? `<form method="post" action="/beheer/koppelingen/reeleezee" class="form" data-confirm="Koppeling met Reeleezee verwijderen? Inlog en instellingen worden gewist."><input type="hidden" name="stap" value="ontkoppel"><button class="btn ghost">Ontkoppelen</button></form>` : ''}
 </section>
 ${inlog ? `<section class="card form">${stap(2, 'Administratie', !!admin)}
-  <form method="post" action="/facturatie/reeleezee" class="form"><input type="hidden" name="stap" value="admin">
+  <form method="post" action="/beheer/koppelingen/reeleezee" class="form"><input type="hidden" name="stap" value="admin">
     <label class="f">Administratie<select name="rlz_admin" required>${opt((cache.admins || []).map((a) => ({ id: a.id, label: a.naam })), admin)}</select></label>
     <div class="actions"><button class="btn primary">Kiezen en lijsten ophalen</button></div>
   </form>
 </section>` : ''}
 ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetrekeningen', RLZ_CODES.slice(0, 1).every((c) => btwKaart[c]))}
   <p class="hint">Koppel de btw-soorten en omzetrekeningen van de app aan die van Reeleezee. Bijgewerkt: ${cache.bijgewerkt ? datumNl(cache.bijgewerkt) : '—'}.</p>
-  <form method="post" action="/facturatie/reeleezee" class="form"><input type="hidden" name="stap" value="kaart">
+  <form method="post" action="/beheer/koppelingen/reeleezee" class="form"><input type="hidden" name="stap" value="kaart">
     <div class="fgrid">${RLZ_CODES.map((c) => `<label class="f">Btw ${e(BTW[c].label)}<select name="btw_${c}">${opt(tarLijst, btwKaart[c] || rlz.rlzTariefVoorstel(c, tarieven))}</select></label>`).join('')}</div>
     <h3>Omzetrekeningen</h3>
     ${rekeningen.length ? `<div class="fgrid">${omzet.map((g) => `<label class="f">${e(g.nummer)} ${e(g.naam)}<select name="rek_${g.id}">${opt(rekLijst, rekVoorstel(g), '— standaard —')}</select></label>`).join('')}
@@ -1103,16 +1103,16 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
     <label class="check"><input type="checkbox" name="rlz_definitief" value="1"${appInstelling('rlz_definitief') === '1' ? ' checked' : ''}> Facturen in Reeleezee direct definitief maken (de app verstuurt de factuur al naar de klant; Reeleezee mailt niets)</label>
     <div class="actions"><button class="btn primary">${icoon('check')}Opslaan</button></div>
   </form>
-  <form method="post" action="/facturatie/reeleezee" class="form"><input type="hidden" name="stap" value="verversen"><button class="btn ghost">Lijsten opnieuw ophalen uit Reeleezee</button></form>
+  <form method="post" action="/beheer/koppelingen/reeleezee" class="form"><input type="hidden" name="stap" value="verversen"><button class="btn ghost">Lijsten opnieuw ophalen uit Reeleezee</button></form>
 </section>
 <section class="card form">${stap(4, 'Relaties koppelen', rlzKlantenStand().open === 0)}
   <p class="hint">Koppel elke klant van de app aan de juiste relatie in Reeleezee. Een factuur gaat pas naar Reeleezee als de klant gekoppeld is.</p>
   <p>${(() => { const st = rlzKlantenStand(); return `<b>${st.gekoppeld}</b> gekoppeld · <b>${st.open}</b> nog niet`; })()}</p>
-  <div class="actions"><a class="btn primary" href="/facturatie/reeleezee/relaties">Relaties koppelen</a></div>
+  <div class="actions"><a class="btn primary" href="/beheer/koppelingen/reeleezee/relaties">Relaties koppelen</a></div>
 </section>
 <section class="card form"><h2>Controle</h2>
   <p class="hint">Haalt de nieuwste verkoopfacturen uit Reeleezee op (alleen lezen) en vergelijkt ze met de laatst via de app verstuurde factuur.</p>
-  <form method="post" action="/facturatie/reeleezee" class="form"><input type="hidden" name="stap" value="voorbeeld"><button class="btn ghost">Voorbeeld ophalen</button></form>
+  <form method="post" action="/beheer/koppelingen/reeleezee" class="form"><input type="hidden" name="stap" value="voorbeeld"><button class="btn ghost">Voorbeeld ophalen</button></form>
   ${voorbeeld ? `<pre class="codeblok">${e(voorbeeld)}</pre>` : ''}
   ${appInstelling('rlz_laatste') ? `<details class="uitklap licht"><summary>Laatste verzending naar Reeleezee (wat de app stuurde en wat Reeleezee terugstuurde)</summary><pre class="codeblok">${e(appInstelling('rlz_laatste'))}</pre></details>` : ''}
 </section>` : ''}
@@ -1667,8 +1667,9 @@ ${flash(url)}
 export async function behandelFacturatie(req, res, url, gebruiker, h) {
   const { pathname } = url;
   const methode = req.method;
-  if (pathname !== '/facturatie' && !pathname.startsWith('/facturatie/')) return false;
-  const toon = (titel, inhoud, status = 200) => h.stuurHtml(res, status, h.layout({ titel, actief: 'facturatie', gebruiker, inhoud }));
+  const isKoppeling = pathname === '/beheer/koppelingen/reeleezee' || pathname.startsWith('/beheer/koppelingen/reeleezee/');
+  if (pathname !== '/facturatie' && !pathname.startsWith('/facturatie/') && !isKoppeling) return false;
+  const toon = (titel, inhoud, status = 200) => h.stuurHtml(res, status, h.layout({ titel, actief: isKoppeling ? 'beheer' : 'facturatie', gebruiker, inhoud }));
   const terugNaar = (pad, { ok, fout } = {}) =>
     h.redirect(res, `${pad}${pad.includes('?') ? '&' : '?'}${ok ? `ok=${encodeURIComponent(ok)}` : ''}${fout ? `fout=${encodeURIComponent(fout)}` : ''}`);
   const geenToegang = () => toon('Geen toegang', '<div class="card"><h1>Geen toegang</h1><p class="muted">Je hebt hiervoor niet genoeg rechten.</p></div>', 403);
@@ -1863,19 +1864,19 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     }
   }
 
-  if (pathname === '/facturatie/reeleezee/relaties') {
-    if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
-    if (!rlz.rlzIngesteld()) return terugNaar('/facturatie/reeleezee', { fout: 'Stel eerst de koppeling in.' }), true;
+  if (pathname === '/beheer/koppelingen/reeleezee/relaties') {
+    if (!kan(gebruiker, 'beheer')) return geenToegang(), true;
+    if (!rlz.rlzIngesteld()) return terugNaar('/beheer/koppelingen/reeleezee', { fout: 'Stel eerst de koppeling in.' }), true;
     if (methode === 'GET') {
       if (!(rlz.rlzCache().klanten || []).length) {
         const r = await rlz.rlzKlantenOphalen();
-        if (!r.ok) return terugNaar('/facturatie/reeleezee', { fout: r.tekst }), true;
+        if (!r.ok) return terugNaar('/beheer/koppelingen/reeleezee', { fout: r.tekst }), true;
       }
       return toon('Relaties koppelen', pagRlzRelaties(gebruiker, url)), true;
     }
     if (methode === 'POST') {
       const v = await h.leesFormulier(req);
-      const hier = `/facturatie/reeleezee/relaties${v.toon === 'alle' ? '?toon=alle' : ''}`;
+      const hier = `/beheer/koppelingen/reeleezee/relaties${v.toon === 'alle' ? '?toon=alle' : ''}`;
       if (v.stap === 'ophalen') {
         const r = await rlz.rlzKlantenOphalen();
         return terugNaar(hier, r.ok ? { ok: `${r.klanten.length} relaties opgehaald.` } : { fout: r.tekst }), true;
@@ -1914,12 +1915,13 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     }
   }
 
-  if (pathname === '/facturatie/reeleezee') {
-    if (!kan(gebruiker, 'facturatie', BEHEER)) return geenToegang(), true;
+  if (pathname === '/facturatie/reeleezee' || pathname.startsWith('/facturatie/reeleezee/')) return h.redirect(res, pathname.replace('/facturatie/', '/beheer/koppelingen/')), true;
+  if (pathname === '/beheer/koppelingen/reeleezee') {
+    if (!kan(gebruiker, 'beheer')) return geenToegang(), true;
     if (methode === 'GET') return toon('Reeleezee-koppeling', pagReeleezee(gebruiker, url)), true;
     if (methode === 'POST') {
       const v = await h.leesFormulier(req);
-      const hier = '/facturatie/reeleezee';
+      const hier = '/beheer/koppelingen/reeleezee';
       if (v.stap === 'inlog') {
         const naam = String(v.rlz_gebruiker || '').trim().slice(0, 200);
         const oud = rlz.rlzInlog();
