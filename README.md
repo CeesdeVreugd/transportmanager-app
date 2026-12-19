@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 96 (96.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 97 (97.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V96.zip
-└── transportmanager-app-V96\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V97.zip
+└── transportmanager-app-V97\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Verkoopfacturen: sync met Reeleezee in twee richtingen (V97)
+- App → Reeleezee: zoals V95/V96 (na versturen, direct definitief).
+- Reeleezee → app: knop "Sync met Reeleezee" op Facturatie (en elke 30 minuten). Alle definitieve verkoopfacturen uit Reeleezee die nog niet in de app staan, komen erin met klant, regels, bedragen, status, boekstuknummer en de PDF van Reeleezee. Facturen die al in de app stonden (zelfde nummer en bedrag) worden alleen gekoppeld.
+- Facturen uit Reeleezee zijn in de app alleen in te zien (badge "uit Reeleezee" / "RLZ"); status en betaling komen uit Reeleezee.
+- Beheer → Koppelingen → Reeleezee → Voorbeeld ophalen zoekt ook waar Reeleezee PDF's en bijlagen bewaart (voor het later meesturen van de app-PDF).
 
 ## Facturatie: status en boekstuknummer uit Reeleezee (V96)
 - Per factuur: "Reeleezee: Openstaand · boekstuk RLZ-01-… · nog open € …" (Concept / Openstaand / Deels betaald / Betaald / Niet meer in Reeleezee). Boekstuknummer ook in het facturenoverzicht.

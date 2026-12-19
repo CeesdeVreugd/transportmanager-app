@@ -14,7 +14,7 @@ import { behandelAdres } from './adres.js';
 import { behandelViewers, registreerBron } from './viewers.js';
 import { rijtijdStatus } from './rijtijden.js';
 import { behandelUrenbeheer, startUurkaartPlanner, uurkaartKopHtml, uurkaartVoorDag } from './urenbeheer.js';
-import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw, adresAangevuld, rlzBetaalstatus } from './facturatie.js';
+import { behandelFacturatie, klantFactuurFormHtml, normaliseerBtw, adresAangevuld, rlzBetaalstatus, rlzFacturenOphalen } from './facturatie.js';
 import { layout, escapeHtml, APP_VERSIE } from './render.js';
 import branding from './branding.js';
 import { berekenAfstandKm, routeBerekeningActief, plaatsBijCoordinaten } from './routing.js';
@@ -4722,7 +4722,13 @@ const server = http.createServer(async (req, res) => {
 // verzoek binnen 10 min (grote back-up-uploads), lege keep-alive na 65 s.
 startSyncTimer();
 // Betaalstatus uit Reeleezee: elk half uur (alleen als de koppeling is ingesteld).
-setInterval(() => rlzBetaalstatus().catch((fout) => console.error('[Reeleezee-betaalstatus]', fout)), 30 * 60e3).unref();
+setInterval(
+  () =>
+    rlzFacturenOphalen({ max: 50 })
+      .then(() => rlzBetaalstatus())
+      .catch((fout) => console.error('[Reeleezee-facturen]', fout)),
+  30 * 60e3
+).unref();
 server.headersTimeout = 20_000;
 server.requestTimeout = 10 * 60_000;
 server.keepAliveTimeout = 65_000;

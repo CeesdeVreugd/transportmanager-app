@@ -973,6 +973,8 @@ voegKolomToeIndienNodig('facturen', 'rlz_boekstuk', 'TEXT');
 voegKolomToeIndienNodig('facturen', 'rlz_rlzstatus', 'INTEGER');
 voegKolomToeIndienNodig('facturen', 'rlz_open', 'REAL');
 voegKolomToeIndienNodig('facturen', 'rlz_gecontroleerd', 'TEXT');
+// V97: facturen die uit Reeleezee zijn opgehaald (alleen inzien in de app).
+voegKolomToeIndienNodig('facturen', 'herkomst', "TEXT NOT NULL DEFAULT 'app'");
 voegKolomToeIndienNodig('klanten', 'rlz_sync', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'gearchiveerd', 'INTEGER NOT NULL DEFAULT 0');
 // V89: relatiesoorten zijn klant en leverancier. "Transporteur" (opdrachtgever waarvoor we rijden) = klant.

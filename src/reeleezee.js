@@ -65,7 +65,7 @@ function foutTekst(status, data, tekst) {
 }
 
 // Eén aanroep naar Reeleezee, netjes in de rij.
-export function rlzVraag(methode, pad, body, inlog = rlzInlog()) {
+export function rlzVraag(methode, pad, body, inlog = rlzInlog(), opties = {}) {
   const schrijf = methode !== 'GET';
   const uitvoeren = async () => {
     if (!inlog) return { ok: false, status: 0, tekst: 'Reeleezee-koppeling is niet ingesteld (Facturatie → Instellingen).' };
@@ -81,7 +81,7 @@ export function rlzVraag(methode, pad, body, inlog = rlzInlog()) {
         method: methode,
         headers: {
           Authorization: `Basic ${Buffer.from(`${inlog.gebruiker}:${inlog.wachtwoord}`).toString('base64')}`,
-          Accept: 'application/json',
+          Accept: opties.accept || 'application/json',
           'Content-Type': 'application/json; charset=utf-8',
           'Accept-Language': 'nl-NL',
         },
@@ -94,6 +94,10 @@ export function rlzVraag(methode, pad, body, inlog = rlzInlog()) {
       return { ok: false, status: 0, tekst: `Reeleezee niet bereikbaar: ${fout.message}` };
     }
     laatsteAanroep = Date.now();
+    if (opties.binair && antwoord.ok) {
+      const buf = Buffer.from(await antwoord.arrayBuffer().catch(() => new ArrayBuffer(0)));
+      return { ok: true, status: antwoord.status, buf, type: antwoord.headers.get('content-type') || '' };
+    }
     const tekst = await antwoord.text().catch(() => '');
     let data = null;
     try {
@@ -319,4 +323,9 @@ export async function rlzFactuur({ id, klantId, datum, vervaldatum, nummer, refe
 export async function rlzKlantBijwerken(id, velden, soort = 'klant') {
   const a = encodeURIComponent(rlzAdmin());
   return rlzVraag('PUT', `/${a}/${RLZ_PAD[soort]}/${encodeURIComponent(id)}`, { id, ...velden });
+}
+
+/** Bestand (bijv. PDF) ophalen; geeft { ok, buf, type } of { ok: false }. */
+export function rlzBestand(pad, accept = 'application/pdf') {
+  return rlzVraag('GET', pad, undefined, rlzInlog(), { binair: true, accept });
 }
