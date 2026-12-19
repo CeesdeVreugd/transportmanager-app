@@ -20,7 +20,7 @@ export const VELDEN = [
   ['kvk', 'KvK-nummer'],
   ['email', 'Factuur-e-mail (alleen van Reeleezee naar de app)'],
 ];
-const LABEL = Object.fromEntries(VELDEN);
+const LABEL = { ...Object.fromEntries(VELDEN), zoeknaam: '"Sorteer alfabetisch op" = naam' };
 
 const eersteMail = (x) => String(x || '').split(/[;,\s]+/).find((m) => m.includes('@')) || '';
 // Adres in één regel ("Straat 1, 1234 AB Plaats") eerst splitsen.
@@ -29,6 +29,7 @@ function appWaarden(k) {
   const a = gesplitst(k);
   return {
     naam: String(k.naam || '').trim(),
+    zoeknaam: String(k.naam || '').trim(),
     adres: String(a.adres || '').trim(),
     postcode: String(a.postcode || '').trim(),
     plaats: String(a.plaats || '').trim(),
@@ -37,10 +38,11 @@ function appWaarden(k) {
   };
 }
 function rlzWaarden(c) {
-  return { naam: c.naam || '', adres: c.adres || '', postcode: c.postcode || '', plaats: c.plaats || '', kvk: c.kvk || '', email: c.email || '' };
+  return { naam: c.naam || '', zoeknaam: c.zoeknaam || '', adres: c.adres || '', postcode: c.postcode || '', plaats: c.plaats || '', kvk: c.kvk || '', email: c.email || '' };
 }
 // Vergelijkbaar maken: hoofdletters, spaties en leestekens tellen niet mee.
 function norm(veld, w) {
+  if (veld === 'zoeknaam') return String(w || '').trim();
   const t = String(w || '').trim().toLowerCase();
   if (veld === 'postcode' || veld === 'kvk' || veld === 'adres') return t.replace(/[\s.,-]+/g, '');
   if (veld === 'naam') return t.replace(/\s+/g, ' ').replace(/\.$/, '');
@@ -102,9 +104,17 @@ export async function maakPlan() {
       }
     };
 
+    // "Sorteer alfabetisch op" (SearchName) in Reeleezee gelijk aan de naam, zodra de naam aan beide kanten klopt.
+    const zoeknaamGelijk = (k, c) => {
+      const naamOpen = [...plan.naarApp, ...plan.conflicten].some((x) => x.klantId === k.id && x.veld === 'naam');
+      const doel = naamOpen ? null : String(k.naam || '').trim();
+      if (doel && String(c.zoeknaam || '').trim() !== doel)
+        plan.naarRlz.push({ soort, klantId: k.id, rlzId: c.id, naam: k.naam, veld: 'zoeknaam', app: doel, rlz: c.zoeknaam || '' });
+    };
     for (const k of app) {
       if (k.rlz_id && perId.has(k.rlz_id)) {
         vergelijk(k, perId.get(k.rlz_id), leesSnap(k));
+        zoeknaamGelijk(k, perId.get(k.rlz_id));
         continue;
       }
       if (k.rlz_id) plan.verdwenen.push({ soort, klantId: k.id, naam: k.naam });
@@ -114,6 +124,7 @@ export async function maakPlan() {
         gebruikt.add(v.id);
         plan.koppelen.push({ soort, klantId: k.id, rlzId: v.id, naam: k.naam, rlzNaam: perId.get(v.id).naam, op: v.op });
         vergelijk(k, perId.get(v.id), null);
+        zoeknaamGelijk(k, perId.get(v.id));
       } else {
         plan.nieuwInRlz.push({ soort, klantId: k.id, naam: k.naam });
       }
@@ -145,6 +156,7 @@ function rlzVeldenVoor(waarden, velden) {
   for (const veld of velden) {
     const w = String(waarden[veld] || '').trim();
     if (veld === 'naam' && w) uit.Name = w.slice(0, 200);
+    if (veld === 'zoeknaam' && w) uit.SearchName = w.slice(0, 200);
     if (veld === 'adres') {
       const { straat, nummer } = straatEnNummer(w);
       uit.Street = straat.slice(0, 100);
@@ -199,6 +211,7 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
       const k = db.prepare('SELECT * FROM klanten WHERE id = ?').get(p.klantId);
       const velden = rlzVeldenVoor(appWaarden(k), [...p.velden]);
       if (!velden.Name) velden.Name = String(k.naam).slice(0, 200);
+      velden.SearchName = String(k.naam).slice(0, 200);
       const r = await rlz.rlzKlantBijwerken(rlzId, velden, p.soort);
       if (!r.ok) {
         fouten.push(`${p.naam}: ${r.tekst}`);

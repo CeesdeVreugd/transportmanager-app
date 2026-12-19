@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 89 (89.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 90 (90.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V89.zip
-└── transportmanager-app-V89\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V90.zip
+└── transportmanager-app-V90\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,9 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Relaties-sync: "Sorteer alfabetisch op" = naam (V90)
+- De sync zet in Reeleezee het veld "Sorteer alfabetisch op" (SearchName) gelijk aan de naam, ook bij nieuw aangemaakte relaties en bij elke naamswijziging.
 
 ## Relaties: klanten en leveranciers (V89)
 - Menu en pagina heten "Relaties", met tabbladen Alle / Klanten / Leveranciers en totalen onderaan.

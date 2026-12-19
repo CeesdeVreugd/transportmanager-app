@@ -220,6 +220,7 @@ export async function rlzKlantenOphalen(soort = 'klant') {
     .map((c) => ({
       id: c.id,
       naam: c.Name || c.SearchName || '',
+      zoeknaam: c.SearchName || '',
       nr: c.IdentifierNumber ?? '',
       kvk: c.ChamberOfCommerceNumber || '',
       plaats: c.City || '',
@@ -258,7 +259,7 @@ export async function rlzKlantAanmaken(klant, { straat = '', nummer = '' } = {},
   const naam = String(klant.naam || '').trim();
   if (!naam) return { fout: 'De klant heeft geen naam.' };
   const id = randomUUID();
-  const body = { id, Name: naam.slice(0, 200) };
+  const body = { id, Name: naam.slice(0, 200), SearchName: naam.slice(0, 200) };
   if (straat) body.Street = straat.slice(0, 100);
   if (nummer) body.StreetNumber = nummer.slice(0, 20);
   if (klant.postcode) body.PostalCode = String(klant.postcode).slice(0, 20);
@@ -269,7 +270,7 @@ export async function rlzKlantAanmaken(klant, { straat = '', nummer = '' } = {},
   const r = await rlzVraag('PUT', `/${a}/${RLZ_PAD[soort]}/${id}`, body);
   if (!r.ok) return { fout: r.tekst };
   const lijst = rlzCache()[CACHE_SLEUTEL[soort]] || [];
-  lijst.push({ id, naam, nr: '', kvk: body.ChamberOfCommerceNumber || '', plaats: body.City || '', postcode: body.PostalCode || '', adres: [straat, nummer].filter(Boolean).join(' '), email: body.EMail || '' });
+  lijst.push({ id, naam, zoeknaam: naam, nr: '', kvk: body.ChamberOfCommerceNumber || '', plaats: body.City || '', postcode: body.PostalCode || '', adres: [straat, nummer].filter(Boolean).join(' '), email: body.EMail || '' });
   zetCache({ [CACHE_SLEUTEL[soort]]: lijst.sort((x, y) => x.naam.localeCompare(y.naam, 'nl')) });
   return { id };
 }
