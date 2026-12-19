@@ -4,7 +4,7 @@
 // sync (klanten.rlz_sync). Alleen in de app gewijzigd → naar Reeleezee; alleen
 // in Reeleezee gewijzigd → naar de app; aan beide kanten anders gewijzigd →
 // conflict (de gebruiker kiest). Nieuwe relaties komen aan de andere kant erbij
-// (transporteurs niet naar Reeleezee). Verwijderen gaat nooit mee.
+// (klanten ↔ Customers, leveranciers ↔ Vendors). Verwijderen gaat nooit mee.
 import db, { nieuweId, appInstelling, zetAppInstelling } from './db.js';
 import { escapeHtml as e, icoon } from './render.js';
 import { kan, BEWERKEN } from './rechten.js';
@@ -55,59 +55,72 @@ function leesSnap(k) {
 }
 
 /** Bepaalt wat er moet gebeuren. Haalt de klanten vers uit Reeleezee. */
+const SOORTEN = ['klant', 'leverancier'];
+const soortVan = (k) => (k.type === 'leverancier' ? 'leverancier' : 'klant');
+const CACHE = { klant: 'klanten', leverancier: 'leveranciers' };
+
 export async function maakPlan() {
-  const op = await rlz.rlzKlantenOphalen();
-  if (!op.ok) return { ok: false, fout: op.tekst };
-  const rk = op.klanten;
-  const perId = new Map(rk.map((c) => [c.id, c]));
-  const app = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
-  const gebruikt = new Set(app.filter((k) => k.rlz_id && perId.has(k.rlz_id)).map((k) => k.rlz_id));
-  const plan = { koppelen: [], naarApp: [], naarRlz: [], conflicten: [], nieuwInRlz: [], nieuwInApp: [], verdwenen: [], nietSchrijfbaar: [], alleenApp: [] };
-
-  const vergelijk = (k, c, snap) => {
-    const a = appWaarden(k);
-    const r = rlzWaarden(c);
-    for (const [veld] of VELDEN) {
-      const na = norm(veld, a[veld]);
-      const nr = norm(veld, r[veld]);
-      if (na === nr) continue;
-      const s = snap && veld in snap ? snap[veld] : undefined;
-      const item = { klantId: k.id, rlzId: c.id, naam: k.naam, veld, app: a[veld], rlz: r[veld] };
-      // E-mail staat in Reeleezee bij een contactpersoon en is via de API niet te schrijven:
-      // alleen van Reeleezee naar de app.
-      if (veld === 'email') {
-        if (!nr) continue;
-        if (!na || (s !== undefined && na === s)) plan.naarApp.push(item);
-        else plan.alleenApp.push(item);
-        continue;
-      }
-      // Een leeg veld wist nooit iets aan de andere kant: de lege kant wordt gevuld.
-      if (!na) plan.naarApp.push(item);
-      else if (!nr && appInstelling(`rlz_veld_niet_schrijfbaar_${veld}`) === '1') plan.nietSchrijfbaar.push(item);
-      else if (!nr) plan.naarRlz.push(item);
-      else if (s !== undefined && na === s) plan.naarApp.push(item);
-      else if (s !== undefined && nr === s) plan.naarRlz.push(item);
-      else plan.conflicten.push(item);
-    }
-  };
-
-  for (const k of app) {
-    if (k.rlz_id && perId.has(k.rlz_id)) {
-      vergelijk(k, perId.get(k.rlz_id), leesSnap(k));
+  const plan = { koppelen: [], naarApp: [], naarRlz: [], conflicten: [], nieuwInRlz: [], nieuwInApp: [], verdwenen: [], nietSchrijfbaar: [], alleenApp: [], soortFout: {} };
+  const alleApp = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+  let eenGelukt = false;
+  for (const soort of SOORTEN) {
+    const op = await rlz.rlzKlantenOphalen(soort);
+    if (!op.ok) {
+      plan.soortFout[soort] = op.tekst;
       continue;
     }
-    if (k.rlz_id) plan.verdwenen.push({ klantId: k.id, naam: k.naam });
-    const vrij = rk.filter((c) => !gebruikt.has(c.id));
-    const v = rlz.rlzKlantVoorstel(k, vrij);
-    if (v) {
-      gebruikt.add(v.id);
-      plan.koppelen.push({ klantId: k.id, rlzId: v.id, naam: k.naam, rlzNaam: perId.get(v.id).naam, op: v.op });
-      vergelijk(k, perId.get(v.id), null);
-    } else if (k.type !== 'transporteur') {
-      plan.nieuwInRlz.push({ klantId: k.id, naam: k.naam });
+    eenGelukt = true;
+    const rk = op.klanten;
+    const perId = new Map(rk.map((c) => [c.id, c]));
+    const app = alleApp.filter((k) => soortVan(k) === soort);
+    const gebruikt = new Set(app.filter((k) => k.rlz_id && perId.has(k.rlz_id)).map((k) => k.rlz_id));
+
+    const vergelijk = (k, c, snap) => {
+      const a = appWaarden(k);
+      const r = rlzWaarden(c);
+      for (const [veld] of VELDEN) {
+        const na = norm(veld, a[veld]);
+        const nr = norm(veld, r[veld]);
+        if (na === nr) continue;
+        const s = snap && veld in snap ? snap[veld] : undefined;
+        const item = { soort, klantId: k.id, rlzId: c.id, naam: k.naam, veld, app: a[veld], rlz: r[veld] };
+        // E-mail staat in Reeleezee bij een contactpersoon en is via de API niet te schrijven:
+        // alleen van Reeleezee naar de app.
+        if (veld === 'email') {
+          if (!nr) continue;
+          if (!na || (s !== undefined && na === s)) plan.naarApp.push(item);
+          else plan.alleenApp.push(item);
+          continue;
+        }
+        // Een leeg veld wist nooit iets aan de andere kant: de lege kant wordt gevuld.
+        if (!na) plan.naarApp.push(item);
+        else if (!nr && appInstelling(`rlz_veld_niet_schrijfbaar_${veld}`) === '1') plan.nietSchrijfbaar.push(item);
+        else if (!nr) plan.naarRlz.push(item);
+        else if (s !== undefined && na === s) plan.naarApp.push(item);
+        else if (s !== undefined && nr === s) plan.naarRlz.push(item);
+        else plan.conflicten.push(item);
+      }
+    };
+
+    for (const k of app) {
+      if (k.rlz_id && perId.has(k.rlz_id)) {
+        vergelijk(k, perId.get(k.rlz_id), leesSnap(k));
+        continue;
+      }
+      if (k.rlz_id) plan.verdwenen.push({ soort, klantId: k.id, naam: k.naam });
+      const vrij = rk.filter((c) => !gebruikt.has(c.id));
+      const v = rlz.rlzKlantVoorstel(k, vrij);
+      if (v) {
+        gebruikt.add(v.id);
+        plan.koppelen.push({ soort, klantId: k.id, rlzId: v.id, naam: k.naam, rlzNaam: perId.get(v.id).naam, op: v.op });
+        vergelijk(k, perId.get(v.id), null);
+      } else {
+        plan.nieuwInRlz.push({ soort, klantId: k.id, naam: k.naam });
+      }
     }
+    for (const c of rk) if (!gebruikt.has(c.id)) plan.nieuwInApp.push({ soort, rlzId: c.id, naam: c.naam, plaats: c.plaats });
   }
-  for (const c of rk) if (!gebruikt.has(c.id)) plan.nieuwInApp.push({ rlzId: c.id, naam: c.naam, plaats: c.plaats });
+  if (!eenGelukt) return { ok: false, fout: Object.values(plan.soortFout)[0] || 'Reeleezee niet bereikbaar.' };
   plan.ok = true;
   plan.aantal = plan.koppelen.length + plan.naarApp.length + plan.naarRlz.length + plan.nieuwInRlz.length + plan.nieuwInApp.length;
   return plan;
@@ -177,7 +190,7 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
     // Naar Reeleezee: per relatie één aanroep met alle gewijzigde velden.
     const perRelatie = new Map();
     for (const x of naarRlz) {
-      if (!perRelatie.has(x.rlzId)) perRelatie.set(x.rlzId, { klantId: x.klantId, naam: x.naam, velden: new Set() });
+      if (!perRelatie.has(x.rlzId)) perRelatie.set(x.rlzId, { soort: x.soort, klantId: x.klantId, naam: x.naam, velden: new Set() });
       perRelatie.get(x.rlzId).velden.add(x.veld);
     }
     const mislukt = new Set();
@@ -186,7 +199,7 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
       const k = db.prepare('SELECT * FROM klanten WHERE id = ?').get(p.klantId);
       const velden = rlzVeldenVoor(appWaarden(k), [...p.velden]);
       if (!velden.Name) velden.Name = String(k.naam).slice(0, 200);
-      const r = await rlz.rlzKlantBijwerken(rlzId, velden);
+      const r = await rlz.rlzKlantBijwerken(rlzId, velden, p.soort);
       if (!r.ok) {
         fouten.push(`${p.naam}: ${r.tekst}`);
         mislukt.add(p.klantId);
@@ -196,7 +209,7 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
       if (fouten.length >= 2) break;
       const k = db.prepare('SELECT * FROM klanten WHERE id = ? AND rlz_id IS NULL').get(x.klantId);
       if (!k) continue;
-      const r = await rlz.rlzKlantAanmaken(k, straatEnNummer(k.adres));
+      const r = await rlz.rlzKlantAanmaken(k, straatEnNummer(gesplitst(k).adres), x.soort);
       if (r.fout) {
         fouten.push(`${k.naam}: ${r.fout}`);
         continue;
@@ -204,24 +217,30 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
       db.prepare('UPDATE klanten SET rlz_id = ? WHERE id = ?').run(r.id, k.id);
       telling.nieuwInRlz++;
     }
-    const cache = rlz.rlzCache().klanten || [];
-    const perId = new Map(cache.map((c) => [c.id, c]));
+    const cacheNu = rlz.rlzCache();
+    const perId = new Map(SOORTEN.flatMap((so) => (cacheNu[CACHE[so]] || []).map((c) => [c.id, c])));
     for (const x of plan.nieuwInApp) {
       if (db.prepare('SELECT 1 FROM klanten WHERE rlz_id = ?').get(x.rlzId)) continue;
       const c = perId.get(x.rlzId);
       if (!c || !c.naam) continue;
       db.prepare(
         `INSERT INTO klanten (id, naam, type, adres, postcode, plaats, kvk_nummer, email, factuur_email, rlz_id)
-         VALUES (?, ?, 'klant', ?, ?, ?, ?, ?, ?, ?)`
-      ).run(nieuweId(), c.naam, c.adres || null, c.postcode || null, c.plaats || null, c.kvk || null, c.email || null, c.email || null, c.id);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(nieuweId(), c.naam, x.soort, c.adres || null, c.postcode || null, c.plaats || null, c.kvk || null, c.email || null, c.email || null, c.id);
       telling.nieuwInApp++;
     }
     const nietOvergenomen = new Set();
     if (perRelatie.size) {
       // Controle: heeft Reeleezee de wijzigingen echt overgenomen?
-      const na = await rlz.rlzKlantenOphalen().catch(() => ({ ok: false }));
-      if (na.ok) {
-        const perId2 = new Map(na.klanten.map((c) => [c.id, c]));
+      const soortenGewijzigd = [...new Set([...perRelatie.values()].map((p) => p.soort))];
+      const perId2 = new Map();
+      let naOk = true;
+      for (const so of soortenGewijzigd) {
+        const na = await rlz.rlzKlantenOphalen(so).catch(() => ({ ok: false }));
+        if (!na.ok) naOk = false;
+        else na.klanten.forEach((c) => perId2.set(c.id, c));
+      }
+      if (naOk) {
         for (const [rlzId, p] of perRelatie) {
           if (mislukt.has(p.klantId) || !perId2.has(rlzId)) continue;
           const k = db.prepare('SELECT * FROM klanten WHERE id = ?').get(p.klantId);
@@ -239,7 +258,8 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
     }
     // Nieuwe stand vastleggen per gekoppelde relatie (open conflicten en mislukte velden niet).
     const nogOpen = new Set(open.map((c) => `${c.klantId}|${c.veld}`));
-    const nuCache = new Map((rlz.rlzCache().klanten || []).map((c) => [c.id, c]));
+    const cacheNa = rlz.rlzCache();
+    const nuCache = new Map(SOORTEN.flatMap((so) => (cacheNa[CACHE[so]] || []).map((c) => [c.id, c])));
     for (const k of db.prepare('SELECT * FROM klanten WHERE rlz_id IS NOT NULL').all()) {
       if (!nuCache.has(k.rlz_id)) continue;
       const oud = leesSnap(k) || {};
@@ -301,7 +321,8 @@ const datumTijd = (iso) => new Date(iso).toLocaleString('nl-NL', { timeZone: 'Eu
 function planHtml(plan, magBewerken) {
   const lijst = (titel, items, tekst) =>
     items.length ? `<h3>${titel} (${items.length})</h3><ul class="synclijst">${items.slice(0, 200).map((x) => `<li>${tekst(x)}</li>`).join('')}${items.length > 200 ? `<li class="muted">… en ${items.length - 200} meer</li>` : ''}</ul>` : '';
-  const wijz = (x, richting) => `<b>${e(x.naam)}</b> – ${e(LABEL[x.veld])}: <span class="muted">${e((richting === 'app' ? x.app : x.rlz) || '(leeg)')}</span> → ${e((richting === 'app' ? x.rlz : x.app) || '(leeg)')}`;
+  const tag = (x) => (x.soort === 'leverancier' ? ' <span class="badge">leverancier</span>' : '');
+  const wijz = (x, richting) => `<b>${e(x.naam)}</b>${tag(x)} – ${e(LABEL[x.veld])}: <span class="muted">${e((richting === 'app' ? x.app : x.rlz) || '(leeg)')}</span> → ${e((richting === 'app' ? x.rlz : x.app) || '(leeg)')}`;
   const conflicten = plan.conflicten.length
     ? `<h3>Verschillen: kies welke klopt (${plan.conflicten.length})</h3>
 <div class="tabel-wrap"><table class="tabel"><thead><tr><th>Relatie</th><th>Veld</th><th>In de app</th><th>In Reeleezee</th></tr></thead><tbody>${plan.conflicten
@@ -316,11 +337,11 @@ function planHtml(plan, magBewerken) {
   const leeg = !plan.aantal && !plan.conflicten.length;
   return `<form method="post" action="/planner/klanten/reeleezee" class="form"><input type="hidden" name="stap" value="uitvoeren">
 ${leeg ? '<div class="flash ok">De app en Reeleezee zijn gelijk. Er hoeft niets te gebeuren.</div>' : ''}
-${lijst('Koppelen (zelfde relatie gevonden)', plan.koppelen, (x) => `<b>${e(x.naam)}</b> ↔ ${e(x.rlzNaam)} <span class="muted">(op ${e(x.op)})</span>`)}
+${lijst('Koppelen (zelfde relatie gevonden)', plan.koppelen, (x) => `<b>${e(x.naam)}</b>${tag(x)} ↔ ${e(x.rlzNaam)} <span class="muted">(op ${e(x.op)})</span>`)}
 ${lijst('Van Reeleezee naar de app', plan.naarApp, (x) => wijz(x, 'app'))}
 ${lijst('Van de app naar Reeleezee', plan.naarRlz, (x) => wijz(x, 'rlz'))}
-${lijst('Nieuw in Reeleezee aanmaken', plan.nieuwInRlz, (x) => `<b>${e(x.naam)}</b>`)}
-${lijst('Nieuw in de app aanmaken', plan.nieuwInApp, (x) => `<b>${e(x.naam)}</b>${x.plaats ? ` <span class="muted">${e(x.plaats)}</span>` : ''}`)}
+${lijst('Nieuw in Reeleezee aanmaken', plan.nieuwInRlz, (x) => `<b>${e(x.naam)}</b>${tag(x)}`)}
+${lijst('Nieuw in de app aanmaken', plan.nieuwInApp, (x) => `<b>${e(x.naam)}</b>${tag(x)}${x.plaats ? ` <span class="muted">${e(x.plaats)}</span>` : ''}`)}
 ${lijst('E-mail verschilt (de app houdt zijn eigen adres; e-mail gaat niet naar Reeleezee)', plan.alleenApp, (x) => `<b>${e(x.naam)}</b>: app ${e(x.app)} · Reeleezee ${e(x.rlz)}`)}
 ${lijst('Nog niet mogelijk: Reeleezee neemt dit veld via de koppeling (nog) niet over', plan.nietSchrijfbaar, (x) => `<b>${e(x.naam)}</b> – ${e(LABEL[x.veld])}: ${e(x.app)}`)}
 ${lijst('Gekoppeld, maar niet meer in Reeleezee (gearchiveerd of verwijderd) – blijft ongemoeid', plan.verdwenen, (x) => e(x.naam))}
@@ -355,18 +376,22 @@ export async function behandelRlzSync(req, res, url, gebruiker, h) {
   }
 
   const plan = await maakPlan();
-  const rk = rlz.rlzCache().klanten || [];
-  const rkIds = new Set(rk.map((c) => c.id));
+  const cache = rlz.rlzCache();
   const app = db.prepare('SELECT type, rlz_id FROM klanten').all();
-  const appKlanten = app.filter((k) => k.type !== 'transporteur');
-  const gekoppeld = app.filter((k) => k.rlz_id && rkIds.has(k.rlz_id)).length;
+  const rij = (soort, label) => {
+    const rk = cache[CACHE[soort]] || [];
+    const ids = new Set(rk.map((c) => c.id));
+    const inApp = app.filter((k) => soortVan(k) === soort);
+    const gek = inApp.filter((k) => k.rlz_id && ids.has(k.rlz_id)).length;
+    const fout = plan.soortFout && plan.soortFout[soort];
+    return `<tr><td><b>${label}</b></td><td class="num">${inApp.length}</td><td class="num">${fout ? '–' : rk.length}</td><td class="num">${fout ? '–' : gek}</td>
+<td class="muted small">${fout ? `Reeleezee: ${e(fout)}` : `${inApp.length - gek} in de app nog zonder Reeleezee · ${rk.length - gek} in Reeleezee nog niet in de app`}</td></tr>`;
+  };
   const totalen = `<section class="card"><h2>Totalen</h2>
-<div class="tabel-wrap"><table class="tabel"><tbody>
-<tr><td>Relaties in de app</td><td class="num"><b>${app.length}</b></td><td class="muted small">${appKlanten.length} klanten · ${app.length - appKlanten.length} transporteurs</td></tr>
-<tr><td>Relaties in Reeleezee (klanten, niet gearchiveerd)</td><td class="num"><b>${rk.length}</b></td><td></td></tr>
-<tr><td>Gekoppeld</td><td class="num"><b>${gekoppeld}</b></td><td class="muted small">${appKlanten.length - app.filter((k) => k.type !== 'transporteur' && k.rlz_id && rkIds.has(k.rlz_id)).length} klant(en) in de app nog zonder Reeleezee-relatie · ${rk.length - gekoppeld} Reeleezee-relatie(s) nog zonder klant in de app</td></tr>
-</tbody></table></div>
-<p class="hint">Na een volledige sync is "Relaties in Reeleezee" gelijk aan "Gekoppeld", en hebben alle klanten in de app een Reeleezee-relatie. Transporteurs gaan niet naar Reeleezee.</p></section>`;
+<div class="tabel-wrap"><table class="tabel"><thead><tr><th></th><th class="num">In de app</th><th class="num">In Reeleezee</th><th class="num">Gekoppeld</th><th></th></tr></thead><tbody>
+${rij('klant', 'Klanten')}${rij('leverancier', 'Leveranciers')}
+</tbody><tfoot><tr><td><b>Totaal relaties</b></td><td class="num"><b>${app.length}</b></td><td class="num"><b>${(cache.klanten || []).length + (cache.leveranciers || []).length}</b></td><td></td><td></td></tr></tfoot></table></div>
+<p class="hint">Na een volledige sync zijn de drie getallen per regel gelijk. Gearchiveerde relaties in Reeleezee tellen niet mee.</p></section>`;
   const l = laatste();
   const t = l && l.telling ? l.telling : {};
   const uitslag = l

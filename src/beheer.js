@@ -476,7 +476,7 @@ function pagZoeken(gebruiker, q) {
       const klanten = db
         .prepare(`SELECT * FROM klanten WHERE lower(naam) LIKE ? OR lower(IFNULL(adres,'')) LIKE ? OR lower(IFNULL(email,'')) LIKE ? ORDER BY naam LIMIT 25`)
         .all(term, term, term);
-      groepen.push(['Klanten', 'klanten', klanten.map((k) => [`/planner/klanten/${k.id}`, k.naam, [k.adres, k.telefoon, k.email].filter(Boolean).join(' · ')])]);
+      groepen.push(['Relaties', 'klanten', klanten.map((k) => [`/planner/klanten/${k.id}`, k.naam, [k.adres, k.telefoon, k.email].filter(Boolean).join(' · ')])]);
     }
     if (kan(gebruiker, 'wagenpark')) {
       const voertuigen = db

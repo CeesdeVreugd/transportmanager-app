@@ -51,7 +51,7 @@ export function icoon(naam) {
   return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONEN[naam] || ''}</svg>`;
 }
 
-export const APP_VERSIE = '88.0.0';
+export const APP_VERSIE = '89.0.0';
 
 function kanModule(gebruiker, module) {
   return !!gebruiker && ((gebruiker.rechten || {})[module] || 0) >= 1;
@@ -81,7 +81,7 @@ function menuGroepen(gebruiker) {
       ['/planner/voertuigen', 'Voertuigen', 'truck', 'voertuigen', 'wagenpark'],
     ]],
     ['Relaties', [
-      ['/planner/klanten', 'Klanten', 'klanten', 'klanten', 'relaties'],
+      ['/planner/klanten', 'Relaties', 'klanten', 'klanten', 'relaties'],
       ['/planner/tarieven', 'Tarieven', 'tag', 'tarieven', 'relaties'],
     ]],
     ['Systeem', [['/beheer/gebruikers', 'Beheer', 'beheer', 'beheer', 'beheer']]],
@@ -118,7 +118,7 @@ function onderbalkHtml(gebruiker, actief) {
     ['/rit', 'Ritten', 'truck', ['ritten-overzicht'], 'ritbeheer'],
     ['/facturatie', 'Facturatie', 'euro', ['facturatie', 'vrijgeven'], 'facturatie'],
     ['/planner/voertuigen', 'Wagenpark', 'truck', ['voertuigen'], 'wagenpark'],
-    ['/planner/klanten', 'Klanten', 'klanten', ['klanten', 'tarieven'], 'relaties'],
+    ['/planner/klanten', 'Relaties', 'klanten', ['klanten', 'tarieven'], 'relaties'],
   ].filter((o) => kanModule(gebruiker, o[4]));
   const mijnwerk = kanModule(gebruiker, 'mijnwerk');
   const snel = opties.slice(0, 3);

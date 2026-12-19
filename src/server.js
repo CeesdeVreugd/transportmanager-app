@@ -2543,7 +2543,7 @@ const server = http.createServer(async (req, res) => {
       // De al toegewezen chauffeur (en voertuig) blijven altijd kiesbaar, ook als die
       // persoon geen chauffeursrol (meer) heeft — anders gaat de koppeling bij opslaan verloren.
       const laadFormulierData = (rit = null) => ({
-        klanten: db.prepare('SELECT * FROM klanten ORDER BY naam').all(),
+        klanten: db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all(),
         voertuigen: db.prepare('SELECT * FROM voertuigen WHERE actief = 1 OR id = ? ORDER BY kenteken').all(rit?.voertuig_id || ''),
         chauffeurs: db
           .prepare("SELECT * FROM gebruikers WHERE (rol = 'chauffeur' AND actief = 1 AND verwijderd = 0) OR id = ? ORDER BY naam")
@@ -2988,7 +2988,8 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname === '/planner/klanten' && methode === 'GET') {
         const klanten = haalKlantenMetTariefAantal();
-        return stuurHtml(res, 200, layout({ titel: 'Klanten', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten }) }));
+        const soort = ['klant', 'leverancier'].includes(url.searchParams.get('soort')) ? url.searchParams.get('soort') : '';
+        return stuurHtml(res, 200, layout({ titel: 'Relaties', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, soort }) }));
       }
 
       // Snel een klant aanmaken vanuit het zoekveld bij "Klant / Opdrachtgever"
@@ -3025,7 +3026,7 @@ const server = http.createServer(async (req, res) => {
         ).run(
           id,
           naam,
-          v.type === 'transporteur' ? 'transporteur' : 'klant',
+          v.type === 'leverancier' ? 'leverancier' : 'klant',
           t(v.adres, 300),
           t(v.postcode, 12),
           t(v.plaats, 80),
@@ -3048,7 +3049,7 @@ const server = http.createServer(async (req, res) => {
         const v = await leesFormulier(req);
         const klanten = haalKlantenMetTariefAantal();
         if (!v.naam) {
-          return stuurHtml(res, 400, layout({ titel: 'Klanten', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, fout: 'Naam is verplicht.' }) }));
+          return stuurHtml(res, 400, layout({ titel: 'Relaties', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, fout: 'Naam is verplicht.' }) }));
         }
         db.prepare('INSERT INTO klanten (id, naam, adres, telefoon, email, type) VALUES (?, ?, ?, ?, ?, ?)').run(
           nieuweId(),
@@ -3056,7 +3057,7 @@ const server = http.createServer(async (req, res) => {
           v.adres || null,
           v.telefoon || null,
           v.email || null,
-          v.type === 'transporteur' ? 'transporteur' : 'klant'
+          v.type === 'leverancier' ? 'leverancier' : 'klant'
         );
         syncBinnenkort();
         return redirect(res, '/planner/klanten');
@@ -3066,7 +3067,7 @@ const server = http.createServer(async (req, res) => {
       if (klantVerwijderMatch && methode === 'POST') {
         if (db.prepare('SELECT 1 FROM facturen WHERE klant_id = ? LIMIT 1').get(klantVerwijderMatch[1])) {
           const klanten = haalKlantenMetTariefAantal();
-          return stuurHtml(res, 400, layout({ titel: 'Klanten', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, fout: 'Deze klant heeft facturen en kan daarom niet worden verwijderd.' }) }));
+          return stuurHtml(res, 400, layout({ titel: 'Relaties', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, fout: 'Deze klant heeft facturen en kan daarom niet worden verwijderd.' }) }));
         }
         db.prepare('DELETE FROM klanten WHERE id = ?').run(klantVerwijderMatch[1]);
         return redirect(res, '/planner/klanten');
@@ -3104,7 +3105,7 @@ const server = http.createServer(async (req, res) => {
           Number.isFinite(termijn) && termijn >= 0 && termijn <= 365 ? termijn : null,
           ['nl', 'verlegd', 'buitenland'].includes(v.btw_regeling) ? v.btw_regeling : 'nl',
           ['nl', 'de', 'en', 'fr'].includes(v.taal) ? v.taal : 'nl',
-          v.type === 'transporteur' ? 'transporteur' : v.type === 'klant' ? 'klant' : klant.type || 'klant',
+          v.type === 'leverancier' ? 'leverancier' : v.type === 'klant' ? 'klant' : klant.type || 'klant',
           websiteWaarde(v.website),
           klant.id
         );
@@ -3329,7 +3330,7 @@ const server = http.createServer(async (req, res) => {
         werkdag = werkdag ? haalWerkdagMetKlant(werkdag.id) : null;
         const opdrachten = werkdag ? haalOpdrachtenMetDetails(werkdag.id) : [];
         const totalen = berekenWerkdagTotalen(werkdag, opdrachten);
-        const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+        const klanten = db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
         const historie = haalWerkdagenHistorie(chauffeurId, 60, werkdag?.id);
         const actiePrefix = `/planner/chauffeurs/${chauffeurId}/uren`;
         return stuurHtml(
@@ -3356,7 +3357,7 @@ const server = http.createServer(async (req, res) => {
       const plannerUrenNieuwMatch = pathname.match(/^\/planner\/chauffeurs\/([^/]+)\/uren\/nieuw$/);
       if (plannerUrenNieuwMatch && methode === 'GET') {
         const chauffeurId = plannerUrenNieuwMatch[1];
-        const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+        const klanten = db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
         const tariefafspraken = db.prepare('SELECT * FROM tariefafspraken WHERE actief = 1 ORDER BY naam').all();
         const actiePrefix = `/planner/chauffeurs/${chauffeurId}/uren`;
         return stuurHtml(
@@ -3435,7 +3436,7 @@ const server = http.createServer(async (req, res) => {
         if (!werkdag) return stuurHtml(res, 404, 'Dag niet gevonden.');
         const opdrachten = haalOpdrachtenMetDetails(werkdag.id);
         const totalen = berekenWerkdagTotalen(werkdag, opdrachten);
-        const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+        const klanten = db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
         const tariefafspraken = db.prepare('SELECT * FROM tariefafspraken WHERE actief = 1 ORDER BY naam').all();
         const actiePrefix = `/planner/chauffeurs/${chauffeurId}/uren/${werkdag.id}`;
         return stuurHtml(
@@ -3810,7 +3811,7 @@ const server = http.createServer(async (req, res) => {
         const tot = url.searchParams.get('tot') || standaard.tot;
         const overzicht = haalWeekUitdraai({ van, tot });
         const perDag = haalOpdrachtenPerDag({ van, tot });
-        const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+        const klanten = db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
         return stuurHtml(
           res,
           200,
@@ -3916,7 +3917,7 @@ const server = http.createServer(async (req, res) => {
                 perDag: haalOpdrachtenPerDag({ van, tot }),
                 van,
                 tot,
-                klanten: db.prepare('SELECT * FROM klanten ORDER BY naam').all(),
+                klanten: db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all(),
               }),
             })
           );
@@ -4189,7 +4190,7 @@ const server = http.createServer(async (req, res) => {
         werkdag = werkdag ? haalWerkdagMetKlant(werkdag.id) : null;
         const opdrachten = werkdag ? haalOpdrachtenMetDetails(werkdag.id) : [];
         const totalen = berekenWerkdagTotalen(werkdag, opdrachten);
-        const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+        const klanten = db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
         const historie = haalWerkdagenHistorie(gebruiker.id, 14, werkdag?.id);
         const FOUTEN = {
           vergrendeld: 'Deze dag is al gefactureerd en kan niet meer worden gewijzigd. Vraag kantoor om het aan te passen.',
@@ -4239,7 +4240,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (methode === 'GET' && pathname === '/chauffeur/uren/nieuw') {
-        const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+        const klanten = db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
         return stuurHtml(
           res,
           200,
@@ -4585,7 +4586,7 @@ const server = http.createServer(async (req, res) => {
         if (!werkdag) return stuurHtml(res, 404, 'Dag niet gevonden.');
         const opdrachten = haalOpdrachtenMetDetails(werkdag.id);
         const totalen = berekenWerkdagTotalen(werkdag, opdrachten);
-        const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+        const klanten = db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
         return stuurHtml(
           res,
           200,

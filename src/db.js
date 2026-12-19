@@ -970,6 +970,8 @@ voegKolomToeIndienNodig('facturen', 'rlz_fout', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'rlz_id', 'TEXT');
 voegKolomToeIndienNodig('facturen', 'rlz_status', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'rlz_sync', 'TEXT');
+// V89: relatiesoorten zijn klant en leverancier. "Transporteur" (opdrachtgever waarvoor we rijden) = klant.
+db.prepare("UPDATE klanten SET type = 'klant' WHERE type = 'transporteur' OR type IS NULL OR type NOT IN ('klant', 'leverancier')").run();
 db.exec(`
 CREATE INDEX IF NOT EXISTS idx_opdrachten_rit ON opdrachten(rit_id);
 CREATE TABLE IF NOT EXISTS rit_documenten (

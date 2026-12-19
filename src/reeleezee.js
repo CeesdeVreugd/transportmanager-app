@@ -203,11 +203,13 @@ function postcodeUitAdres(vol) {
   return m ? m[1].trim() : '';
 }
 /** Alle klanten uit Reeleezee ophalen (in pagina's) en bewaren. */
-export async function rlzKlantenOphalen() {
+export const RLZ_PAD = { klant: 'Customers', leverancier: 'Vendors' };
+const CACHE_SLEUTEL = { klant: 'klanten', leverancier: 'leveranciers' };
+export async function rlzKlantenOphalen(soort = 'klant') {
   const a = encodeURIComponent(rlzAdmin());
   const alle = [];
   for (let skip = 0; skip < 5000; skip += 500) {
-    const r = await rlzVraag('GET', `/${a}/Customers?$top=500&$skip=${skip}`);
+    const r = await rlzVraag('GET', `/${a}/${RLZ_PAD[soort]}?$top=500&$skip=${skip}`);
     if (!r.ok) return { ok: false, tekst: r.tekst };
     const rij = items(r.data);
     alle.push(...rij);
@@ -226,7 +228,7 @@ export async function rlzKlantenOphalen() {
       email: c.EMail || '',
     }))
     .sort((x, y) => x.naam.localeCompare(y.naam, 'nl'));
-  zetCache({ klanten });
+  zetCache({ [CACHE_SLEUTEL[soort]]: klanten });
   return { ok: true, klanten };
 }
 
@@ -251,7 +253,7 @@ export function rlzKlantVoorstel(klant, rlzKlanten = rlzCache().klanten || []) {
 }
 
 /** Nieuwe klant in Reeleezee met de gegevens uit de app. Geeft { id } of { fout }. */
-export async function rlzKlantAanmaken(klant, { straat = '', nummer = '' } = {}) {
+export async function rlzKlantAanmaken(klant, { straat = '', nummer = '' } = {}, soort = 'klant') {
   const a = encodeURIComponent(rlzAdmin());
   const naam = String(klant.naam || '').trim();
   if (!naam) return { fout: 'De klant heeft geen naam.' };
@@ -264,11 +266,11 @@ export async function rlzKlantAanmaken(klant, { straat = '', nummer = '' } = {})
   const mail = String(klant.factuur_email || klant.email || '').split(/[;,\s]+/).find((x) => x.includes('@'));
   if (mail) body.EMail = mail.slice(0, 200);
   if (klant.kvk_nummer) body.ChamberOfCommerceNumber = String(klant.kvk_nummer).replace(/\s/g, '').slice(0, 20);
-  const r = await rlzVraag('PUT', `/${a}/Customers/${id}`, body);
+  const r = await rlzVraag('PUT', `/${a}/${RLZ_PAD[soort]}/${id}`, body);
   if (!r.ok) return { fout: r.tekst };
-  const lijst = rlzCache().klanten || [];
+  const lijst = rlzCache()[CACHE_SLEUTEL[soort]] || [];
   lijst.push({ id, naam, nr: '', kvk: body.ChamberOfCommerceNumber || '', plaats: body.City || '', postcode: body.PostalCode || '', adres: [straat, nummer].filter(Boolean).join(' '), email: body.EMail || '' });
-  zetCache({ klanten: lijst.sort((x, y) => x.naam.localeCompare(y.naam, 'nl')) });
+  zetCache({ [CACHE_SLEUTEL[soort]]: lijst.sort((x, y) => x.naam.localeCompare(y.naam, 'nl')) });
   return { id };
 }
 
@@ -313,7 +315,7 @@ export async function rlzFactuur({ id, klantId, datum, vervaldatum, nummer, refe
 }
 
 /** Velden van een bestaande klant in Reeleezee bijwerken (alleen de meegegeven velden). */
-export async function rlzKlantBijwerken(id, velden) {
+export async function rlzKlantBijwerken(id, velden, soort = 'klant') {
   const a = encodeURIComponent(rlzAdmin());
-  return rlzVraag('PUT', `/${a}/Customers/${encodeURIComponent(id)}`, { id, ...velden });
+  return rlzVraag('PUT', `/${a}/${RLZ_PAD[soort]}/${encodeURIComponent(id)}`, { id, ...velden });
 }

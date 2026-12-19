@@ -232,7 +232,7 @@ export async function behandelUrenbeheer(req, res, url, gebruiker, h) {
     )
     .all(kaart.gebruiker_id, kaart.van, kaart.tot);
   const magWijzigen = h.kan(gebruiker, 'chauffeurs', h.BEWERKEN);
-  const klanten = db.prepare('SELECT id, naam FROM klanten ORDER BY naam').all();
+  const klanten = db.prepare("SELECT id, naam FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
   const tarieven = h.actieveTarieven();
   const ritKeuze = (o) =>
     `<select name="kp" data-auto-submit-leeg aria-label="Kostenplaats">${kostenplaatsOptiesHtml(o, { ritten, klanten, ritLabel: (r) => `${r.ritnummer}${r.klant ? ` – ${r.klant}` : ''}` })}</select>`;

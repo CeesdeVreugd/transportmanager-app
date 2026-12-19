@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 88 (88.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 89 (89.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V88.zip
-└── transportmanager-app-V88\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V89.zip
+└── transportmanager-app-V89\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Relaties: klanten en leveranciers (V89)
+- Menu en pagina heten "Relaties", met tabbladen Alle / Klanten / Leveranciers en totalen onderaan.
+- Twee soorten: Klant en Leverancier. Bestaande "transporteurs" (opdrachtgevers waarvoor we rijden) zijn bij het opstarten omgezet naar Klant.
+- Leveranciers staan niet in de klantkeuze bij ritten, uren en facturen.
+- Sync met Reeleezee ook voor leveranciers (Reeleezee "Vendors"); totalen per soort.
 
 ## Relaties: totalen (V88)
 - Klantenlijst: totaal aantal relaties (klanten/transporteurs) onderaan.

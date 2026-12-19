@@ -1011,7 +1011,7 @@ function rlzAppKlanten() {
   return db
     .prepare(
       `SELECT k.*, (SELECT COUNT(*) FROM facturen f WHERE f.klant_id = k.id) AS n_facturen
-       FROM klanten k WHERE k.type != 'transporteur' OR EXISTS (SELECT 1 FROM facturen f WHERE f.klant_id = k.id) ORDER BY k.naam`
+       FROM klanten k WHERE COALESCE(k.type, 'klant') != 'leverancier' OR EXISTS (SELECT 1 FROM facturen f WHERE f.klant_id = k.id) ORDER BY k.naam`
     )
     .all();
 }
@@ -1255,7 +1255,7 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
     .join('')}</tbody></table></div>`
       : `<div class="card"><div class="empty">Geen facturen in deze lijst.</div></div>`;
   }
-  const klanten = db.prepare("SELECT id, naam FROM klanten ORDER BY naam").all();
+  const klanten = db.prepare("SELECT id, naam FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
   return `<div class="pagehead"><div><h1>Facturatie</h1><p>Verkoopfacturen maken, versturen en volgen.</p></div>
   ${
     magMaken
@@ -1494,7 +1494,7 @@ function pagVrijgeven(gebruiker, url, h) {
   const tot = url.searchParams.get('tot') || vandaag;
   const klantId = url.searchParams.get('klant') || '';
   const magSchrijven = kan(gebruiker, 'planning', BEWERKEN) || kan(gebruiker, 'facturatie', BEWERKEN);
-  const klanten = db.prepare('SELECT * FROM klanten ORDER BY naam').all();
+  const klanten = db.prepare("SELECT * FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
   const klantMap = new Map(klanten.map((k) => [k.id, k]));
   const kf = klantId ? ' AND klant_id = ?' : '';
   const kp = klantId ? [klantId] : [];
