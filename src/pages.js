@@ -543,6 +543,7 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
   <table>
     <thead><tr><th>Naam</th><th>Type</th><th>Adres</th><th>Telefoon</th><th>E-mail</th><th>Tarieven</th><th></th></tr></thead>
     <tbody>${rijen}</tbody>
+    <tfoot><tr><td colspan="7"><b>Totaal: ${klanten.length} relaties</b> · ${klanten.filter((k) => k.type !== 'transporteur').length} klanten · ${klanten.filter((k) => k.type === 'transporteur').length} transporteurs</td></tr></tfoot>
   </table>
 </div>`;
 }

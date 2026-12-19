@@ -355,6 +355,18 @@ export async function behandelRlzSync(req, res, url, gebruiker, h) {
   }
 
   const plan = await maakPlan();
+  const rk = rlz.rlzCache().klanten || [];
+  const rkIds = new Set(rk.map((c) => c.id));
+  const app = db.prepare('SELECT type, rlz_id FROM klanten').all();
+  const appKlanten = app.filter((k) => k.type !== 'transporteur');
+  const gekoppeld = app.filter((k) => k.rlz_id && rkIds.has(k.rlz_id)).length;
+  const totalen = `<section class="card"><h2>Totalen</h2>
+<div class="tabel-wrap"><table class="tabel"><tbody>
+<tr><td>Relaties in de app</td><td class="num"><b>${app.length}</b></td><td class="muted small">${appKlanten.length} klanten · ${app.length - appKlanten.length} transporteurs</td></tr>
+<tr><td>Relaties in Reeleezee (klanten, niet gearchiveerd)</td><td class="num"><b>${rk.length}</b></td><td></td></tr>
+<tr><td>Gekoppeld</td><td class="num"><b>${gekoppeld}</b></td><td class="muted small">${appKlanten.length - app.filter((k) => k.type !== 'transporteur' && k.rlz_id && rkIds.has(k.rlz_id)).length} klant(en) in de app nog zonder Reeleezee-relatie · ${rk.length - gekoppeld} Reeleezee-relatie(s) nog zonder klant in de app</td></tr>
+</tbody></table></div>
+<p class="hint">Na een volledige sync is "Relaties in Reeleezee" gelijk aan "Gekoppeld", en hebben alle klanten in de app een Reeleezee-relatie. Transporteurs gaan niet naar Reeleezee.</p></section>`;
   const l = laatste();
   const t = l && l.telling ? l.telling : {};
   const uitslag = l
@@ -368,6 +380,7 @@ ${(l.fouten || []).length ? `<div class="flash fout">${l.fouten.map(e).join('<br
     : '';
   return (
     toon(`${kop}${url.searchParams.get('klaar') ? '<div class="flash ok">Synchronisatie uitgevoerd.</div>' : ''}
+${totalen}
 ${uitslag}
 <section class="card"><h2>Wat de sync nu zou doen</h2>${plan.ok ? planHtml(plan, magBewerken) : `<div class="flash fout">${e(plan.fout)}</div>`}</section>
 ${autoKaart}`),
