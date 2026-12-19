@@ -538,7 +538,7 @@ export function pagKlanten({ klanten, fout }) {
 <h1>Klanten &amp; opdrachtgevers</h1>
 <p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 1rem;">Zowel je eigen klanten als transporteurs waarvoor je rijdt. Klik op een naam om tariefafspraken te beheren.</p>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
-<div class="knoppenrij" style="margin-bottom:14px"><button type="button" class="btn primary" data-klant-nieuw>+ Nieuwe relatie</button></div>
+<div class="knoppenrij" style="margin-bottom:14px"><button type="button" class="btn primary" data-klant-nieuw>+ Nieuwe relatie</button><a class="btn" href="/planner/klanten/reeleezee">Sync met Reeleezee</a></div>
 <div class="kaart tabel-wrap">
   <table>
     <thead><tr><th>Naam</th><th>Type</th><th>Adres</th><th>Telefoon</th><th>E-mail</th><th>Tarieven</th><th></th></tr></thead>

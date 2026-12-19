@@ -194,6 +194,14 @@ export function rlzNaamSleutel(naam) {
 const kvkSleutel = (k) => String(k || '').replace(/\D/g, '').replace(/^0+/, '');
 const pcSleutel = (p) => String(p || '').replace(/\s+/g, '').toUpperCase();
 
+// FullAddress = "Straat 1\n4051 CA  OCHTEN" (NL) of "47051  DUISBURG" (buitenland).
+function postcodeUitAdres(vol) {
+  const regel = String(vol || '').split('\n')[1] || '';
+  const nl = regel.match(/\b(\d{4}\s?[A-Z]{2})\b/);
+  if (nl) return nl[1];
+  const m = regel.match(/^\s*([A-Z0-9][A-Z0-9 -]{2,9}?)\s{2,}/i);
+  return m ? m[1].trim() : '';
+}
 /** Alle klanten uit Reeleezee ophalen (in pagina's) en bewaren. */
 export async function rlzKlantenOphalen() {
   const a = encodeURIComponent(rlzAdmin());
@@ -213,7 +221,7 @@ export async function rlzKlantenOphalen() {
       nr: c.IdentifierNumber ?? '',
       kvk: c.ChamberOfCommerceNumber || '',
       plaats: c.City || '',
-      postcode: c.PostalCode || (String(c.FullAddress || '').match(/\b(\d{4}\s?[A-Z]{2})\b/) || [])[1] || '',
+      postcode: c.PostalCode || postcodeUitAdres(c.FullAddress),
       adres: String(c.FullAddress || '').split('\n')[0] || '',
       email: c.EMail || '',
     }))
@@ -302,4 +310,10 @@ export async function rlzFactuur({ id, klantId, datum, vervaldatum, nummer, refe
   if (terug.status === 404)
     return { ok: false, status: 404, verslag, tekst: `Reeleezee antwoordde ${put.status} op het aanmaken, maar de factuur is daarna niet te vinden in Reeleezee. Zie Facturatie → Reeleezee → "Laatste verzending" voor details.` };
   return { ...put, verslag };
+}
+
+/** Velden van een bestaande klant in Reeleezee bijwerken (alleen de meegegeven velden). */
+export async function rlzKlantBijwerken(id, velden) {
+  const a = encodeURIComponent(rlzAdmin());
+  return rlzVraag('PUT', `/${a}/Customers/${encodeURIComponent(id)}`, { id, ...velden });
 }

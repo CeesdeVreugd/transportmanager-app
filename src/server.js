@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import db, { hashWachtwoord, nieuweId, zorgVoorEersteBeheerder, volgendRitnummer } from './db.js';
 import { zetBeveiligingsHeaders, herkomstToegestaan, schoonParams, schoonVeld, binnenLimiet } from './beveiliging.js';
+import { behandelRlzSync, syncBinnenkort, startSyncTimer } from './rlzsync.js';
 import { huidigeGebruiker, sessieStatus, behandelInloggen, meldAlleApparatenAf, stuurWelkomstmail, logActie } from './inloggen.js';
 import { kan, vereisteVoorPad, synchroniseerRolKolom, laadRechten, LEZEN, BEWERKEN, BEHEER } from './rechten.js';
 import { behandelBeheer, beheerTabs, isAdminEmail } from './beheer.js';
@@ -2425,6 +2426,7 @@ const server = http.createServer(async (req, res) => {
     if (!gebruiker) return redirect(res, '/login');
 
     // ---- Facturatie (zie src/facturatie.js) ----
+    if (await behandelRlzSync(req, res, url, gebruiker, { leesFormulier, stuurHtml, redirect, layout })) return;
     if (await behandelFacturatie(req, res, url, gebruiker, { leesFormulier, stuurHtml, stuurJson, redirect, layout, opdrachtFactuurInfo, ritSegmenten, herberekenRit })) return;
     // Blauwe dagbalk (V49): naar de vorige/volgende dag van hetzelfde deel/rit.
     if (pathname === '/dag/wissel' && methode === 'GET') {
@@ -3037,6 +3039,7 @@ const server = http.createServer(async (req, res) => {
           land === 'NL' ? 'nl' : EU_LANDEN.includes(land) ? (btwNr ? 'verlegd' : 'nl') : 'buitenland',
           websiteWaarde(v.website)
         );
+        syncBinnenkort();
         logActie(gebruiker, 'Klant aangemaakt', 'klant', id, naam);
         return stuurJson(res, 201, { id, naam });
       }
@@ -3055,6 +3058,7 @@ const server = http.createServer(async (req, res) => {
           v.email || null,
           v.type === 'transporteur' ? 'transporteur' : 'klant'
         );
+        syncBinnenkort();
         return redirect(res, '/planner/klanten');
       }
 
@@ -3104,6 +3108,7 @@ const server = http.createServer(async (req, res) => {
           websiteWaarde(v.website),
           klant.id
         );
+        syncBinnenkort();
         logActie(gebruiker, 'Klantgegevens gewijzigd', 'klant', klant.id, naam);
         return redirect(res, `/planner/klanten/${encodeURIComponent(klant.id)}?succes=1`);
       }
@@ -4711,6 +4716,7 @@ const server = http.createServer(async (req, res) => {
 
 // Tegen trage/hangende verbindingen (slowloris): headers binnen 20 s, het hele
 // verzoek binnen 10 min (grote back-up-uploads), lege keep-alive na 65 s.
+startSyncTimer();
 server.headersTimeout = 20_000;
 server.requestTimeout = 10 * 60_000;
 server.keepAliveTimeout = 65_000;

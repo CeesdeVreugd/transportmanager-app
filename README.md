@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 83 (83.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 84 (84.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V83.zip
-└── transportmanager-app-V83\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V84.zip
+└── transportmanager-app-V84\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Relaties: sync met Reeleezee in beide richtingen (V84)
+- Klanten → knop "Sync met Reeleezee" (src/rlzsync.js). Eerst een voorbeeld van alles wat er gebeurt, dan uitvoeren.
+- Per veld (naam, adres, postcode, plaats, KvK, factuur-e-mail) vergeleken met de stand van de vorige sync: alleen in de app gewijzigd → naar Reeleezee, alleen in Reeleezee gewijzigd → naar de app, beide anders → jij kiest.
+- Nieuwe klanten in de app komen in Reeleezee (transporteurs niet); nieuwe relaties in Reeleezee komen als klant in de app. Verwijderen/archiveren gaat nooit mee.
+- Na de eerste geslaagde sync automatisch: elk half uur en 15 seconden na het opslaan van een klant.
 
 ## Reeleezee: relaties koppelen en direct definitief (V83)
 - Facturatie → Reeleezee → Relaties koppelen: per klant de Reeleezee-relatie kiezen (voorstel op KvK of naam), of "Nieuw aanmaken" met naam, adres, postcode, plaats, e-mail en KvK.
