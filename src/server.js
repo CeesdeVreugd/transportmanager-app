@@ -2989,7 +2989,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/planner/klanten' && methode === 'GET') {
         const klanten = haalKlantenMetTariefAantal();
         const soort = ['klant', 'leverancier'].includes(url.searchParams.get('soort')) ? url.searchParams.get('soort') : '';
-        return stuurHtml(res, 200, layout({ titel: 'Relaties', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, soort }) }));
+        return stuurHtml(res, 200, layout({ titel: 'Relaties', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, soort, archief: url.searchParams.get('archief') === '1' }) }));
       }
 
       // Snel een klant aanmaken vanuit het zoekveld bij "Klant / Opdrachtgever"
@@ -3063,14 +3063,17 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, '/planner/klanten');
       }
 
-      const klantVerwijderMatch = pathname.match(/^\/planner\/klanten\/([^/]+)\/verwijderen$/);
-      if (klantVerwijderMatch && methode === 'POST') {
-        if (db.prepare('SELECT 1 FROM facturen WHERE klant_id = ? LIMIT 1').get(klantVerwijderMatch[1])) {
-          const klanten = haalKlantenMetTariefAantal();
-          return stuurHtml(res, 400, layout({ titel: 'Relaties', actief: 'klanten', gebruiker, inhoud: pagKlanten({ klanten, fout: 'Deze klant heeft facturen en kan daarom niet worden verwijderd.' }) }));
-        }
-        db.prepare('DELETE FROM klanten WHERE id = ?').run(klantVerwijderMatch[1]);
-        return redirect(res, '/planner/klanten');
+      // Relaties worden (net als in Reeleezee) niet verwijderd maar gearchiveerd.
+      const klantArchiefMatch = pathname.match(/^\/planner\/klanten\/([^/]+)\/(archiveren|terughalen|verwijderen)$/);
+      if (klantArchiefMatch && methode === 'POST') {
+        const k = db.prepare('SELECT * FROM klanten WHERE id = ?').get(klantArchiefMatch[1]);
+        if (!k) return stuurHtml(res, 404, 'Relatie niet gevonden.');
+        const archiveer = klantArchiefMatch[2] !== 'terughalen';
+        db.prepare('UPDATE klanten SET gearchiveerd = ? WHERE id = ?').run(archiveer ? 1 : 0, k.id);
+        logActie(gebruiker, archiveer ? 'Relatie gearchiveerd' : 'Relatie teruggehaald', 'klant', k.id, k.naam);
+        syncBinnenkort();
+        const terug = `/planner/klanten${k.type === 'leverancier' ? '?soort=leverancier' : ''}`;
+        return redirect(res, archiveer ? terug : `${terug}${terug.includes('?') ? '&' : '?'}archief=1`);
       }
 
       // ---- Klant: factuurgegevens opslaan ----

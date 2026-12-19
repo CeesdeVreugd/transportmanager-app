@@ -174,7 +174,7 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
       <label>Klant
         <select name="klant_id">
           <option value="">— Geen —</option>
-          ${klanten.map((k) => optie(k.id, k.naam, rit?.klant_id)).join('')}
+          ${klanten.filter((k) => !k.gearchiveerd || k.id === rit?.klant_id).map((k) => optie(k.id, k.naam, rit?.klant_id)).join('')}
         </select>
       </label>
       <label>Chauffeur
@@ -512,12 +512,16 @@ ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
 
 const TYPE_OPDRACHTGEVER_LABEL = { klant: 'Klant', leverancier: 'Leverancier' };
 
-export function pagKlanten({ klanten: alleRelaties, fout, soort = '' }) {
+export function pagKlanten({ klanten: alleIncl, fout, soort = '', archief = false }) {
+  const alleRelaties = alleIncl.filter((k) => !k.gearchiveerd);
   const telKlant = alleRelaties.filter((k) => k.type !== 'leverancier').length;
   const telLev = alleRelaties.filter((k) => k.type === 'leverancier').length;
   soort = soort === 'leverancier' ? 'leverancier' : 'klant';
   const lev = soort === 'leverancier';
-  const klanten = alleRelaties.filter((k) => (k.type === 'leverancier') === lev);
+  const vanSoort = alleIncl.filter((k) => (k.type === 'leverancier') === lev);
+  const telArchief = vanSoort.filter((k) => k.gearchiveerd).length;
+  const klanten = vanSoort.filter((k) => !!k.gearchiveerd === !!archief);
+  const basis = `/planner/klanten${lev ? '?soort=leverancier' : ''}`;
   const rijen = klanten.length
     ? klanten
         .map(
@@ -530,9 +534,11 @@ export function pagKlanten({ klanten: alleRelaties, fout, soort = '' }) {
       <td>${k.aantal_tarieven || 0}</td>
       <td class="knoppenrij">
         <a href="/planner/klanten/${k.id}" class="knop knop-klein">Beheren</a>
-        <form method="post" action="/planner/klanten/${k.id}/verwijderen" class="inline-form" data-confirm="Klant verwijderen?">
-          <button type="submit" class="knop knop-klein knop-gevaar">Verwijderen</button>
-        </form>
+        ${k.gearchiveerd
+          ? `<form method="post" action="/planner/klanten/${k.id}/terughalen" class="inline-form"><button type="submit" class="knop knop-klein">Terughalen</button></form>`
+          : `<form method="post" action="/planner/klanten/${k.id}/archiveren" class="inline-form" data-confirm="${escapeHtml(k.naam)} archiveren? Hij verdwijnt uit de lijsten en keuzes; je kunt hem altijd terughalen.">
+          <button type="submit" class="knop knop-klein">Archiveren</button>
+        </form>`}
       </td>
     </tr>`
         )
@@ -542,6 +548,7 @@ export function pagKlanten({ klanten: alleRelaties, fout, soort = '' }) {
   return `
 <h1>Relaties</h1>
 <p class="sectie-sub" style="color:var(--kleur-subtekst);margin:0 0 1rem;">Klanten (ook transporteurs waarvoor je rijdt) en leveranciers. Klik op een naam om de gegevens${lev ? '' : ' en tariefafspraken'} te beheren.</p>
+${archief ? '<div class="flash info">Gearchiveerde relaties. Ze staan niet in de lijsten en keuzes, maar alle ritten, uren en facturen blijven bewaard.</div>' : ''}
 <div class="tabs"><a href="/planner/klanten" class="${lev ? '' : 'active'}">Klanten (${telKlant})</a><a href="/planner/klanten?soort=leverancier" class="${lev ? 'active' : ''}">Leveranciers (${telLev})</a></div>
 ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
 <div class="knoppenrij" style="margin-bottom:14px"><button type="button" class="btn primary" data-klant-nieuw="${soort}">+ Nieuwe ${lev ? 'leverancier' : 'klant'}</button><a class="btn" href="/planner/klanten/reeleezee">Sync met Reeleezee</a></div>
@@ -549,7 +556,8 @@ ${fout ? `<div class="melding melding-fout">${escapeHtml(fout)}</div>` : ''}
   <table>
     <thead><tr><th>Naam</th><th>Type</th><th>Adres</th><th>Telefoon</th><th>E-mail</th><th>Tarieven</th><th></th></tr></thead>
     <tbody>${rijen}</tbody>
-    <tfoot><tr><td colspan="7"><b>Totaal: ${klanten.length} ${lev ? 'leveranciers' : 'klanten'}</b> <span class="muted">· alle relaties samen: ${alleRelaties.length}</span></td></tr></tfoot>
+    <tfoot><tr><td colspan="7"><b>Totaal: ${klanten.length} ${archief ? 'gearchiveerd' : lev ? 'leveranciers' : 'klanten'}</b> <span class="muted">· actieve relaties samen: ${alleRelaties.length}</span>
+      · ${archief ? `<a href="${basis}">Terug naar actieve ${lev ? 'leveranciers' : 'klanten'}</a>` : `<a href="${basis}${lev ? '&' : '?'}archief=1">Gearchiveerd (${telArchief})</a>`}</td></tr></tfoot>
   </table>
 </div>`;
 }
@@ -755,8 +763,10 @@ ${succes ? `<div class="melding melding-succes">Opgeslagen.</div>` : ''}
   </table></div>
 </section>
 ${
-  magVerwijderen
-    ? `<form method="post" action="/planner/klanten/${klant.id}/verwijderen" class="inline-form" style="margin-top:16px" data-confirm="Relatie ${escapeHtml(klant.naam)} verwijderen?"><button class="btn ghost danger">Relatie verwijderen</button></form>`
+  bewerkbaar
+    ? klant.gearchiveerd
+      ? `<div class="flash info" style="margin-top:16px">Deze relatie is gearchiveerd.</div><form method="post" action="/planner/klanten/${klant.id}/terughalen" class="inline-form"><button class="btn">Relatie terughalen</button></form>`
+      : `<form method="post" action="/planner/klanten/${klant.id}/archiveren" class="inline-form" style="margin-top:16px" data-confirm="Relatie ${escapeHtml(klant.naam)} archiveren? Hij verdwijnt uit de lijsten en keuzes; je kunt hem altijd terughalen."><button class="btn ghost">Relatie archiveren</button></form>`
     : ''
 }`;
 }
@@ -1592,7 +1602,7 @@ export function kostenplaatsOptiesHtml(opdracht, { ritten = [], klanten = [], ri
   const sel = (w) => (w === huidig ? ' selected' : '');
   return `<option value=""${sel('')}>— Kies rit, klant of intern —</option>
     <optgroup label="Rit">${ritten.map((r) => `<option value="r:${escapeHtml(r.id)}"${sel(`r:${r.id}`)}>${escapeHtml(ritLabel(r))}</option>`).join('')}</optgroup>
-    <optgroup label="Klant">${klanten.map((k) => `<option value="k:${escapeHtml(k.id)}"${sel(`k:${k.id}`)}>${escapeHtml(k.naam)}</option>`).join('')}</optgroup>
+    <optgroup label="Klant">${klanten.filter((k) => !k.gearchiveerd || `k:${k.id}` === huidig).map((k) => `<option value="k:${escapeHtml(k.id)}"${sel(`k:${k.id}`)}>${escapeHtml(k.naam)}</option>`).join('')}</optgroup>
     <optgroup label="Intern"><option value="i"${sel('i')}>Intern (niet facturabel)</option></optgroup>`;
 }
 function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspraken = [], ritten = [], magTariefZien } = {}) {
@@ -1682,7 +1692,7 @@ function opdrachtBlokHtml(opdracht = {}, index = 0, { klanten = [], tariefafspra
       <label class="v-breed">Opdrachtgever
         <select name="opdracht_klant_id">
           <option value="">— Geen —</option>
-          ${klanten.map((k) => optie(k.id, k.naam, opdracht.klant_id || '')).join('')}
+          ${klanten.filter((k) => !k.gearchiveerd || k.id === opdracht.klant_id).map((k) => optie(k.id, k.naam, opdracht.klant_id || '')).join('')}
         </select>
       </label>
       ${
@@ -1851,7 +1861,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
         <label class="v-breed">Opdrachtgever (optioneel als er een route is toegewezen)
           <select name="klant_id">
             <option value="">— Kies opdrachtgever —</option>
-            ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
+            ${klanten.filter((k) => !k.gearchiveerd).map((k) => optie(k.id, k.naam, '')).join('')}
           </select>
         </label>
       </div>
@@ -1983,7 +1993,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
           <label>Opdrachtgever
             <select name="klant_id">
               <option value="">— Kies opdrachtgever —</option>
-              ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
+              ${klanten.filter((k) => !k.gearchiveerd).map((k) => optie(k.id, k.naam, '')).join('')}
             </select>
           </label>
           <label>Beginplaats
@@ -2148,7 +2158,7 @@ export function urenStartHtml({ ritStart, klanten = [], tariefafspraken = [], st
     <label>Klant
       <select name="klant_id" required data-tarief-klant>
         <option value="">— Kies een klant —</option>
-        ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
+        ${klanten.filter((k) => !k.gearchiveerd).map((k) => optie(k.id, k.naam, '')).join('')}
       </select>
     </label>
     ${urenVelden}
@@ -2722,7 +2732,7 @@ export function pagWeekUitdraai({ overzicht, perDag = [], van, tot, klanten = []
     <label>Opdrachtgever
       <select name="klant_id">
         <option value="">— Alle opdrachtgevers —</option>
-        ${klanten.map((k) => optie(k.id, k.naam, '')).join('')}
+        ${klanten.filter((k) => !k.gearchiveerd).map((k) => optie(k.id, k.naam, '')).join('')}
       </select>
     </label>
     <button type="submit" class="knop knop-primair">Dagstaat downloaden (PDF)</button>

@@ -216,9 +216,9 @@ export async function rlzKlantenOphalen(soort = 'klant') {
     if (rij.length < 500) break;
   }
   const klanten = alle
-    .filter((c) => !c.IsArchived)
     .map((c) => ({
       id: c.id,
+      gearchiveerd: !!c.IsArchived,
       naam: c.Name || c.SearchName || '',
       zoeknaam: c.SearchName || '',
       nr: c.IdentifierNumber ?? '',

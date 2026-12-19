@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 92 (92.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 93 (93.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V92.zip
-└── transportmanager-app-V92\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V93.zip
+└── transportmanager-app-V93\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,11 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Relaties archiveren in plaats van verwijderen (V93)
+- Net als in Reeleezee: relaties worden niet verwijderd maar gearchiveerd (knop Archiveren in de lijst en op de relatie; Terughalen in "Gearchiveerd").
+- Gearchiveerde relaties staan niet in de lijsten en niet in de keuzes bij nieuwe ritten, uren en facturen; bestaande ritten/dagen behouden hun relatie.
+- Sync met Reeleezee neemt archiveren in beide richtingen mee (IsArchived). Totalen tellen alleen actieve relaties.
 
 ## Relaties: tabbladen Klanten en Leveranciers (V92)
 - Relaties heeft twee tabbladen: Klanten en Leveranciers, elk met eigen totaal. "+ Nieuwe klant" / "+ Nieuwe leverancier" maakt direct de juiste soort aan.

@@ -408,7 +408,7 @@ ${flash(url)}
 
 // ---- Formulier nieuwe rit / rit wijzigen ----
 function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
-  const klanten = db.prepare("SELECT id, naam FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
+  const klanten = db.prepare("SELECT id, naam, gearchiveerd FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
   const tarieven = db.prepare("SELECT * FROM tariefafspraken WHERE actief = 1 AND COALESCE(werktype, '') != 'klant' ORDER BY naam").all();
   const type = ['regie', 'groupage'].includes(rit.prijs_type) ? rit.prijs_type : 'vast';
   const regieSoortForm = REGIE_SOORTEN.some(([k]) => k === rit.regie_soort) ? rit.regie_soort : rit.prijs_type === 'regie' ? regieSoort(rit) : 'uur';
@@ -431,7 +431,7 @@ function ritFormulier({ rit = {}, fout = '', nieuw = true, startNa = false }) {
     <legend>2. Gegevens</legend>
     <div class="fgrid">
       <label class="f breed" data-alleen="vast regie">Klant
-        <select name="klant_id" required data-tarief-klant><option value="">— Kies klant —</option>${opt(klanten, rit.klant_id, (k) => k.naam)}</select>
+        <select name="klant_id" required data-tarief-klant><option value="">— Kies klant —</option>${opt(klanten.filter((k) => !k.gearchiveerd || k.id === rit.klant_id), rit.klant_id, (k) => k.naam)}</select>
       </label>
       <label class="f breed">Omschrijving (bijv. lading of route)
         <input type="text" name="naam" value="${e(rit.naam || '')}" maxlength="200" placeholder="Bijv. 33 pallets Rotterdam – Milaan">
@@ -597,7 +597,7 @@ function pagRit(gebruiker, rit, url, h) {
   // Groupage: zendingen (elk met eigen klant, referentie, adressen en prijs).
   const zendingen = rit.prijs_type === 'groupage' ? zendingenVan(rit.id) : [];
   const zendingNaam = Object.fromEntries(zendingen.map((z, i) => [z.id, `${i + 1}. ${z.klant_naam || 'zending'}`]));
-  const klantenLijst = rit.prijs_type === 'groupage' && beheer ? db.prepare("SELECT id, naam FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all() : [];
+  const klantenLijst = rit.prijs_type === 'groupage' && beheer ? db.prepare("SELECT id, naam, gearchiveerd FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' AND gearchiveerd = 0 ORDER BY naam").all() : [];
   const zVelden = (z = {}) => `<div class="fgrid">
       <label class="f breed">Klant<select name="klant_id" required><option value="">— Kies klant —</option>${klantenLijst
         .map((k) => `<option value="${e(k.id)}"${k.id === z.klant_id ? ' selected' : ''}>${e(k.naam)}</option>`)

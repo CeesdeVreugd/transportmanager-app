@@ -1255,7 +1255,7 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
     .join('')}</tbody></table></div>`
       : `<div class="card"><div class="empty">Geen facturen in deze lijst.</div></div>`;
   }
-  const klanten = db.prepare("SELECT id, naam FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' ORDER BY naam").all();
+  const klanten = db.prepare("SELECT id, naam, gearchiveerd FROM klanten WHERE COALESCE(type, 'klant') != 'leverancier' AND gearchiveerd = 0 ORDER BY naam").all();
   return `<div class="pagehead"><div><h1>Facturatie</h1><p>Verkoopfacturen maken, versturen en volgen.</p></div>
   ${
     magMaken

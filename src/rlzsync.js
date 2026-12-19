@@ -13,6 +13,7 @@ import { straatEnNummer, adresAangevuld } from './factuurdocument.js';
 import * as rlz from './reeleezee.js';
 
 export const VELDEN = [
+  ['archief', 'Gearchiveerd'],
   ['naam', 'Naam'],
   ['adres', 'Adres'],
   ['postcode', 'Postcode'],
@@ -30,6 +31,7 @@ function appWaarden(k) {
   return {
     naam: String(k.naam || '').trim(),
     zoeknaam: String(k.naam || '').trim(),
+    archief: k.gearchiveerd ? 'gearchiveerd' : 'actief',
     adres: String(a.adres || '').trim(),
     postcode: String(a.postcode || '').trim(),
     plaats: String(a.plaats || '').trim(),
@@ -38,7 +40,7 @@ function appWaarden(k) {
   };
 }
 function rlzWaarden(c) {
-  return { naam: c.naam || '', zoeknaam: c.zoeknaam || '', adres: c.adres || '', postcode: c.postcode || '', plaats: c.plaats || '', kvk: c.kvk || '', email: c.email || '' };
+  return { naam: c.naam || '', zoeknaam: c.zoeknaam || '', archief: c.gearchiveerd ? 'gearchiveerd' : 'actief', adres: c.adres || '', postcode: c.postcode || '', plaats: c.plaats || '', kvk: c.kvk || '', email: c.email || '' };
 }
 // Vergelijkbaar maken: hoofdletters, spaties en leestekens tellen niet mee.
 function norm(veld, w) {
@@ -86,6 +88,14 @@ export async function maakPlan() {
         if (na === nr) continue;
         const s = snap && veld in snap ? snap[veld] : undefined;
         const item = { soort, klantId: k.id, rlzId: c.id, naam: k.naam, veld, app: a[veld], rlz: r[veld] };
+        // Archiveren: aan één kant gearchiveerd sinds de vorige sync → ook aan de andere kant.
+        if (veld === 'archief') {
+          if (s !== undefined && na === s) plan.naarApp.push(item);
+          else if (s !== undefined && nr === s) plan.naarRlz.push(item);
+          else if (s === undefined) (na === 'gearchiveerd' ? plan.naarRlz : plan.naarApp).push(item);
+          else plan.conflicten.push(item);
+          continue;
+        }
         // E-mail staat in Reeleezee bij een contactpersoon en is via de API niet te schrijven:
         // alleen van Reeleezee naar de app.
         if (veld === 'email') {
@@ -129,7 +139,7 @@ export async function maakPlan() {
         plan.nieuwInRlz.push({ soort, klantId: k.id, naam: k.naam });
       }
     }
-    for (const c of rk) if (!gebruikt.has(c.id)) plan.nieuwInApp.push({ soort, rlzId: c.id, naam: c.naam, plaats: c.plaats });
+    for (const c of rk) if (!gebruikt.has(c.id)) plan.nieuwInApp.push({ soort, rlzId: c.id, naam: c.naam, plaats: c.plaats, gearchiveerd: c.gearchiveerd });
   }
   if (!eenGelukt) return { ok: false, fout: Object.values(plan.soortFout)[0] || 'Reeleezee niet bereikbaar.' };
   plan.ok = true;
@@ -143,6 +153,10 @@ function zetAppVeld(klantId, veld, waarde) {
   if (!k) return;
   const w = String(waarde || '').trim() || null;
   if (veld === 'naam' && !w) return;
+  if (veld === 'archief') {
+    db.prepare('UPDATE klanten SET gearchiveerd = ? WHERE id = ?').run(waarde === 'gearchiveerd' ? 1 : 0, klantId);
+    return;
+  }
   if (['adres', 'postcode', 'plaats'].includes(veld)) {
     // Eerst het adres netjes over de drie velden verdelen.
     const a = gesplitst(k);
@@ -157,6 +171,7 @@ function rlzVeldenVoor(waarden, velden) {
     const w = String(waarden[veld] || '').trim();
     if (veld === 'naam' && w) uit.Name = w.slice(0, 200);
     if (veld === 'zoeknaam' && w) uit.SearchName = w.slice(0, 200);
+    if (veld === 'archief') uit.IsArchived = w === 'gearchiveerd';
     if (veld === 'adres') {
       const { straat, nummer } = straatEnNummer(w);
       uit.Street = straat.slice(0, 100);
@@ -237,9 +252,9 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
       const c = perId.get(x.rlzId);
       if (!c || !c.naam) continue;
       db.prepare(
-        `INSERT INTO klanten (id, naam, type, adres, postcode, plaats, kvk_nummer, email, factuur_email, rlz_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(nieuweId(), c.naam, x.soort, c.adres || null, c.postcode || null, c.plaats || null, c.kvk || null, c.email || null, c.email || null, c.id);
+        `INSERT INTO klanten (id, naam, type, adres, postcode, plaats, kvk_nummer, email, factuur_email, rlz_id, gearchiveerd)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(nieuweId(), c.naam, x.soort, c.adres || null, c.postcode || null, c.plaats || null, c.kvk || null, c.email || null, c.email || null, c.id, c.gearchiveerd ? 1 : 0);
       telling.nieuwInApp++;
     }
     const nietOvergenomen = new Set();
@@ -354,7 +369,7 @@ ${lijst('Koppelen (zelfde relatie gevonden)', plan.koppelen, (x) => `<b>${e(x.na
 ${lijst('Van Reeleezee naar de app', plan.naarApp, (x) => wijz(x, 'app'))}
 ${lijst('Van de app naar Reeleezee', plan.naarRlz, (x) => wijz(x, 'rlz'))}
 ${lijst('Nieuw in Reeleezee aanmaken', plan.nieuwInRlz, (x) => `<b>${e(x.naam)}</b>${tag(x)}`)}
-${lijst('Nieuw in de app aanmaken', plan.nieuwInApp, (x) => `<b>${e(x.naam)}</b>${tag(x)}${x.plaats ? ` <span class="muted">${e(x.plaats)}</span>` : ''}`)}
+${lijst('Nieuw in de app aanmaken', plan.nieuwInApp, (x) => `<b>${e(x.naam)}</b>${tag(x)}${x.gearchiveerd ? ' <span class="badge">gearchiveerd</span>' : ''}${x.plaats ? ` <span class="muted">${e(x.plaats)}</span>` : ''}`)}
 ${lijst('E-mail verschilt (de app houdt zijn eigen adres; e-mail gaat niet naar Reeleezee)', plan.alleenApp, (x) => `<b>${e(x.naam)}</b>: app ${e(x.app)} · Reeleezee ${e(x.rlz)}`)}
 ${lijst('Nog niet mogelijk: Reeleezee neemt dit veld via de koppeling (nog) niet over', plan.nietSchrijfbaar, (x) => `<b>${e(x.naam)}</b> – ${e(LABEL[x.veld])}: ${e(x.app)}`)}
 ${lijst('Gekoppeld, maar niet meer in Reeleezee (gearchiveerd of verwijderd) – blijft ongemoeid', plan.verdwenen, (x) => e(x.naam))}
@@ -367,7 +382,7 @@ export async function behandelRlzSync(req, res, url, gebruiker, h) {
   if (url.pathname !== '/planner/klanten/reeleezee') return false;
   const toon = (inhoud) => h.stuurHtml(res, 200, h.layout({ titel: 'Sync met Reeleezee', actief: 'klanten', gebruiker, inhoud }));
   const magBewerken = kan(gebruiker, 'relaties', BEWERKEN);
-  const kop = `<div class="pagehead"><div><h1>Sync met Reeleezee</h1><p>Relaties in de app en in Reeleezee gelijk houden, in beide richtingen. Verwijderen gaat nooit mee.</p></div><div class="actions"><a class="btn ghost" href="/planner/klanten">Terug naar klanten</a></div></div>`;
+  const kop = `<div class="pagehead"><div><h1>Sync met Reeleezee</h1><p>Relaties in de app en in Reeleezee gelijk houden, in beide richtingen. Archiveren gaat mee, verwijderen nooit.</p></div><div class="actions"><a class="btn ghost" href="/planner/klanten">Terug naar klanten</a></div></div>`;
   if (!rlz.rlzIngesteld())
     return toon(`${kop}<div class="flash info">De Reeleezee-koppeling is nog niet ingesteld. Dat doet een beheerder bij Beheer → Koppelingen → Reeleezee.</div>`), true;
 
@@ -390,11 +405,11 @@ export async function behandelRlzSync(req, res, url, gebruiker, h) {
 
   const plan = await maakPlan();
   const cache = rlz.rlzCache();
-  const app = db.prepare('SELECT type, rlz_id FROM klanten').all();
+  const app = db.prepare('SELECT type, rlz_id, gearchiveerd FROM klanten').all();
   const rij = (soort, label) => {
-    const rk = cache[CACHE[soort]] || [];
+    const rk = (cache[CACHE[soort]] || []).filter((c) => !c.gearchiveerd);
     const ids = new Set(rk.map((c) => c.id));
-    const inApp = app.filter((k) => soortVan(k) === soort);
+    const inApp = app.filter((k) => soortVan(k) === soort && !k.gearchiveerd);
     const gek = inApp.filter((k) => k.rlz_id && ids.has(k.rlz_id)).length;
     const fout = plan.soortFout && plan.soortFout[soort];
     return `<tr><td><b>${label}</b></td><td class="num">${inApp.length}</td><td class="num">${fout ? '–' : rk.length}</td><td class="num">${fout ? '–' : gek}</td>
@@ -403,8 +418,8 @@ export async function behandelRlzSync(req, res, url, gebruiker, h) {
   const totalen = `<section class="card"><h2>Totalen</h2>
 <div class="tabel-wrap"><table class="tabel"><thead><tr><th></th><th class="num">In de app</th><th class="num">In Reeleezee</th><th class="num">Gekoppeld</th><th></th></tr></thead><tbody>
 ${rij('klant', 'Klanten')}${rij('leverancier', 'Leveranciers')}
-</tbody><tfoot><tr><td><b>Totaal relaties</b></td><td class="num"><b>${app.length}</b></td><td class="num"><b>${(cache.klanten || []).length + (cache.leveranciers || []).length}</b></td><td></td><td></td></tr></tfoot></table></div>
-<p class="hint">Na een volledige sync zijn de drie getallen per regel gelijk. Gearchiveerde relaties in Reeleezee tellen niet mee.</p></section>`;
+</tbody><tfoot><tr><td><b>Totaal actieve relaties</b></td><td class="num"><b>${app.filter((k) => !k.gearchiveerd).length}</b></td><td class="num"><b>${[...(cache.klanten || []), ...(cache.leveranciers || [])].filter((c) => !c.gearchiveerd).length}</b></td><td></td><td></td></tr></tfoot></table></div>
+<p class="hint">Na een volledige sync zijn de drie getallen per regel gelijk. Gearchiveerde relaties tellen niet mee (archiveren gaat in beide richtingen mee).</p></section>`;
   const l = laatste();
   const t = l && l.telling ? l.telling : {};
   const uitslag = l
