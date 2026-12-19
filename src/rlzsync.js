@@ -73,10 +73,11 @@ export async function maakPlan() {
       if (na === nr) continue;
       const s = snap && veld in snap ? snap[veld] : undefined;
       const item = { klantId: k.id, rlzId: c.id, naam: k.naam, veld, app: a[veld], rlz: r[veld] };
-      if (s !== undefined && na === s) plan.naarApp.push(item);
+      // Een leeg veld wist nooit iets aan de andere kant: de lege kant wordt gevuld.
+      if (!na) plan.naarApp.push(item);
+      else if (!nr) plan.naarRlz.push(item);
+      else if (s !== undefined && na === s) plan.naarApp.push(item);
       else if (s !== undefined && nr === s) plan.naarRlz.push(item);
-      else if (s === undefined && !na) plan.naarApp.push(item);
-      else if (s === undefined && !nr) plan.naarRlz.push(item);
       else plan.conflicten.push(item);
     }
   };
@@ -206,6 +207,26 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
       ).run(nieuweId(), c.naam, c.adres || null, c.postcode || null, c.plaats || null, c.kvk || null, c.email || null, c.email || null, c.id);
       telling.nieuwInApp++;
     }
+    const nietOvergenomen = new Set();
+    if (perRelatie.size) {
+      // Controle: heeft Reeleezee de wijzigingen echt overgenomen?
+      const na = await rlz.rlzKlantenOphalen().catch(() => ({ ok: false }));
+      if (na.ok) {
+        const perId2 = new Map(na.klanten.map((c) => [c.id, c]));
+        for (const [rlzId, p] of perRelatie) {
+          if (mislukt.has(p.klantId) || !perId2.has(rlzId)) continue;
+          const k = db.prepare('SELECT * FROM klanten WHERE id = ?').get(p.klantId);
+          const a = appWaarden(k);
+          const r = rlzWaarden(perId2.get(rlzId));
+          const anders = [...p.velden].filter((veld) => norm(veld, a[veld]) !== norm(veld, r[veld]));
+          if (anders.length) {
+            fouten.push(`${p.naam}: Reeleezee meldde "gelukt" maar heeft ${anders.map((v) => LABEL[v]).join(', ')} niet overgenomen.`);
+            telling.naarRlz -= anders.length;
+            for (const v of anders) nietOvergenomen.add(`${p.klantId}|${v}`);
+          }
+        }
+      }
+    }
     // Nieuwe stand vastleggen per gekoppelde relatie (open conflicten en mislukte velden niet).
     const nogOpen = new Set(open.map((c) => `${c.klantId}|${c.veld}`));
     const nuCache = new Map((rlz.rlzCache().klanten || []).map((c) => [c.id, c]));
@@ -215,14 +236,13 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
       const a = appWaarden(k);
       const snap = { ...oud };
       for (const [veld] of VELDEN) {
-        if (nogOpen.has(`${k.id}|${veld}`)) continue;
+        if (nogOpen.has(`${k.id}|${veld}`) || nietOvergenomen.has(`${k.id}|${veld}`)) continue;
         if (mislukt.has(k.id) && perRelatie.has(k.rlz_id) && perRelatie.get(k.rlz_id).velden.has(veld)) continue;
         snap[veld] = norm(veld, a[veld]);
       }
       db.prepare('UPDATE klanten SET rlz_sync = ? WHERE id = ?').run(JSON.stringify(snap), k.id);
     }
     // Cache bijwerken met wat we naar Reeleezee stuurden, zodat het volgende plan klopt.
-    if (perRelatie.size) await rlz.rlzKlantenOphalen().catch(() => {});
     const uitslag = { op: new Date().toISOString(), auto, telling, fouten, conflicten: open };
     zetAppInstelling('rlz_sync_laatste', JSON.stringify(uitslag));
     if (gebruiker) logActie(gebruiker, 'Relaties gesynchroniseerd met Reeleezee', 'klant', null, JSON.stringify(telling));
