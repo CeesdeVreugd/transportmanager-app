@@ -998,7 +998,7 @@ function pagReeleezee(gebruiker, url) {
   const rekeningen = cache.rekeningen || [];
   const opt = (lijst, gekozen, leeg = '— kies —') =>
     `<option value="">${leeg}</option>` + lijst.map((x) => `<option value="${e(x.id)}"${x.id === gekozen ? ' selected' : ''}>${e(x.label)}</option>`).join('');
-  const tarLijst = tarieven.map((t) => ({ id: t.id, label: `${t.naam}${t.pct !== null && t.pct !== undefined ? ` (${t.pct}%)` : ''}` }));
+  const tarLijst = tarieven.map((t) => ({ id: t.id, label: String(t.naam) }));
   const rekLijst = rekeningen.map((r) => ({ id: r.id, label: `${r.nummer} ${r.naam}`.trim() }));
   const omzet = db.prepare("SELECT * FROM grootboekrekeningen WHERE actief = 1 AND soort = 'omzet' ORDER BY nummer").all();
   const rekVoorstel = (g) => rekKaart[g.id] || (rekeningen.find((r) => String(r.nummer) === String(g.nummer)) || {}).id || '';
@@ -1032,7 +1032,7 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
     <h3>Omzetrekeningen</h3>
     ${rekeningen.length ? `<div class="fgrid">${omzet.map((g) => `<label class="f">${e(g.nummer)} ${e(g.naam)}<select name="rek_${g.id}">${opt(rekLijst, rekVoorstel(g), '— standaard —')}</select></label>`).join('')}
       <label class="f">Standaard (regels zonder rekening)<select name="rek_standaard">${opt(rekLijst, appInstelling('rlz_rek_standaard') || '', '— geen (Reeleezee kiest) —')}</select></label></div>`
-      : '<p class="muted">Geen grootboekrekeningen ontvangen van Reeleezee. Reeleezee kiest dan zelf de omzetrekening.</p>'}
+      : `<p class="muted">Geen grootboekrekeningen ontvangen van Reeleezee. Reeleezee kiest dan zelf de omzetrekening.${cache.rekeningenFout ? `<br><small>Reden: ${e(cache.rekeningenFout)}</small>` : ''}</p>`}
     <label class="check"><input type="checkbox" name="rlz_auto" value="1"${appInstelling('rlz_auto') === '1' ? ' checked' : ''}> Facturen na versturen automatisch als concept naar Reeleezee zetten</label>
     <div class="actions"><button class="btn primary">${icoon('check')}Opslaan</button></div>
   </form>

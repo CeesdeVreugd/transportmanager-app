@@ -123,6 +123,17 @@ async function lijst(paden, inlog) {
   return { ok: false, items: [], tekst: laatste ? laatste.tekst : 'Onbekende fout' };
 }
 
+// Reeleezee geeft percentages soms als fractie (0.21 = 21%).
+const breuk = (n) => (n > 0 && n < 1 ? Math.round(n * 10000) / 100 : n);
+// Percentage van een btw-tarief: uit een getalveld, anders uit de naam ("(21%)").
+function rlzPercentage(x) {
+  for (const v of [x.Percentage, x.Rate, x.VatPercentage, x.CurrentPeriodicVatRate && x.CurrentPeriodicVatRate.Percentage]) {
+    if (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) return breuk(Number(v));
+  }
+  const m = String(x.Description || x.Name || '').match(/(\d+(?:[.,]\d+)?)\s*%/);
+  return m ? breuk(Number(m[1].replace(',', '.'))) : null;
+}
+
 export async function rlzAdministraties(inlog = rlzInlog()) {
   const r = await lijst(['/Administrations'], inlog);
   if (!r.ok) return r;
@@ -140,24 +151,28 @@ export async function rlzLijstenVerversen(admin = rlzAdmin()) {
   const tarieven = t.items.map((x) => ({
     id: x.id,
     naam: x.Description || x.Name || (x.DescriptionTranslations && Object.values(x.DescriptionTranslations)[0]) || x.id,
-    pct: x.Percentage ?? (x.CurrentPeriodicVatRate && x.CurrentPeriodicVatRate.Percentage) ?? null,
-    verlegd: !!x.IsRelayed,
-    vrij: !!x.IsExcempt,
+    pct: rlzPercentage(x),
+    verlegd: !!x.IsRelayed || /verlegd/i.test(x.Description || x.Name || ''),
+    vrij: !!x.IsExcempt || /vrijgesteld|geen btw/i.test(x.Description || x.Name || ''),
   }));
-  const rek = await lijst([`/${a}/Accounts`, `/${a}/LedgerAccounts`]);
+  const rek = await lijst([`/${a}/Accounts`, `/${a}/LedgerAccounts`, `/${a}/GeneralLedgerAccounts`]);
   const rekeningen = rek.ok
     ? rek.items
         .filter((x) => !x.IsTotalAccount)
         .map((x) => ({ id: x.id, nummer: x.AccountNumber || x.Number || '', naam: x.Description || x.Name || '' }))
         .sort((x, y) => String(x.nummer).localeCompare(String(y.nummer), 'nl', { numeric: true }))
     : [];
-  zetCache({ tarieven, rekeningen });
+  zetCache({ tarieven, rekeningen, rekeningenFout: rek.ok ? (rek.items.length ? '' : 'Reeleezee gaf een lege lijst.') : rek.tekst });
   return { ok: true, tarieven, rekeningen, rekeningenFout: rek.ok ? '' : rek.tekst };
 }
 
 // Voorstel: welk Reeleezee-tarief hoort bij welke btw-code van de app.
 export function rlzTariefVoorstel(code, tarieven) {
-  const pct = (x) => Number(x.pct);
+  tarieven = tarieven || [];
+  const pct = (x) => (x.pct === null || x.pct === undefined ? NaN : Number(x.pct));
+  tarieven = tarieven
+    .filter((x) => !/zelf|specific|handmatig|buitenland|\beu\b|ex.?eu|import|export|vooruit|achteraf|auto/i.test(x.naam))
+    .sort((x, y) => (/^nl\b/i.test(y.naam) ? 1 : 0) - (/^nl\b/i.test(x.naam) ? 1 : 0));
   if (code === 'verlegd') return (tarieven.find((x) => x.verlegd) || {}).id || '';
   if (code === 'vrij') return (tarieven.find((x) => x.vrij) || {}).id || '';
   const doel = { hoog: 21, laag: 9, nul: 0 }[code];
