@@ -1800,7 +1800,7 @@ function pagFactuur(f, gebruiker, url) {
     <h2>Factuurgegevens</h2>
     <div class="fgrid">
       <label class="f full">Referentie op de factuur<select name="referentie_niveau"${F}><option value="hoofd"${f.referentie_niveau !== 'regel' ? ' selected' : ''}>Op de voorkant (hoofdniveau)</option><option value="regel"${f.referentie_niveau === 'regel' ? ' selected' : ''}>Per regel (regelniveau)</option></select></label>
-      <label class="f">Uw referentie (inkoopnummer klant)${f.referentie_niveau === 'regel' ? ' <span class="muted small">(niet op de voorkant)</span>' : ''}<input type="text" name="uw_referentie" maxlength="100" value="${e(f.uw_referentie || '')}"${F}></label>
+      <label class="f">Uw referentie<input type="text" name="uw_referentie" maxlength="100" placeholder="inkoopnummer van de klant" value="${e(f.uw_referentie || '')}"${F}>${f.referentie_niveau === 'regel' ? '<span class="hint">Staat bij "per regel" niet op de voorkant.</span>' : ''}</label>
       <label class="f">Onze referentie<input type="text" name="onze_referentie" maxlength="100" value="${e(f.onze_referentie || '')}"${F}></label>
       <label class="f">Betaaltermijn (dagen)<input type="number" min="0" max="365" name="betaaltermijn" value="${e(f.betaaltermijn)}"${F}></label>
       <label class="f">Taal van de factuur<select name="taal"${F}>${TALEN.map(([k, l]) => `<option value="${k}"${taalCode(f.taal) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
