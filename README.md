@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 106 (106.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 108 (108.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V106.zip
-└── transportmanager-app-V106\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V108.zip
+└── transportmanager-app-V108\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Reeleezee: waar staat het e-mailadres? (V108)
+- "Voorbeeld ophalen" (Beheer → Koppelingen → Reeleezee) toont nu ook een relatie met e-mailadres volledig ($expand=*) en de contactpersonen, om e-mail ook naar Reeleezee te kunnen sturen. Alleen lezen.
+
+## Relaties-sync: factuur-e-mail niet meer teruggezet (V107)
+- Een in de app gewijzigd factuur-e-mailadres werd bij de tweede sync teruggezet naar het adres uit Reeleezee. De sync onthoudt nu het Reeleezee-adres en neemt het alleen over als het in Reeleezee echt is gewijzigd of als het in de app leeg is.
 
 ## Tijden in Nederlandse tijd (V106)
 - Logboek van facturen, back-ups, meldingen en incidenten tonen de tijd nu in Nederlandse tijd (was UTC, een uur te vroeg; in de zomer twee uur).

@@ -99,8 +99,12 @@ export async function maakPlan() {
         // E-mail staat in Reeleezee bij een contactpersoon en is via de API niet te schrijven:
         // alleen van Reeleezee naar de app.
         if (veld === 'email') {
+          // Alleen overnemen als de app leeg is of als het adres in Reeleezee sinds de vorige
+          // sync echt is gewijzigd (V107: vergelijken met het onthouden Reeleezee-adres,
+          // niet met dat van de app – anders werd een nieuw app-adres teruggezet).
           if (!nr) continue;
-          if (!na || (s !== undefined && na === s)) plan.naarApp.push(item);
+          const vorigRlz = snap && 'email_rlz' in snap ? snap.email_rlz : undefined;
+          if (!na || (vorigRlz !== undefined && nr !== vorigRlz)) plan.naarApp.push(item);
           else plan.alleenApp.push(item);
           continue;
         }
@@ -310,6 +314,7 @@ export async function voerUit(plan, { keuzes = {}, gebruiker = null, auto = fals
         if (nogOpen.has(`${k.id}|${veld}`) || nietOvergenomen.has(`${k.id}|${veld}`)) continue;
         if (mislukt.has(k.id) && perRelatie.has(k.rlz_id) && perRelatie.get(k.rlz_id).velden.has(veld)) continue;
         snap[veld] = norm(veld, a[veld]);
+        if (veld === 'email') snap.email_rlz = norm('email', rlzWaarden(nuCache.get(k.rlz_id)).email);
       }
       db.prepare('UPDATE klanten SET rlz_sync = ? WHERE id = ?').run(JSON.stringify(snap), k.id);
     }

@@ -2555,6 +2555,25 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
           tekst += `\n\n// Onderdelen van de administratie\n${adm.join('\n')}`;
           if (appInstelling('rlz_pdf_proef')) tekst += `\n\n// PDF-zoektocht bij ophalen: ${appInstelling('rlz_pdf_proef')} → ${appInstelling('rlz_pdf_pad')}`;
         }
+        // E-mailadres van een relatie: waar staat het? (V108, alleen lezen)
+        {
+          const metMail = (rlz.rlzCache().klanten || []).find((c) => c.email && !c.gearchiveerd);
+          if (metMail) {
+            const cid = encodeURIComponent(metMail.id);
+            const vol = await rlz.rlzVraag('GET', `/${a}/Customers/${cid}?$expand=*`);
+            const relevant = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => /mail|communic|contact|channel|address/i.test(k)));
+            tekst += `\n\n// E-MAIL: relatie ${metMail.naam} (${metMail.email}) met $expand=* (status ${vol.status})\n// velden: ${vol.ok && vol.data ? Object.keys(vol.data).join(', ') : vol.tekst}\n${vol.ok && vol.data ? JSON.stringify(relevant(vol.data), null, 1).slice(0, 6000) : ''}`;
+            const cp = await rlz.rlzVraag('GET', `/${a}/Customers/${cid}/ContactPersons?$expand=*`);
+            tekst += `\n\n// E-MAIL: contactpersonen met $expand=* (status ${cp.status})\n${cp.ok ? JSON.stringify(cp.data, null, 1).slice(0, 6000) : cp.tekst}`;
+            const eerste = cp.ok ? (Array.isArray(cp.data) ? cp.data : (cp.data && cp.data.value) || [])[0] : null;
+            if (eerste && eerste.id) {
+              for (const pad of [`/${a}/ContactPersons/${encodeURIComponent(eerste.id)}?$expand=*`, `/${a}/Customers/${cid}/ContactPersons/${encodeURIComponent(eerste.id)}?$expand=*`]) {
+                const r = await rlz.rlzVraag('GET', pad);
+                tekst += `\n\n// E-MAIL: ${pad.replace(/\/[0-9a-f-]{36}/gi, '/{id}')} (status ${r.status})\n${r.ok ? JSON.stringify(relevant(r.data), null, 1).slice(0, 4000) : ''}`;
+              }
+            }
+          } else tekst += '\n\n// E-MAIL: geen relatie met e-mailadres gevonden (eerst relaties synchroniseren).';
+        }
         // Klanten: hoeveel, en één volledig (veldnamen voor het koppelen van relaties).
         const kl = await rlz.rlzVraag('GET', `/${a}/Customers?$top=3`);
         const klRijen = Array.isArray(kl.data) ? kl.data : (kl.data && kl.data.value) || [];
