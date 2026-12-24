@@ -263,6 +263,20 @@ export function metRegelDatum(regels, taal = 'nl') {
   });
 }
 
+/**
+ * Referentie per regel (V104): bij referentie_niveau 'regel' komt onder elke
+ * regel met een eigen referentie "Uw referentie: …" (niet als die er al staat).
+ */
+export function metRegelReferentie(f, regels, taal = 'nl') {
+  if (!f || f.referentie_niveau !== 'regel' || !Array.isArray(regels)) return regels;
+  const label = tekst(taalCode(taal)).uwReferentie;
+  return regels.map((r) => {
+    const ref = String(r.referentie || '').trim();
+    if (!ref || String(r.omschrijving || '').includes(ref)) return r;
+    return { ...r, omschrijving: `${r.omschrijving || ''}\n${label}: ${ref}`.trim() };
+  });
+}
+
 export function rond(n) {
   const v = Number(n) || 0;
   return (Math.sign(v) * Math.round(Math.abs(v) * 100 + 1e-9)) / 100;
@@ -316,7 +330,7 @@ export function berekenTotalen(regels) {
 export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, creditVanNummer = null, rit = null, voorbeeld = false }) {
   const pdf = new Pdf();
   const taal = taalCode(f.taal || (klant && klant.taal));
-  regels = metRegelDatum(regels, taal);
+  regels = metRegelReferentie(f, metRegelDatum(regels, taal), taal);
   const t = tekst(taal);
   // Bedragen en korte datums in Nederlandse notatie (zoals de huisstijl), teksten vertaald.
   const euro = (n) => euroT(n, 'nl');
@@ -434,8 +448,8 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
   ];
   const labelB = Math.max(...meta.map(([k]) => tekstBreedte(k, 10))) + 8;
   // Referentie van de klant rechts naast de factuurgegevens, vetgedrukt.
-  {
-    // Uw referentie: aanhef altijd, waarde vet als die er is.
+  if (f.referentie_niveau !== 'regel') {
+    // Uw referentie: aanhef altijd, waarde vet als die er is (bij "per regel" niet op de voorkant).
     const RXR = 330;
     const label = `${t.uwReferentie}: `;
     pdf.tekst(RXR, y, label, { grootte: 10, vet: true, kleur: ZW });
@@ -606,7 +620,7 @@ function adresXml(a0) {
  * boekhoudpakket (Reeleezee, SnelStart) de factuur exact kan overnemen.
  */
 export function maakFactuurUbl({ f, klant, bedrijf, regels, pdf, creditVanNummer = null }) {
-  regels = metRegelDatum(regels, taalCode(f.taal || (klant && klant.taal)));
+  regels = metRegelReferentie(f, metRegelDatum(regels, taalCode(f.taal || (klant && klant.taal))), taalCode(f.taal || (klant && klant.taal)));
   const isCredit = f.soort === 'credit';
   const teken = isCredit ? -1 : 1; // creditnota: bedragen positief
   const t = berekenTotalen(regels);
@@ -782,7 +796,7 @@ function rlzBtwCategorie(code, pct, metId) {
 }
 
 export function maakReeleezeeXml({ f, klant, bedrijf, regels }) {
-  regels = metRegelDatum(regels, taalCode(f.taal || (klant && klant.taal)));
+  regels = metRegelReferentie(f, metRegelDatum(regels, taalCode(f.taal || (klant && klant.taal))), taalCode(f.taal || (klant && klant.taal)));
   const teken = f.soort === 'credit' ? -1 : 1;
   const t = berekenTotalen(regels);
   const kvk = String(bedrijf.kvk || '').replace(/\D/g, '');

@@ -1562,3 +1562,5 @@ table.sorteerbaar th[aria-sort="descending"]::after { content: ' ▼'; font-size
 .stapnr{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent,#2563eb);color:#fff;font-size:12px;margin-right:4px}
 pre.codeblok{max-height:420px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;white-space:pre-wrap;word-break:break-word}
 ul.synclijst{margin:4px 0 14px;padding-left:20px;line-height:1.7}
+/* V104 referentie per factuurregel */
+.factuurregel input.regel-ref{margin-top:4px;font-size:13px;width:100%}

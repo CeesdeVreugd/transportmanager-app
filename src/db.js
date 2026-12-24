@@ -977,6 +977,9 @@ voegKolomToeIndienNodig('facturen', 'rlz_gecontroleerd', 'TEXT');
 voegKolomToeIndienNodig('facturen', 'herkomst', "TEXT NOT NULL DEFAULT 'app'");
 // V100: grootboek gekoppeld aan Reeleezee.
 voegKolomToeIndienNodig('grootboekrekeningen', 'rlz_id', 'TEXT');
+// V104: referentie op hoofdniveau (voorkant) of per factuurregel.
+voegKolomToeIndienNodig('facturen', 'referentie_niveau', "TEXT NOT NULL DEFAULT 'hoofd'");
+voegKolomToeIndienNodig('factuurregels', 'referentie', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'rlz_sync', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'gearchiveerd', 'INTEGER NOT NULL DEFAULT 0');
 // V89: relatiesoorten zijn klant en leverancier. "Transporteur" (opdrachtgever waarvoor we rijden) = klant.

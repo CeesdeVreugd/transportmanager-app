@@ -29,7 +29,7 @@ import { stuurPushNaarGebruiker } from './push.js';
 import { verstuurMailMetBijlagen, mailIngesteld, zakelijkeMailHtml } from './mail.js';
 import { TALEN, taalCode, tekst, datumT } from './talen.js';
 import { regieSoort, DOC_SOORTEN } from './ritten.js';
-import { maakFactuurPdf, maakFactuurUbl, maakReeleezeeXml, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode, straatEnNummer, metRegelDatum } from './factuurdocument.js';
+import { maakFactuurPdf, maakFactuurUbl, maakReeleezeeXml, berekenTotalen, BTW, euro, rond, adresAangevuld, landCode, straatEnNummer, metRegelDatum, metRegelReferentie } from './factuurdocument.js';
 import { huidigeDatum } from './tijd.js';
 import { beheerTabs } from './beheer.js';
 import { randomUUID } from 'node:crypto';
@@ -292,6 +292,9 @@ function geregistreerdeRitRegels(rit, klant, h) {
   return regels;
 }
 function ritRegels(rit, klant, h) {
+  return ritRegelsBasis(rit, klant, h).map((l) => ({ referentie: rit.referentie || null, ...l }));
+}
+function ritRegelsBasis(rit, klant, h) {
   if (rit.soort === 'registratie') return geregistreerdeRitRegels(rit, klant, h);
   const gb = grootboekOpNummer('8000');
   const traject = `${plaatsUitAdres(rit.ophaal_adres)} → ${plaatsUitAdres(rit.aflever_adres)}${rit.afstand_km ? `, ${Math.round(rit.afstand_km)} km` : ''}`;
@@ -497,8 +500,8 @@ function herberekenTotalen(factuurId) {
 }
 const insRegel = () =>
   db.prepare(
-    `INSERT INTO factuurregels (id, factuur_id, volgorde, datum, omschrijving, aantal, eenheid, prijs, btw_code, btw_percentage, bedrag_excl, grootboek_id, bron_type, bron_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO factuurregels (id, factuur_id, volgorde, datum, omschrijving, aantal, eenheid, prijs, btw_code, btw_percentage, bedrag_excl, grootboek_id, bron_type, bron_id, referentie)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 function voegRegelToe(factuurId, r, volgorde) {
   const code = BTW[r.btw_code] ? r.btw_code : 'hoog';
@@ -516,8 +519,17 @@ function voegRegelToe(factuurId, r, volgorde) {
     r2(r.aantal * r.prijs),
     r.grootboek_id || null,
     r.bron_type || null,
-    r.bron_id || null
+    r.bron_id || null,
+    r.referentie ? String(r.referentie).trim().slice(0, 100) || null : null
   );
+}
+// Referentie per regel of op de voorkant (V104): één referentie → voorkant,
+// meerdere verschillende → per regel.
+function stelReferentieIn(factuurId) {
+  const f = db.prepare('SELECT uw_referentie FROM facturen WHERE id = ?').get(factuurId);
+  const refs = [...new Set(db.prepare('SELECT referentie FROM factuurregels WHERE factuur_id = ? AND referentie IS NOT NULL').all(factuurId).map((r) => r.referentie))];
+  if (refs.length > 1) db.prepare("UPDATE facturen SET referentie_niveau = 'regel' WHERE id = ?").run(factuurId);
+  else if (refs.length === 1 && !f.uw_referentie) db.prepare('UPDATE facturen SET uw_referentie = ? WHERE id = ?').run(refs[0], factuurId);
 }
 const BRON_TABEL = { rit: 'ritten', opdracht: 'opdrachten', zending: 'rit_zendingen' };
 const bronTabel = (type) => BRON_TABEL[type] || 'opdrachten';
@@ -582,7 +594,6 @@ function factuurVoorZendingen(zs, klant, gebruiker) {
     `${t.rit} ${rit.ritnummer}${z.omschrijving ? ` – ${z.omschrijving}` : ''}${z.pallets ? ` (${String(z.pallets).replace('.', ',')} ${Number(z.pallets) === 1 ? t.eenheden.pallet : { nl: 'pallets', de: 'Paletten', en: 'pallets', fr: 'palettes' }[taalCode(klant.taal)]})` : ''}`,
     z.laad_adres ? `${t.laden}: ${zonderDubbel(z.laad_adres)}` : '',
     z.los_adres ? `${t.lossen}: ${zonderDubbel(z.los_adres)}` : '',
-    zs.length > 1 && z.referentie ? `${t.uwReferentie || 'Uw referentie'}: ${z.referentie}` : '',
   ].filter(Boolean);
   voegRegelToe(
     id,
@@ -596,12 +607,14 @@ function factuurVoorZendingen(zs, klant, gebruiker) {
       grootboek_id: gb ? gb.id : null,
       bron_type: 'zending',
       bron_id: z.id,
+      referentie: z.referentie || null,
     },
     i
   );
   zetBronStatus('zending', z.id, 'gefactureerd', id);
   });
   herberekenTotalen(id);
+  stelReferentieIn(id);
   log(id, gebruiker, 'Concept gemaakt', `Rit ${rit.ritnummer}, ${zs.length === 1 ? 'zending' : `${zs.length} zendingen`} ${klant.naam}`);
   return id;
 }
@@ -647,6 +660,7 @@ function factuurVanVrijgegeven(klantId, gebruiker, h, { alleenRitId = null, alle
       for (const r of verzamelRitten) zetBronStatus('rit', r.id, 'gefactureerd', id);
       for (const o of opdrachten) zetBronStatus('opdracht', o.id, 'gefactureerd', id);
       herberekenTotalen(id);
+      stelReferentieIn(id);
       log(id, gebruiker, 'Concept gemaakt', `${verzamelRitten.length} rit(ten), ${opdrachten.length} dag(en) uren`);
       ids.push(id);
     }
@@ -1016,7 +1030,7 @@ function rlzRegels(f) {
     .prepare('SELECT r.*, g.nummer AS gb_nummer FROM factuurregels r LEFT JOIN grootboekrekeningen g ON g.id = r.grootboek_id WHERE r.factuur_id = ? ORDER BY r.volgorde, r.rowid')
     .all(f.id);
   const mist = new Set();
-  const uit = metRegelDatum(regels, taalCode(f.taal)).map((r) => {
+  const uit = metRegelReferentie(f, metRegelDatum(regels, taalCode(f.taal)), taalCode(f.taal)).map((r) => {
     const tariefId = btwKaart[r.btw_code] || '';
     if (!tariefId) mist.add(`btw-tarief voor "${(BTW[r.btw_code] || BTW.hoog).label}"`);
     const rekeningId = (r.grootboek_id && rekKaart[r.grootboek_id]) || standaardRek;
@@ -1672,13 +1686,13 @@ function btwOpties(gekozen) {
 
 function regelRijHtml(r = {}, bewerkbaar = true) {
   if (!bewerkbaar) {
-    return `<tr><td>${datumNl(r.datum) || ''}</td><td>${e(r.omschrijving)}${r.bron_type ? ` <span class="badge">${r.bron_type === 'rit' ? 'Rit' : r.bron_type === 'zending' ? 'Zending' : 'Uren'}</span>` : ''}</td>
+    return `<tr><td>${datumNl(r.datum) || ''}</td><td>${e(r.omschrijving)}${r.referentie ? `<div class="small muted">Ref.: ${e(r.referentie)}</div>` : ''}${r.bron_type ? ` <span class="badge">${r.bron_type === 'rit' ? 'Rit' : r.bron_type === 'zending' ? 'Zending' : 'Uren'}</span>` : ''}</td>
       <td class="num">${e(String(r.aantal).replace('.', ','))} ${e(r.eenheid || '')}</td><td class="num">${euro(r.prijs)}</td>
       <td>${e((BTW[r.btw_code] || BTW.hoog).label)}</td><td class="hide-m small muted">${e(r.grootboek_nummer || '')}</td><td class="num"><b>${euro(r.bedrag_excl)}</b></td></tr>`;
   }
   return `<tr class="factuurregel">
     <td data-label="Datum"><input type="hidden" name="regel_id" value="${e(r.id || '')}"><input type="date" name="regel_datum" value="${e(r.datum || '')}">${r.bron_type ? `<div><span class="badge">${r.bron_type === 'rit' ? 'Rit' : r.bron_type === 'zending' ? 'Zending' : 'Uren'}</span></div>` : ''}</td>
-    <td data-label="Omschrijving"><textarea name="regel_omschrijving" rows="2" required>${e(r.omschrijving || '')}</textarea></td>
+    <td data-label="Omschrijving"><textarea name="regel_omschrijving" rows="2" required>${e(r.omschrijving || '')}</textarea><input type="text" name="regel_referentie" value="${e(r.referentie || '')}" maxlength="100" placeholder="Referentie van deze regel" class="regel-ref"></td>
     <td data-label="Aantal"><input type="text" inputmode="decimal" name="regel_aantal" value="${e(r.aantal != null ? String(r.aantal).replace('.', ',') : '1')}" class="smal"></td>
     <td data-label="Eenheid"><input type="text" name="regel_eenheid" value="${e(r.eenheid || '')}" class="smal" list="eenheden"></td>
     <td data-label="Prijs"><input type="text" inputmode="decimal" name="regel_prijs" value="${e(r.prijs != null ? String(r.prijs).replace('.', ',') : '')}" class="smal${r.id && !r.prijs ? ' leegprijs' : ''}"></td>
@@ -1785,7 +1799,8 @@ function pagFactuur(f, gebruiker, url) {
     ? `<section class="card form vrij">
     <h2>Factuurgegevens</h2>
     <div class="fgrid">
-      <label class="f">Uw referentie (inkoopnummer klant)<input type="text" name="uw_referentie" maxlength="100" value="${e(f.uw_referentie || '')}"${F}></label>
+      <label class="f full">Referentie op de factuur<select name="referentie_niveau"${F}><option value="hoofd"${f.referentie_niveau !== 'regel' ? ' selected' : ''}>Op de voorkant (hoofdniveau)</option><option value="regel"${f.referentie_niveau === 'regel' ? ' selected' : ''}>Per regel (regelniveau)</option></select></label>
+      <label class="f">Uw referentie (inkoopnummer klant)${f.referentie_niveau === 'regel' ? ' <span class="muted small">(niet op de voorkant)</span>' : ''}<input type="text" name="uw_referentie" maxlength="100" value="${e(f.uw_referentie || '')}"${F}></label>
       <label class="f">Onze referentie<input type="text" name="onze_referentie" maxlength="100" value="${e(f.onze_referentie || '')}"${F}></label>
       <label class="f">Betaaltermijn (dagen)<input type="number" min="0" max="365" name="betaaltermijn" value="${e(f.betaaltermijn)}"${F}></label>
       <label class="f">Taal van de factuur<select name="taal"${F}>${TALEN.map(([k, l]) => `<option value="${k}"${taalCode(f.taal) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1795,7 +1810,8 @@ function pagFactuur(f, gebruiker, url) {
     : `<section class="card"><h2>Factuurgegevens</h2><dl class="kv small">
       <dt>Factuurdatum</dt><dd>${datumNl(f.factuurdatum) || '—'}</dd>
       ${f.soort === 'factuur' ? `<dt>Vervaldatum</dt><dd>${datumNl(f.vervaldatum) || '—'}</dd>` : ''}
-      <dt>Uw referentie</dt><dd>${e(f.uw_referentie || '—')}</dd>
+      <dt>Referentie</dt><dd>${f.referentie_niveau === 'regel' ? 'Per regel' : 'Op de voorkant'}</dd>
+      ${f.referentie_niveau !== 'regel' ? `<dt>Uw referentie</dt><dd>${e(f.uw_referentie || '—')}</dd>` : ''}
       <dt>Onze referentie</dt><dd>${e(f.onze_referentie || '—')}</dd>
       <dt>Taal</dt><dd>${e((TALEN.find(([k]) => k === taalCode(f.taal)) || [])[1] || 'Nederlands')}</dd>
       ${f.opmerking ? `<dt>Opmerking</dt><dd>${e(f.opmerking)}</dd>` : ''}
@@ -2660,6 +2676,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
         db.exec('ROLLBACK');
         return terugNaar(hier, { fout: 'Alleen een concept kan worden aangepast.' }), true;
       }
+      db.prepare("UPDATE facturen SET referentie_niveau = ? WHERE id = ?").run(v.referentie_niveau === 'regel' ? 'regel' : 'hoofd', f.id);
       db.prepare("UPDATE facturen SET betaaltermijn = ?, uw_referentie = ?, onze_referentie = ?, opmerking = ?, taal = COALESCE(?, taal), bijgewerkt_op = datetime('now') WHERE id = ?").run(
         Math.min(365, Math.max(0, parseInt(v.betaaltermijn, 10) || 30)),
         String(v.uw_referentie || '').trim().slice(0, 100) || null,
@@ -2669,7 +2686,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
         f.id
       );
       const vrijTeGeven = [];
-      const vals = { datum: a('regel_datum'), oms: a('regel_omschrijving'), aantal: a('regel_aantal'), eenheid: a('regel_eenheid'), prijs: a('regel_prijs'), btw: a('regel_btw'), gb: a('regel_grootboek') };
+      const vals = { ref: a('regel_referentie'), datum: a('regel_datum'), oms: a('regel_omschrijving'), aantal: a('regel_aantal'), eenheid: a('regel_eenheid'), prijs: a('regel_prijs'), btw: a('regel_btw'), gb: a('regel_grootboek') };
       let volgorde = 0;
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
@@ -2688,10 +2705,10 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
         const gb = geldigeGb.has(String(vals.gb[i])) ? Number(vals.gb[i]) : null;
         if (id) {
           db.prepare(
-            'UPDATE factuurregels SET volgorde = ?, datum = ?, omschrijving = ?, aantal = ?, eenheid = ?, prijs = ?, btw_code = ?, btw_percentage = ?, bedrag_excl = ?, grootboek_id = ? WHERE id = ? AND factuur_id = ?'
-          ).run(volgorde++, vals.datum[i] || null, oms.slice(0, 500) || 'Regel', r2(aantal), String(vals.eenheid[i] || '').slice(0, 20) || null, r2(prijs), code, BTW[code].pct, r2(aantal * prijs), gb, id, f.id);
+            'UPDATE factuurregels SET volgorde = ?, datum = ?, omschrijving = ?, aantal = ?, eenheid = ?, prijs = ?, btw_code = ?, btw_percentage = ?, bedrag_excl = ?, grootboek_id = ?, referentie = ? WHERE id = ? AND factuur_id = ?'
+          ).run(volgorde++, vals.datum[i] || null, oms.slice(0, 500) || 'Regel', r2(aantal), String(vals.eenheid[i] || '').slice(0, 20) || null, r2(prijs), code, BTW[code].pct, r2(aantal * prijs), gb, String(vals.ref[i] || '').trim().slice(0, 100) || null, id, f.id);
         } else {
-          voegRegelToe(f.id, { datum: vals.datum[i] || null, omschrijving: oms, aantal, eenheid: vals.eenheid[i], prijs, btw_code: code, grootboek_id: gb }, volgorde++);
+          voegRegelToe(f.id, { datum: vals.datum[i] || null, omschrijving: oms, aantal, eenheid: vals.eenheid[i], prijs, btw_code: code, grootboek_id: gb, referentie: vals.ref[i] }, volgorde++);
         }
       }
       for (const [type, bid] of vrijTeGeven) bronVrijIndienLos(type, bid, f.id);
@@ -2838,15 +2855,16 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     haalRegels(f.id).forEach((r, i) =>
       voegRegelToe(
         id,
-        { datum: r.datum, omschrijving: r.omschrijving, aantal: r.aantal, eenheid: r.eenheid, prijs: -r.prijs, btw_code: r.btw_code, grootboek_id: r.grootboek_id, bron_type: r.bron_type, bron_id: r.bron_id },
+        { datum: r.datum, omschrijving: r.omschrijving, aantal: r.aantal, eenheid: r.eenheid, prijs: -r.prijs, btw_code: r.btw_code, grootboek_id: r.grootboek_id, bron_type: r.bron_type, bron_id: r.bron_id, referentie: r.referentie },
         i
       )
     );
-    db.prepare('UPDATE facturen SET uw_referentie = ?, onze_referentie = ?, opmerking = ?, taal = ? WHERE id = ?').run(
+    db.prepare('UPDATE facturen SET uw_referentie = ?, onze_referentie = ?, opmerking = ?, taal = ?, referentie_niveau = ? WHERE id = ?').run(
       f.uw_referentie,
       f.onze_referentie,
       tekst(f.taal).creditering(f.nummer),
       taalCode(f.taal),
+      f.referentie_niveau || 'hoofd',
       id
     );
     herberekenTotalen(id);
