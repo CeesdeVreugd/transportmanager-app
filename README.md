@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 101 (101.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 103 (103.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V101.zip
-└── transportmanager-app-V101\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V103.zip
+└── transportmanager-app-V103\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,15 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Groupage: zendingen van één klant op één factuur (V103)
+- Meerdere zendingen van dezelfde klant op één rit komen samen op één factuur, met per zending een eigen regel (laden, lossen, pallets en per regel de referentie). "Uw referentie" bovenaan bevat alle referenties.
+- Klaar om te factureren toont zo'n groep als één item ("Rit 1200 · 2 zendingen"); "Liever per zending een aparte factuur" kan nog steeds. "Al gefactureerd" werkt voor de hele groep.
+- Andere klanten op dezelfde rit krijgen hun eigen factuur.
+
+## Factuur opnieuw naar klant (V102)
+- Op elke verstuurde/definitieve/betaalde factuur: "Opnieuw naar klant sturen" met e-mailadres (aan te passen, meerdere mogelijk) en optioneel kopie naar vaste cc.
+- Gaat alleen naar de klant (niet naar de Reeleezee-inbox of de API); nummer, status en Reeleezee blijven ongewijzigd. App-facturen met PDF + XML (UBL), facturen uit Reeleezee met de PDF van Reeleezee.
 
 ## Grootboeknummers alleen uit Reeleezee (V101)
 - De grootboek-sync verwijdert rekeningen die alleen in de app staan (alleen als Reeleezee echt een rekeningschema teruggeeft). Factuurregels op zo'n rekening houden hun bedrag; de rekening valt weg.

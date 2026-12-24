@@ -405,22 +405,34 @@ function klaarItems(h) {
        WHERE z.factuur_status = 'vrijgegeven' AND z.factuur_id IS NULL AND r.status = 'afgerond' ORDER BY r.datum, r.ritnummer, z.volgorde`
     )
     .all();
+  // Zendingen van dezelfde klant op dezelfde rit: één factuur (V103).
+  const zGroepen = new Map();
   for (const z of zendingen) {
-    const bedrag = r2(z.prijs || 0);
+    const k = `${z.klant_id || ''}|${z.rit_id}`;
+    zGroepen.set(k, [...(zGroepen.get(k) || []), z]);
+  }
+  for (const zs of zGroepen.values()) {
+    const z = zs[0];
+    const regels = zs.map((x) => ({ datum: x.datum, omschrijving: `Zending${x.omschrijving ? ` – ${x.omschrijving}` : ''}${[plaatsUitAdres(x.laad_adres), plaatsUitAdres(x.los_adres)].filter(Boolean).length ? ` (${[plaatsUitAdres(x.laad_adres), plaatsUitAdres(x.los_adres)].filter(Boolean).join(' → ')})` : ''}`, aantal: 1, eenheid: 'zending', prijs: r2(x.prijs || 0) }));
+    const docs = new Map();
+    for (const x of zs) for (const d of docTelling(x.rit_id, x.id)) docs.set(d.soort, Math.max(docs.get(d.soort) || 0, d.n));
+    const refs = [...new Set(zs.map((x) => x.referentie).filter(Boolean))];
     groep(z.klant_id).items.push({
       soort: 'zending',
-      zending_id: z.id,
-      titel: `Rit ${z.ritnummer} · zending`,
+      zending_id: zs.length === 1 ? z.id : null,
+      zending_ids: zs.map((x) => x.id),
+      zendingenApart: zs.length > 1 ? zs.map((x) => ({ id: x.id, tekst: `${x.omschrijving || 'Zending'}${x.referentie ? ` · ref. ${x.referentie}` : ''} · ${euro(x.prijs || 0)}` })) : null,
+      titel: `Rit ${z.ritnummer} · ${zs.length === 1 ? 'zending' : `${zs.length} zendingen`}`,
       link: `/rit/${z.rit_id}#zendingen`,
       rit_id: z.rit_id,
       datum: z.datum,
-      referentie: z.referentie,
-      traject: [plaatsUitAdres(z.laad_adres), plaatsUitAdres(z.los_adres)].filter(Boolean).join(' → '),
-      prijsSoort: 'Groupage, vaste prijs',
-      docs: docTelling(z.rit_id, z.id),
-      regels: [{ datum: z.datum, omschrijving: `Zending${z.omschrijving ? ` – ${z.omschrijving}` : ''}`, aantal: 1, eenheid: 'zending', prijs: bedrag }],
-      bedrag,
-      zonderPrijs: !(bedrag > 0),
+      referentie: refs.join(', '),
+      traject: zs.length === 1 ? [plaatsUitAdres(z.laad_adres), plaatsUitAdres(z.los_adres)].filter(Boolean).join(' → ') : '',
+      prijsSoort: zs.length === 1 ? 'Groupage, vaste prijs' : `Groupage, ${zs.length} zendingen op één factuur`,
+      docs: [...docs].map(([soort, n]) => ({ soort, n })),
+      regels,
+      bedrag: r2(regels.reduce((t, r) => t + r.prijs, 0)),
+      zonderPrijs: regels.some((r) => !(r.prijs > 0)),
     });
   }
   const opdrachten = db
@@ -553,17 +565,24 @@ function factuurVoorRit(rit, klant, gebruiker, h) {
   log(id, gebruiker, 'Concept gemaakt', `Rit ${rit.ritnummer}`);
   return id;
 }
-// Groupage (V22): elke zending een eigen factuur aan de eigen klant.
+// Groupage (V22, V103): alle zendingen van dezelfde klant op één rit komen
+// samen op één factuur, met per zending een eigen regel.
 function factuurVoorZending(z, klant, gebruiker) {
-  const rit = db.prepare('SELECT * FROM ritten WHERE id = ?').get(z.rit_id);
+  return factuurVoorZendingen([z], klant, gebruiker);
+}
+function factuurVoorZendingen(zs, klant, gebruiker) {
+  const rit = db.prepare('SELECT * FROM ritten WHERE id = ?').get(zs[0].rit_id);
   const t = tekst(klant.taal);
   const id = maakConcept({ klantId: klant.id, gebruiker });
-  db.prepare('UPDATE facturen SET uw_referentie = ?, onze_referentie = ? WHERE id = ?').run(z.referentie || null, `${t.rit} ${rit.ritnummer}`, id);
+  const refs = [...new Set(zs.map((z) => String(z.referentie || '').trim()).filter(Boolean))];
+  db.prepare('UPDATE facturen SET uw_referentie = ?, onze_referentie = ? WHERE id = ?').run(refs.join(', ').slice(0, 200) || null, `${t.rit} ${rit.ritnummer}`, id);
   const gb = grootboekOpNummer('8000');
+  zs.forEach((z, i) => {
   const delen = [
     `${t.rit} ${rit.ritnummer}${z.omschrijving ? ` – ${z.omschrijving}` : ''}${z.pallets ? ` (${String(z.pallets).replace('.', ',')} ${Number(z.pallets) === 1 ? t.eenheden.pallet : { nl: 'pallets', de: 'Paletten', en: 'pallets', fr: 'palettes' }[taalCode(klant.taal)]})` : ''}`,
     z.laad_adres ? `${t.laden}: ${zonderDubbel(z.laad_adres)}` : '',
     z.los_adres ? `${t.lossen}: ${zonderDubbel(z.los_adres)}` : '',
+    zs.length > 1 && z.referentie ? `${t.uwReferentie || 'Uw referentie'}: ${z.referentie}` : '',
   ].filter(Boolean);
   voegRegelToe(
     id,
@@ -578,11 +597,12 @@ function factuurVoorZending(z, klant, gebruiker) {
       bron_type: 'zending',
       bron_id: z.id,
     },
-    0
+    i
   );
   zetBronStatus('zending', z.id, 'gefactureerd', id);
+  });
   herberekenTotalen(id);
-  log(id, gebruiker, 'Concept gemaakt', `Rit ${rit.ritnummer}, zending ${klant.naam}`);
+  log(id, gebruiker, 'Concept gemaakt', `Rit ${rit.ritnummer}, ${zs.length === 1 ? 'zending' : `${zs.length} zendingen`} ${klant.naam}`);
   return id;
 }
 function factuurVanVrijgegeven(klantId, gebruiker, h, { alleenRitId = null, alleenVerzamel = false, alleenZendingId = null } = {}) {
@@ -614,7 +634,9 @@ function factuurVanVrijgegeven(klantId, gebruiker, h, { alleenRitId = null, alle
   db.exec('BEGIN IMMEDIATE');
   try {
     for (const r of perRit) ids.push(factuurVoorRit(r, klant, gebruiker, h));
-    for (const z of zendingen) ids.push(factuurVoorZending(z, klant, gebruiker));
+    const perRitZ = new Map();
+    for (const z of zendingen) perRitZ.set(z.rit_id, [...(perRitZ.get(z.rit_id) || []), z]);
+    for (const zs of perRitZ.values()) ids.push(factuurVoorZendingen(zs, klant, gebruiker));
     if (verzamelRitten.length || opdrachten.length) {
       const id = maakConcept({ klantId, gebruiker });
       const regels = [];
@@ -845,6 +867,55 @@ async function verstuur(f, gebruiker) {
   } finally {
     db.prepare('UPDATE facturen SET verzenden_bezig = 0 WHERE id = ?').run(f.id);
   }
+}
+
+/**
+ * Factuur opnieuw naar alleen de klant mailen (geen Reeleezee-inbox, geen API,
+ * nummer en status blijven). Werkt ook voor facturen uit Reeleezee: die gaan
+ * met de PDF van Reeleezee.
+ */
+async function stuurNaarKlantOpnieuw(f, gebruiker, { naar = [], cc = false } = {}) {
+  if (!naar.length) return { ok: false, fout: 'Vul een geldig e-mailadres in.' };
+  if (naar.length > 10) return { ok: false, fout: 'Maximaal 10 adressen.' };
+  let pdf = null;
+  if (f.pdf_bestand) {
+    try {
+      pdf = fs.readFileSync(bestandPadVoor(f.pdf_bestand));
+    } catch {
+      pdf = null;
+    }
+  }
+  if (!pdf && f.herkomst === 'reeleezee' && f.rlz_id && rlz.rlzIngesteld()) {
+    pdf = await rlzPdfVoor(f.rlz_id).catch(() => null);
+    if (pdf) db.prepare('UPDATE facturen SET pdf_bestand = ? WHERE id = ?').run(bewaarPdf(f.nummer, pdf), f.id);
+  }
+  if (!pdf) return { ok: false, fout: 'De PDF van deze factuur is niet beschikbaar.' };
+  const klant = klantVoorFactuur(f);
+  const bijlagen = [{ naam: `${f.nummer}.pdf`, type: 'application/pdf', data: pdf }];
+  if (f.herkomst !== 'reeleezee') {
+    try {
+      bijlagen.push({ naam: `${f.nummer}.xml`, type: 'application/xml', data: actueleUbl(f) });
+    } catch {
+      /* zonder XML */
+    }
+  }
+  const sjabloon = mailSjabloon(f);
+  const res = await verstuurMailMetBijlagen({
+    van: inst('afzender'),
+    naar,
+    cc: cc ? splitsAdressen(inst('vaste_cc')) : [],
+    onderwerp: vulIn(sjabloon.onderwerp, f, klant),
+    tekst: vulIn(sjabloon.tekst, f, klant),
+    html: zakelijkeMailHtml(vulIn(sjabloon.tekst, f, klant), { afzenderNaam: inst('bedrijf_naam') || undefined, afdeling: tekst(f.taal).afdeling }),
+    bijlagen,
+  });
+  if (!res.ok) {
+    log(f, gebruiker, 'Opnieuw naar klant mislukt', res.fout || '');
+    return { ok: false, fout: `Versturen mislukt: ${res.fout || 'onbekende fout'}` };
+  }
+  if (f.status === 'definitief') db.prepare("UPDATE facturen SET status = 'verstuurd', verstuurd_op = ?, verstuurd_naar = ?, verzendfout = NULL WHERE id = ?").run(new Date().toISOString(), naar.join(', '), f.id);
+  log(f, gebruiker, res.testmodus ? 'Opnieuw naar klant (testmodus)' : 'Opnieuw naar klant verstuurd', naar.join(', '));
+  return { ok: true, naar, testmodus: res.testmodus };
 }
 
 async function verstuurBinnenClaim(f, gebruiker) {
@@ -1408,11 +1479,18 @@ function klaarItemHtml(x, magMaken, klantId) {
     : x.soort === 'oudeRit' ? '' : '<span class="badge b-warn">geen documenten</span>';
   const kop = x.link ? `<a href="${e(x.link)}"><b>${e(x.titel)}</b></a>` : `<b>${e(x.titel)}</b>`;
   const knop = magMaken
-    ? `<form method="post" action="/facturatie/maken-rit" class="inline-form"><input type="hidden" name="rit_id" value="${e(x.rit_id)}"><input type="hidden" name="klant_id" value="${e(klantId || '')}"><input type="hidden" name="terug" value="klaar">${x.zending_id ? `<input type="hidden" name="zending_id" value="${e(x.zending_id)}">` : ''}<button class="btn primary sm"${x.zonderPrijs ? ' data-confirm="Op deze factuur staat een regel zonder prijs of aantal. Toch een concept maken?"' : ''}>${icoon('plus')}Factuur maken</button></form>`
+    ? `<form method="post" action="/facturatie/maken-rit" class="inline-form"><input type="hidden" name="rit_id" value="${e(x.rit_id)}"><input type="hidden" name="klant_id" value="${e(klantId || '')}"><input type="hidden" name="terug" value="klaar">${x.zending_id ? `<input type="hidden" name="zending_id" value="${e(x.zending_id)}">` : ''}${x.zending_ids ? '<input type="hidden" name="alleen_klant" value="1">' : ''}<button class="btn primary sm"${x.zonderPrijs ? ' data-confirm="Op deze factuur staat een regel zonder prijs of aantal. Toch een concept maken?"' : ''}>${icoon('plus')}Factuur maken</button></form>`
     : '';
+  const buitenId = x.zending_ids ? x.zending_ids.join(',') : x.rit_id;
   const buiten = magMaken
-    ? `<form method="post" action="/facturatie/buiten-app" class="inline-form"><input type="hidden" name="bron" value="${x.zending_id ? 'zending' : 'rit'}"><input type="hidden" name="id" value="${e(x.zending_id || x.rit_id)}"><button class="btn ghost sm" data-confirm="${e(x.titel)} op gefactureerd zetten zonder factuur te maken? Gebruik dit alleen als deze al buiten de app om is gefactureerd.">${icoon('check')}Al gefactureerd</button></form>`
+    ? `<form method="post" action="/facturatie/buiten-app" class="inline-form"><input type="hidden" name="bron" value="${x.zending_ids ? 'zending' : 'rit'}"><input type="hidden" name="id" value="${e(buitenId)}"><button class="btn ghost sm" data-confirm="${e(x.titel)} op gefactureerd zetten zonder factuur te maken? Gebruik dit alleen als deze al buiten de app om is gefactureerd.">${icoon('check')}Al gefactureerd</button></form>`
     : '';
+  const apart =
+    magMaken && x.zendingenApart
+      ? `<details class="klaar-detail"><summary>Liever per zending een aparte factuur</summary><div style="padding:6px 0">${x.zendingenApart
+          .map((z) => `<form method="post" action="/facturatie/maken-rit" class="inline-form" style="margin:3px 0"><input type="hidden" name="rit_id" value="${e(x.rit_id)}"><input type="hidden" name="klant_id" value="${e(klantId || '')}"><input type="hidden" name="terug" value="klaar"><input type="hidden" name="zending_id" value="${e(z.id)}"><button class="btn ghost sm">${icoon('plus')}Aparte factuur: ${e(z.tekst)}</button></form>`)
+          .join('')}</div></details>`
+      : '';
   return `<div class="klaar-item">
   <div class="klaar-info">
     <div class="klaar-titel">${kop} <span class="muted">· ${datumNl(x.datum)}</span>${x.zonderPrijs ? ' <span class="badge b-warn">prijs ontbreekt</span>' : ''}</div>
@@ -1422,6 +1500,7 @@ function klaarItemHtml(x, magMaken, klantId) {
   <div class="klaar-bedrag">${euro(x.bedrag)}</div>
   <div class="klaar-knop">${knop}${buiten}</div>
   <details class="klaar-detail"><summary>Factuurregels (${x.regels.length})</summary>${regelsTabelHtml(x.regels)}</details>
+  ${apart}
 </div>`;
 }
 function klaarVerzamelHtml(v, magMaken, klantId) {
@@ -1493,7 +1572,7 @@ function pagOverzicht(gebruiker, url, h) {
   let inhoud = '';
   if (actief === 'klaar') {
     inhoud = klaar.length
-      ? `<p class="muted small klaar-uitleg">Elke rit wordt een eigen factuur (bij groupage elke zending). Dagen die zonder rit zijn geregistreerd gaan per klant samen op één verzamelfactuur. Klik op <b>Factuurregels</b> om te zien wat er op de factuur komt.</p>
+      ? `<p class="muted small klaar-uitleg">Elke rit wordt een eigen factuur (bij groupage één factuur per klant, met alle zendingen van die klant op de rit). Dagen die zonder rit zijn geregistreerd gaan per klant samen op één verzamelfactuur. Klik op <b>Factuurregels</b> om te zien wat er op de factuur komt.</p>
 ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
       : `<div class="card"><div class="empty">Er staat niets klaar. Zet een afgeronde rit klaar met de knop <b>Klaarzetten voor facturatie</b> op de rit (of in <a href="/rit?tab=afgerond">Ritten → Afgerond</a>).</div></div>`;
   } else {
@@ -1643,7 +1722,19 @@ function pagFactuur(f, gebruiker, url) {
       );
     }
   }
+  // Opnieuw naar alleen de klant (V102): ook voor facturen uit Reeleezee.
+  const naarKlantHtml =
+    f.nummer && magBewerken && ['verstuurd', 'betaald', 'definitief'].includes(f.status)
+      ? `<details class="uitklap licht"><summary>${icoon('stuur')}Opnieuw naar klant sturen</summary>
+<form method="post" action="/facturatie/${e(f.id)}/naarklant" class="form" style="padding:8px 12px 12px">
+  <label class="f">Naar (e-mailadres, meerdere met een komma)<input type="text" name="naar" value="${e(naar.join(', '))}" required maxlength="500"></label>
+  <label class="check"><input type="checkbox" name="cc" value="1"${inst('vaste_cc') ? ' checked' : ''}> Kopie naar vaste cc${inst('vaste_cc') ? ` (${e(inst('vaste_cc'))})` : ''}</label>
+  <p class="hint" style="margin:4px 0">Gaat alleen naar de klant, met de PDF${f.herkomst === 'reeleezee' ? ' uit Reeleezee' : ' en de XML (UBL)'}. Nummer, status en Reeleezee blijven ongewijzigd.</p>
+  <button class="btn block">Versturen naar klant</button>
+</form></details>`
+      : '';
   if (f.status === 'definitief' && magBewerken) knoppen.push(form('versturen', 'Opnieuw versturen', 'btn primary'));
+  if (naarKlantHtml) knoppen.push(naarKlantHtml);
   if ((f.status === 'verstuurd' || f.status === 'definitief') && magBewerken) {
     knoppen.push(
       `<form method="post" action="/facturatie/${e(f.id)}/betaald" class="form"><label class="f">Betaald op<input type="date" name="datum" value="${huidigeDatum()}"></label><button class="btn block">${icoon('check')}Markeren als betaald</button></form>`
@@ -1746,7 +1837,7 @@ ${credits.length ? `<div class="flash info">Gecrediteerd met ${credits.map((c) =
     ${concept && f.klant_id && kan(gebruiker, 'relaties', BEWERKEN) ? `<p style="margin:8px 0 0"><a class="small" href="/planner/klanten/${e(f.klant_id)}#factuurgegevens">Klantgegevens aanpassen</a></p>` : ''}
   </section>
   <section class="card form factuur-acties vrij"><h2>${concept ? 'Versturen' : 'Acties'}</h2>${f.herkomst === 'reeleezee'
-    ? `<p class="small muted">Deze factuur is gemaakt in Reeleezee en staat hier alleen om in te zien. Status en betaling komen automatisch uit Reeleezee.</p>${magBewerken && rlz.rlzIngesteld() && f.rlz_id ? form('rlzstatus', 'Status uit Reeleezee ophalen', 'btn ghost') : ''}`
+    ? `<p class="small muted">Deze factuur is gemaakt in Reeleezee en staat hier alleen om in te zien. Status en betaling komen automatisch uit Reeleezee.</p>${naarKlantHtml}${magBewerken && rlz.rlzIngesteld() && f.rlz_id ? form('rlzstatus', 'Status uit Reeleezee ophalen', 'btn ghost') : ''}`
     : `${goedkeuringHtml}${knoppen.join('') || '<div class="small muted">Geen acties.</div>'}`}</section>
 </div>
 ${regelsHtml}
@@ -2114,9 +2205,13 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
       n = db.prepare("UPDATE ritten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven'").run(id).changes;
       wat = r ? `Rit ${r.ritnummer}` : 'Rit';
     } else if (v.bron === 'zending') {
-      n = db.prepare("UPDATE rit_zendingen SET factuur_status = 'gefactureerd' WHERE id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven'").run(id).changes;
-      if (n) synchroniseerGroupage(id);
-      wat = 'Zending';
+      const zids = id.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 100);
+      for (const zid of zids) {
+        const m = db.prepare("UPDATE rit_zendingen SET factuur_status = 'gefactureerd' WHERE id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven'").run(zid).changes;
+        if (m) synchroniseerGroupage(zid);
+        n += m;
+      }
+      wat = zids.length > 1 ? `${zids.length} zendingen` : 'Zending';
     } else if (v.bron === 'opdracht') {
       n = db.prepare("UPDATE opdrachten SET factuur_status = 'gefactureerd', gefactureerd = 1 WHERE id = ? AND factuur_id IS NULL AND factuur_status = 'vrijgegeven' AND rit_id IS NULL").run(id).changes;
       wat = 'Dag';
@@ -2175,12 +2270,12 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
         let klanten = db.prepare("SELECT DISTINCT klant_id FROM rit_zendingen WHERE rit_id = ? AND factuur_status = 'vrijgegeven' AND factuur_id IS NULL AND klant_id IS NOT NULL").all(rit.id);
         // Vanuit Klaar om te factureren: alleen deze ene zending.
         const zendingId = v.zending_id ? String(v.zending_id) : null;
-        if (zendingId) klanten = klanten.filter((k) => k.klant_id === String(v.klant_id || ''));
+        if (zendingId || v.alleen_klant === '1') klanten = klanten.filter((k) => k.klant_id === String(v.klant_id || ''));
         if (!klanten.length) throw new Error('Er staan geen zendingen van deze rit klaar voor facturatie.');
         for (const k of klanten) ids.push(...factuurVanVrijgegeven(k.klant_id, gebruiker, h, { alleenRitId: rit.id, alleenZendingId: zendingId }));
       } else ids = factuurVanVrijgegeven(rit.klant_id, gebruiker, h, { alleenRitId: rit.id });
       if (v.terug === 'klaar' && ids.length > 1) return terugNaar('/facturatie?tab=concept', { ok: `${ids.length} conceptfacturen gemaakt.` }), true;
-      if (ids.length > 1) return terugNaar('/facturatie?tab=concept', { ok: `${ids.length} conceptfacturen gemaakt (één per zending).` }), true;
+      if (ids.length > 1) return terugNaar('/facturatie?tab=concept', { ok: `${ids.length} conceptfacturen gemaakt (één per klant).` }), true;
       return h.redirect(res, `/facturatie/${ids[0]}`), true;
     } catch (fout) {
       if (v.terug === 'klaar') return terugNaar('/facturatie?tab=klaar', { fout: fout.message }), true;
@@ -2549,7 +2644,7 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
 
   if (methode !== 'POST') return false;
   const v = await h.leesFormulier(req);
-  if (f.herkomst === 'reeleezee' && actie !== 'rlzstatus') return terugNaar(hier, { fout: 'Deze factuur komt uit Reeleezee en kan hier alleen worden ingezien.' }), true;
+  if (f.herkomst === 'reeleezee' && !['rlzstatus', 'naarklant'].includes(actie)) return terugNaar(hier, { fout: 'Deze factuur komt uit Reeleezee en kan hier alleen worden ingezien.' }), true;
 
   if (actie === 'opslaan') {
     if (f.status !== 'concept') return terugNaar(hier, { fout: 'Alleen een concept kan worden aangepast.' }), true;
@@ -2670,6 +2765,11 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
     return terugNaar(hier, { ok: 'Teruggestuurd naar concept.' }), true;
   }
 
+  if (actie === 'naarklant') {
+    if (!f.nummer || !['verstuurd', 'betaald', 'definitief'].includes(f.status)) return terugNaar(hier, { fout: 'Alleen een verstuurde of definitieve factuur kan opnieuw naar de klant.' }), true;
+    const r = await stuurNaarKlantOpnieuw(f, gebruiker, { naar: splitsAdressen(v.naar), cc: v.cc === '1' });
+    return terugNaar(hier, r.ok ? { ok: `Factuur ${f.nummer} opnieuw verstuurd naar ${r.naar.join(', ')}.${r.testmodus ? ' (testmodus: mail staat in het log)' : ''}` } : { fout: r.fout }), true;
+  }
   if (actie === 'versturen') {
     const magDirect = f.status === 'definitief' || (['concept', 'ter_goedkeuring'].includes(f.status) && !goedkeurderIds().length);
     if (!magDirect) return terugNaar(hier, { fout: f.status === 'concept' ? 'Deze factuur moet eerst worden goedgekeurd.' : 'Deze factuur is al verstuurd.' }), true;
