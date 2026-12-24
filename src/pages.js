@@ -236,9 +236,14 @@ function formatGrootte(bytes) {
   return mb >= 1 ? `${mb.toLocaleString('nl-NL', { maximumFractionDigits: 1 })} MB` : `${Math.round(bytes / 1024)} KB`;
 }
 
+// Opgeslagen tijdstempels zijn UTC; tonen in Nederlandse tijd (V106).
 function formatDatumTijd(iso) {
   if (!iso) return '—';
-  return escapeHtml(String(iso).replace('T', ' ').slice(0, 16));
+  const t = String(iso);
+  const d = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(t) ? new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(t) ? t : `${t.replace(' ', 'T')}Z`) : null;
+  if (!d || Number.isNaN(d.getTime())) return escapeHtml(t.replace('T', ' ').slice(0, 16));
+  const p = Object.fromEntries(new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
+  return escapeHtml(`${p.day}-${p.month}-${p.year} ${p.hour}:${p.minute}`);
 }
 
 function oneDriveStatusBadge(status) {

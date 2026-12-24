@@ -90,9 +90,24 @@ function getal(v, std = 0) {
   const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t);
   return Number.isFinite(n) ? n : std;
 }
+// Tijdstempels (ISO met Z of SQLite "jjjj-mm-dd uu:mm:ss") zijn UTC: omzetten naar Nederlandse tijd (V106).
+function naarNl(waarde) {
+  const t = String(waarde || '');
+  if (!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(t)) return null;
+  const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(t) ? t : `${t.replace(' ', 'T')}Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
+  return { datum: `${p.day}-${p.month}-${p.year}`, tijd: `${p.hour}:${p.minute}` };
+}
 function datumNl(iso) {
+  const nl = naarNl(iso);
+  if (nl) return nl.datum;
   const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+}
+function datumTijdNl(iso) {
+  const nl = naarNl(iso);
+  return nl ? `${nl.datum} ${nl.tijd}` : datumNl(iso);
 }
 function plusDagen(iso, n) {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -1863,7 +1878,7 @@ ${regelsHtml}
 </section>
 <div class="factuur-onder">
   <section class="card"><h2>Logboek</h2><ul class="kale-lijst small">${logboek
-    .map((l) => `<li><b>${e(l.actie)}</b>${l.details ? ` – ${e(l.details)}` : ''}<br><span class="muted">${e(l.wie || '')} · ${datumNl(l.op)} ${e(String(l.op).slice(11, 16))}</span></li>`)
+    .map((l) => `<li><b>${e(l.actie)}</b>${l.details ? ` – ${e(l.details)}` : ''}<br><span class="muted">${e(l.wie || '')} · ${datumTijdNl(l.op)}</span></li>`)
     .join('') || '<li class="muted">Nog niets.</li>'}</ul></section>
   <section class="card factuur-totalen">
     <div><span>Subtotaal excl. btw</span><b>${euro(t.excl)}</b></div>
