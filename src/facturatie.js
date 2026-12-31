@@ -1832,7 +1832,15 @@ function pagOverzicht(gebruiker, url, h) {
   const klaar = klaarItems(h);
   const telling = Object.fromEntries(db.prepare('SELECT status, COUNT(*) AS n FROM facturen GROUP BY status').all().map((r) => [r.status, r.n]));
   const vandaag = huidigeDatum();
-  const open = db.prepare("SELECT COALESCE(SUM(bedrag_incl), 0) AS b, COUNT(*) AS n FROM facturen WHERE status IN ('verstuurd', 'definitief') AND soort = 'factuur'").get();
+  // Openstaand (V119): facturen én creditfacturen (negatief), zoals Reeleezee. Is het
+  // restbedrag uit Reeleezee bekend (deels betaald), dan dat bedrag.
+  const open = db
+    .prepare(
+      `SELECT COALESCE(SUM(CASE WHEN rlz_open IS NOT NULL AND rlz_rlzstatus IS NOT NULL THEN rlz_open ELSE bedrag_incl END), 0) AS b, COUNT(*) AS n,
+              SUM(CASE WHEN soort = 'credit' THEN 1 ELSE 0 END) AS credits
+       FROM facturen WHERE status IN ('verstuurd', 'definitief') AND nummer IS NOT NULL`
+    )
+    .get();
   const vervallen = db
     .prepare("SELECT COALESCE(SUM(bedrag_incl), 0) AS b, COUNT(*) AS n FROM facturen WHERE status = 'verstuurd' AND soort = 'factuur' AND vervaldatum < ?")
     .get(vandaag);
@@ -1841,7 +1849,7 @@ function pagOverzicht(gebruiker, url, h) {
   const subtabs = [
     ['klaar', `Klaar om te factureren (${klaar.reduce((t, g) => t + g.facturen, 0)})`],
     ['concept', `Concepten (${(telling.concept || 0) + (telling.ter_goedkeuring || 0)})`],
-    ['open', `Open (${open.n + (telling.definitief ? db.prepare("SELECT COUNT(*) AS n FROM facturen WHERE status = 'definitief' AND soort = 'credit'").get().n : 0)})`],
+    ['open', `Open (${open.n})`],
     ['betaald', 'Betaald'],
     ['alle', 'Alle'],
   ];
@@ -1857,7 +1865,7 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
       actief === 'concept'
         ? "f.status IN ('concept', 'ter_goedkeuring')"
         : actief === 'open'
-          ? "(f.status = 'definitief' OR (f.status = 'verstuurd' AND f.soort = 'factuur'))"
+          ? "f.status IN ('verstuurd', 'definitief') AND f.nummer IS NOT NULL"
           : actief === 'betaald'
             ? "f.status = 'betaald'"
             : '1 = 1';
@@ -1915,7 +1923,7 @@ ${(() => {
 <div class="grid g4 kpis">
   <a class="card kpi" href="/facturatie?tab=klaar"><div class="label">Klaar om te factureren</div><div class="value">${euro(klaarBedrag)}</div><div class="sub">${klaar.reduce((t, g) => t + g.facturen, 0)} factu(u)r(en) voor ${klaar.length} klant(en), excl. btw</div></a>
   <a class="card kpi" href="/facturatie?tab=concept"><div class="label">Concepten</div><div class="value">${(telling.concept || 0) + (telling.ter_goedkeuring || 0)}</div><div class="sub">${telling.ter_goedkeuring || 0} ter goedkeuring</div></a>
-  <a class="card kpi" href="/facturatie?tab=open"><div class="label">Openstaand</div><div class="value">${euro(open.b)}</div><div class="sub">${open.n} factu(u)r(en), incl. btw</div></a>
+  <a class="card kpi" href="/facturatie?tab=open"><div class="label">Openstaand</div><div class="value">${euro(open.b)}</div><div class="sub">${open.n - (open.credits || 0)} factu(u)r(en)${open.credits ? ` en ${open.credits} creditfactu(u)r(en)` : ''}, incl. btw</div></a>
   <a class="card kpi${vervallen.n ? ' kpi-let' : ''}" href="/facturatie?tab=open"><div class="label">Vervallen</div><div class="value">${euro(vervallen.b)}</div><div class="sub">${vervallen.n} over de vervaldatum</div></a>
 </div>
 <div class="tabs subtabs">${subtabs.map(([k, l]) => `<a href="/facturatie?tab=${k}" class="${k === actief ? 'active' : ''}">${l}</a>`).join('')}</div>

@@ -627,7 +627,20 @@ function isPauzeActiviteit(activiteit) {
 }
 // Boot- of treinovertocht (V117): een overtocht van 2 uur of langer telt als rust
 // (niet als gewerkte tijd, niet op de factuur); korter dan 2 uur telt gewoon mee.
-const OVERTOCHT_RUST_VANAF = 120;
+// Instelbaar onder Beheer → Instellingen (minuten, standaard 120). Kort bewaard i.v.m. de vele berekeningen.
+let overtochtGrensCache = { waarde: 120, tot: 0 };
+function overtochtRustVanaf() {
+  if (Date.now() > overtochtGrensCache.tot) {
+    const w = parseInt(appInstelling('overtocht_rust_vanaf', '120'), 10);
+    overtochtGrensCache = { waarde: Number.isFinite(w) && w >= 0 ? w : 120, tot: Date.now() + 5000 };
+  }
+  return overtochtGrensCache.waarde;
+}
+// Alle ritten die nog niet gefactureerd zijn opnieuw doorrekenen (na wijzigen van de overtocht-grens).
+function herberekenOpenRitten() {
+  overtochtGrensCache.tot = 0;
+  for (const r of db.prepare("SELECT id FROM ritten WHERE soort = 'registratie' AND factuur_id IS NULL").all()) herberekenRit(r.id);
+}
 function isOvertochtActiviteit(activiteit) {
   const a = (activiteit || '').toLowerCase();
   return /boot|veer|ferry|trein|tunnel|shuttle/.test(a);
@@ -768,7 +781,7 @@ function berekenOpdrachtTotalen(opdracht, dagregels) {
       const t = tlP && tlP.stops[i];
       if (t && tlP && opdracht.start_tijd === '00:00' && (t.aankomst ?? t.vertrek) === tlP.start) heel += overtochtBuurDeel(opdracht, d, -1);
       if (t && tlP && opdracht.eind_tijd === '00:00' && Number(opdracht.eind_dag) > 0 && t.vertrek != null && t.vertrek === tlP.eind) heel += overtochtBuurDeel(opdracht, d, 1);
-      if (heel >= OVERTOCHT_RUST_VANAF) overtochtMinuten += deel;
+      if (heel >= overtochtRustVanaf()) overtochtMinuten += deel;
     }
   });
   // Klant/intern-uren (V61): pauze als vast aantal minuten.
@@ -2468,7 +2481,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---- Beheer, Mijn account, menu en zoeken (zie src/beheer.js) ----
-    if (await behandelBeheer(req, res, url, gebruiker, { leesFormulier, leesJson, stuurJson, stuurHtml, redirect, layout })) return;
+    if (await behandelBeheer(req, res, url, gebruiker, { leesFormulier, leesJson, stuurJson, stuurHtml, redirect, layout, herberekenOpenRitten })) return;
 
     // Alles hierna vereist een ingelogde gebruiker.
     if (!gebruiker) return redirect(res, '/login');

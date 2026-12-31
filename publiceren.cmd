@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V117: overtocht vanaf 2 uur telt als rust"
+set "OMSCHRIJVING=Transport Manager V119: openstaand inclusief creditfacturen"
 
 echo.
 echo ============================================

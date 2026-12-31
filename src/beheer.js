@@ -372,6 +372,7 @@ ${flashUitUrl(url)}
       <label class="f">Opnieuw verifiëren met e-mailcode (dagen)<input type="number" min="1" name="verify_days" value="${verifyDagen()}"></label>
       <label class="f">Automatisch vergrendelen na (uren zonder gebruik)<input type="number" min="1" name="unlock_hours" value="${ontgrendelUren()}"></label>
       <label class="f">Minimale lengte pincode<input type="number" min="4" max="8" name="pin_min_length" value="${pinMinLengte()}"></label>
+      <label class="f">Boot-/treinovertocht telt als rust vanaf (minuten)<input type="number" min="0" max="1440" step="15" name="overtocht_rust_vanaf" value="${e(appInstelling('overtocht_rust_vanaf', '120'))}"><small class="muted">Korter telt als werktijd (en wordt gefactureerd). 120 = 2 uur; 0 = elke overtocht is rust.</small></label>
     </div>
     <div><button class="btn primary">Opslaan</button></div>
   </form>
@@ -650,7 +651,13 @@ export async function behandelBeheer(req, res, url, gebruiker, h) {
       zetAppInstelling('verify_days', getal(v.verify_days, 1, 90));
       zetAppInstelling('unlock_hours', getal(v.unlock_hours, 1, 72));
       zetAppInstelling('pin_min_length', getal(v.pin_min_length, 4, 8));
-      logActie(gebruiker, 'Instellingen gewijzigd', 'instellingen', null, `verify_days=${verifyDagen()}, unlock_hours=${ontgrendelUren()}, pin_min_length=${pinMinLengte()}`);
+      const oudeGrens = appInstelling('overtocht_rust_vanaf', '120');
+      const nieuweGrens = String(Math.min(1440, Math.max(0, parseInt(v.overtocht_rust_vanaf, 10) || 0)));
+      if (v.overtocht_rust_vanaf !== undefined && String(nieuweGrens) !== String(oudeGrens)) {
+        zetAppInstelling('overtocht_rust_vanaf', nieuweGrens);
+        if (h.herberekenOpenRitten) h.herberekenOpenRitten();
+      }
+      logActie(gebruiker, 'Instellingen gewijzigd', 'instellingen', null, `verify_days=${verifyDagen()}, unlock_hours=${ontgrendelUren()}, pin_min_length=${pinMinLengte()}, overtocht_rust_vanaf=${appInstelling('overtocht_rust_vanaf', '120')}`);
       return h.redirect(res, '/beheer/instellingen?ok=1'), true;
     }
   }

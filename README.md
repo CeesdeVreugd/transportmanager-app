@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 117 (117.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 119 (119.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V117.zip
-└── transportmanager-app-V117\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V119.zip
+└── transportmanager-app-V119\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,16 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Openstaand inclusief creditfacturen (V119)
+
+- "Openstaand" en het tabblad Open tellen nu ook openstaande creditfacturen mee (negatief), net als Reeleezee. Bij deels betaalde facturen telt het restbedrag uit Reeleezee.
+- Onder het bedrag: "18 facturen en 2 creditfacturen".
+
+## Overtocht-grens instelbaar (V118)
+
+- Beheer → Instellingen: "Boot-/treinovertocht telt als rust vanaf (minuten)", standaard 120. 0 = elke overtocht is rust.
+- Na wijzigen worden alle ritten die nog niet gefactureerd zijn opnieuw doorgerekend.
 
 ## Boot- en treinovertocht (V117)
 
