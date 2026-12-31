@@ -757,11 +757,11 @@ function pagRit(gebruiker, rit, url, h) {
     regie ? `<label class="check breed"><input type="hidden" name="doorbelasten_veld" value="1"><input type="checkbox" name="doorbelasten" value="1"${aan ? ' checked' : ''} data-doorbelasten> Doorbelasten aan de klant (komt op de factuur, bedrag excl. btw)</label>` : '';
   const wijzigId = url.searchParams.get('kosten') || '';
   const kostenLijst = kosten.length
-    ? `<div class="tablewrap"><table class="table"><thead><tr><th>Datum</th><th>Soort</th><th>Omschrijving</th><th class="num">Bedrag</th><th>Bon</th><th></th></tr></thead><tbody>${kosten
+    ? `<div class="tablewrap"><table class="table"><thead><tr><th>Datum</th><th>Soort</th><th>Omschrijving</th><th class="num">Bedrag</th><th></th></tr></thead><tbody>${kosten
         .map((c) => {
           const magWeg = kostenAanpassen && (beheer || c.geboekt_door === gebruiker.id);
           if (magWeg && c.id === wijzigId)
-            return `<tr><td colspan="6"><form method="post" action="/rit/${e(rit.id)}/kosten/${e(c.id)}" class="form vrij kostenform">
+            return `<tr><td colspan="5"><form method="post" action="/rit/${e(rit.id)}/kosten/${e(c.id)}" class="form vrij kostenform">
               <div class="fgrid">
                 <label class="f">Soort<select name="soort">${KOSTEN_SOORTEN.map(([k, l]) => `<option value="${k}"${k === c.soort ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
                 <label class="f">Bedrag (€)<input type="text" inputmode="decimal" name="bedrag" required value="${e(String(c.bedrag).replace('.', ','))}"></label>
@@ -770,10 +770,10 @@ function pagRit(gebruiker, rit, url, h) {
               </div>${doorbelastVeld(kostDoorbelast(c))}
               <div class="actions"><a class="btn ghost" href="/rit/${e(rit.id)}#kosten">Annuleren</a><button class="btn primary">Opslaan</button></div></form></td></tr>`;
           return `<tr><td>${datumNl(c.datum)}</td><td>${e(KOSTEN_LABEL[c.soort] || c.soort)}${regie && kostDoorbelast(c) ? ' <span class="badge b-blue">op factuur</span>' : ''}</td><td>${e(c.omschrijving || '')}${c.door_naam ? ` <span class="muted small">${e(c.door_naam)}</span>` : ''}</td>
-        <td class="num">${euro(c.bedrag)}</td><td>${c.bon_bestand ? `<a href="/rit/${e(rit.id)}/bon/${e(c.id)}"${viewerAttr(viewerVoorNaam(c.bon_bestand), `Rit ${rit.ritnummer} – bon ${KOSTEN_LABEL[c.soort] || c.soort}`)}>Bekijk</a>` : '—'}</td>
-        <td class="nowrap">${magWeg ? `<a class="btn sm ghost" href="/rit/${e(rit.id)}?kosten=${e(c.id)}#kosten" aria-label="Wijzigen" title="Wijzigen">${icoon('edit')}</a> ` : ''}${magWeg ? `<form method="post" action="/rit/${e(rit.id)}/kosten/${e(c.id)}/verwijderen" style="display:inline"><button class="btn sm ghost danger" data-confirm="Deze kostenpost verwijderen?" aria-label="Verwijderen">${icoon('trash')}</button></form>` : ''}</td></tr>`;
+        <td class="num">${euro(c.bedrag)}</td>
+        <td class="nowrap kosten-acties">${c.bon_bestand ? `<a class="btn sm ghost" href="/rit/${e(rit.id)}/bon/${e(c.id)}"${viewerAttr(viewerVoorNaam(c.bon_bestand), `Rit ${rit.ritnummer} – bon ${KOSTEN_LABEL[c.soort] || c.soort}`)} title="Bon bekijken" aria-label="Bon bekijken">${icoon('document')}</a> ` : ''}${magWeg ? `<a class="btn sm ghost" href="/rit/${e(rit.id)}?kosten=${e(c.id)}#kosten" aria-label="Wijzigen" title="Wijzigen">${icoon('edit')}</a> ` : ''}${magWeg ? `<form method="post" action="/rit/${e(rit.id)}/kosten/${e(c.id)}/verwijderen" style="display:inline"><button class="btn sm ghost danger" data-confirm="Deze kostenpost verwijderen?" aria-label="Verwijderen">${icoon('trash')}</button></form>` : ''}</td></tr>`;
         })
-        .join('')}</tbody><tfoot><tr><td colspan="3"><b>Totaal</b></td><td class="num"><b>${euro(kostenTotaal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`
+        .join('')}</tbody><tfoot><tr><td colspan="3"><b>Totaal</b></td><td class="num"><b>${euro(kostenTotaal)}</b></td><td></td></tr></tfoot></table></div>`
     : '<div class="empty small">Nog geen kosten geboekt.</div>';
   const kostenForm = kostenAanpassen
     ? `<dialog class="kosten-dialoog" id="kosten-dialoog" aria-labelledby="kosten-dialoog-titel">
@@ -793,8 +793,8 @@ function pagRit(gebruiker, rit, url, h) {
         <p class="muted small" style="margin:0">${regie ? 'Regierit: aangevinkte kosten komen (excl. btw) op de factuur. Diesel en AdBlue standaard niet.' : 'Alleen voor de nacalculatie; deze kosten komen niet op de factuur.'}</p>
       </form></dialog>`
     : '';
-  // Standaard ingeklapt (V44): klik op de kop om kosten te zien of te boeken.
-  const kostenKaart = `<details class="card kosten-kaart" id="kosten"${wijzigId ? ' open' : ''}><summary class="card-head"><h2>${icoon('euro')}Kosten</h2><span class="kosten-kopr"><span class="muted small">${kosten.length ? `${kosten.length} ${kosten.length === 1 ? 'post' : 'posten'} · ` : ''}${euro(kostenTotaal)}</span>${kostenAanpassen ? `<button type="button" class="btn primary kosten-plus" data-kosten-plus aria-label="Kosten boeken" title="Kosten boeken">${icoon('plus')}<span>Kosten</span></button>` : ''}</span></summary>${kostenLijst}</details>${kostenForm}`;
+  // Altijd uitgeklapt, net als Registratie (V114).
+  const kostenKaart = `<section class="card kosten-kaart" id="kosten"><div class="card-head"><h2>${icoon('euro')}Kosten</h2><span class="kosten-kopr"><span class="muted small">${kosten.length ? `${kosten.length} ${kosten.length === 1 ? 'post' : 'posten'} · ` : ''}${euro(kostenTotaal)}</span>${kostenAanpassen ? `<button type="button" class="btn primary kosten-plus" data-kosten-plus aria-label="Kosten boeken" title="Kosten boeken">${icoon('plus')}<span>Kosten</span></button>` : ''}</span></div>${kostenLijst}</section>${kostenForm}`;
 
   // Nacalculatie
   let nacalculatie = '';

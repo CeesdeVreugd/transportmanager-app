@@ -1466,6 +1466,12 @@ table.xls col.xls-rijnr { width: 44px; }
 details.kosten-kaart > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
 details.kosten-kaart > summary::-webkit-details-marker { display: none; }
 details.kosten-kaart[open] > summary { margin-bottom: 12px; }
+.kosten-kaart > .card-head { margin-bottom: 12px; }
+.kosten-kaart .kosten-acties { text-align: right; padding-left: 4px; padding-right: 4px; }
+.kosten-kaart .kosten-acties form { display: inline; }
+.kosten-kaart .table th, .kosten-kaart .table td { padding-left: 8px; padding-right: 8px; }
+.kosten-kaart .table td .muted.small { display: block; }
+.kosten-kaart .kosten-acties .btn { padding: 4px 6px; }
 .kosten-kopr { display: inline-flex; align-items: center; gap: 10px; }
 .kosten-plus { height: 42px; padding: 0 16px 0 12px; gap: 6px; border-radius: 12px; font-size: 15px; font-weight: 600; }
 .kosten-plus svg { width: 22px; height: 22px; margin: 0; }
