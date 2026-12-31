@@ -542,14 +542,53 @@ export function maakFactuurPdf({ f, klant, bedrijf, regels, concept = false, cre
   pdf.tekst(R - 3, y, euro(totalen.incl), { grootte: 10.5, vet: true, kleur: ZW, rechts: true });
   y -= 34;
 
-  // ---- Betaaltekst en opmerkingen ----
+  // ---- Opmerkingen (V115): duidelijk in een eigen blok met de kop "Opmerkingen" ----
+  const opmRegels = String(f.opmerking || '')
+    .split(/\r?\n/)
+    .filter((r) => r.trim())
+    .flatMap((r) => afbreken(r, 10, R - L - 16));
+  if (opmRegels.length) {
+    const kopH = 17;
+    let i = 0;
+    let eersteBlok = true;
+    while (i < opmRegels.length) {
+      // Past de kop + minstens één regel niet meer? Dan naar de volgende pagina.
+      if (y - kopH - 14 < ONDERGRENS) {
+        pdf.nieuwePagina();
+        paginaNr++;
+        y = kop() - 40;
+      }
+      const ruimte = Math.max(1, Math.floor((y - kopH - 8 - ONDERGRENS) / 13.5));
+      const deel = opmRegels.slice(i, i + ruimte);
+      const blokH = kopH + 8 + deel.length * 13.5 + 4;
+      pdf.rect(L, y - blokH + 12, R - L, blokH, [0.97, 0.97, 0.97]);
+      pdf.rect(L, y - 5, R - L, kopH, [0.9, 0.9, 0.9]);
+      pdf.tekst(L + 8, y, `${t.opmerkingenKop || 'Opmerkingen'}${eersteBlok ? '' : ' (vervolg)'}`, { grootte: 10.5, vet: true, kleur: ZW });
+      let yy = y - kopH - 6;
+      for (const regel of deel) {
+        pdf.tekst(L + 8, yy, regel, { grootte: 10, kleur: ZW });
+        yy -= 13.5;
+      }
+      y = yy - 14;
+      i += deel.length;
+      eersteBlok = false;
+    }
+  }
+
+  // ---- Betaaltekst ----
   const noten = [];
   if (!isCredit) noten.push(t.betaling(kort(f.vervaldatum) || t.deVervaldatum, bedrijf.iban || '…'));
   if (isCredit) noten.push(t.creditNota);
   if (totalen.btwRegels.some((b) => b.code === 'nul')) noten.push(t.notaNul);
-  if (f.opmerking) noten.push(...String(f.opmerking).split(/\r?\n/).filter((r) => r.trim()));
   for (const n of noten) {
-    for (const regel of afbreken(n, 10, R - L)) {
+    const delen = afbreken(n, 10, R - L);
+    // Een korte tekst niet over twee pagina's verdelen.
+    if (delen.length <= 4 && y - (delen.length - 1) * 13.5 < ONDERGRENS - 10) {
+      pdf.nieuwePagina();
+      paginaNr++;
+      y = kop() - 40;
+    }
+    for (const regel of delen) {
       if (y < ONDERGRENS - 10) {
         pdf.nieuwePagina();
         paginaNr++;

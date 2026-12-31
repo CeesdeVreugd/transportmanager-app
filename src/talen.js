@@ -68,6 +68,7 @@ const T = {
     betalen: (bedrag, datum, iban, naam, nummer) =>
       `Wij verzoeken u het bedrag van ${bedrag} vóór ${datum} over te maken op ${iban} t.n.v. ${naam}, onder vermelding van factuurnummer ${nummer}.`,
     deVervaldatum: 'de vervaldatum',
+    opmerkingenKop: 'Opmerkingen',
     creditNota: 'Het bedrag van deze creditfactuur wordt verrekend of aan u terugbetaald.',
     pagina: (a, b) => `Pagina ${a} van ${b}`,
     kvk: 'KvK',
@@ -137,6 +138,7 @@ const T = {
     betalen: (bedrag, datum, iban, naam, nummer) =>
       `Bitte überweisen Sie den Betrag von ${bedrag} bis zum ${datum} auf das Konto ${iban} (${naam}) unter Angabe der Rechnungsnummer ${nummer}.`,
     deVervaldatum: 'zum Fälligkeitsdatum',
+    opmerkingenKop: 'Bemerkungen',
     creditNota: 'Der Betrag dieser Gutschrift wird verrechnet oder Ihnen erstattet.',
     pagina: (a, b) => `Seite ${a} von ${b}`,
     kvk: 'HR-Nr.',
@@ -206,6 +208,7 @@ const T = {
     betalen: (bedrag, datum, iban, naam, nummer) =>
       `Please transfer the amount of ${bedrag} before ${datum} to ${iban} in the name of ${naam}, quoting invoice number ${nummer}.`,
     deVervaldatum: 'the due date',
+    opmerkingenKop: 'Remarks',
     creditNota: 'The amount of this credit note will be offset or refunded to you.',
     pagina: (a, b) => `Page ${a} of ${b}`,
     kvk: 'CoC',
@@ -275,6 +278,7 @@ const T = {
     betalen: (bedrag, datum, iban, naam, nummer) =>
       `Nous vous prions de virer le montant de ${bedrag} avant le ${datum} sur le compte ${iban} au nom de ${naam}, en mentionnant le numéro de facture ${nummer}.`,
     deVervaldatum: "la date d'échéance",
+    opmerkingenKop: 'Remarques',
     creditNota: 'Le montant de cet avoir sera compensé ou vous sera remboursé.',
     pagina: (a, b) => `Page ${a} sur ${b}`,
     kvk: 'CdC',
