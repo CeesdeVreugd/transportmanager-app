@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 110 (110.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 111 (111.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V110.zip
-└── transportmanager-app-V110\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V111.zip
+└── transportmanager-app-V111\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Factuurregel bij ritregistratie (V111)
+
+- Tussen haakjes staat nu de omschrijving van de rit (bijv. "Pendel") in plaats van waar de chauffeur begon en stopte (bijv. "Vuren – Dodewaard").
+- Tijden op de factuur afgerond op kwartieren en kloppend met de gefactureerde uren: begin op het dichtstbijzijnde kwartier, pauze op een kwartier (minimaal 15 min), eind = begin + uren + pauze. Voorbeeld: 12:41–17:52, pauze 26 min, 4:45 u → 12:45–18:00, pauze 30 min.
+- Geldt voor nieuwe (concept)facturen; een bestaand concept opnieuw maken om de nieuwe tekst te krijgen.
 
 ## Nooit dubbel crediteren (V110)
 

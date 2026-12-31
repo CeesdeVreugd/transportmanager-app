@@ -249,6 +249,24 @@ function tijdenTekst(d, taal = 'nl') {
   return `${d.start_tijd}${tot ? `–${tot}` : ''}${Number(d.eind_dag) > 0 && tot !== '24:00' ? ' (+1)' : ''}${pauze ? `, ${pw} ${pauze} min` : ''}`;
 }
 
+// Tijden voor op de factuur, afgerond op kwartieren en kloppend met de gefactureerde uren:
+// begin op het dichtstbijzijnde kwartier, pauze op een kwartier (minimaal 15 min),
+// eind = begin + gefactureerde uren + pauze. (V111)
+function tijdenAfgerondTekst(d, uren, taal = 'nl') {
+  const m = String((d && d.start_tijd) || '').match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return tijdenTekst(d, taal);
+  const kwartier = (x) => Math.round(x / 15) * 15;
+  const begin = kwartier(Number(m[1]) * 60 + Number(m[2]));
+  const ruwePauze = Math.round(Number(d.pauze) || 0);
+  const pauze = ruwePauze > 0 ? Math.max(15, kwartier(ruwePauze)) : 0;
+  const eind = begin + Math.round((Number(uren) || 0) * 60) + pauze;
+  const hhmm = (x) => `${String(Math.floor((x % 1440) / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+  const dagen = Math.floor(eind / 1440);
+  const eindTekst = eind === 1440 ? '24:00' : `${hhmm(eind)}${dagen > 0 ? ` (+${dagen})` : ''}`;
+  const pw = PAUZE_WOORD[taal] || PAUZE_WOORD.nl;
+  return `${hhmm(begin % 1440)}–${eindTekst}${pauze ? `, ${pw} ${pauze} min` : ''}`;
+}
+
 // ---------------------------------------------------------------- bronnen → regels
 // "Industrieweg 24A, 2921 LB Krimpen aan den IJssel" → "Krimpen aan den IJssel".
 // "Dodewaard, Dodewaard" → "Dodewaard" (Google geeft bij een plaatsnaam soms de plaats twee keer).
@@ -295,9 +313,9 @@ function geregistreerdeRitRegels(rit, klant, h) {
   if (!delen.length) return [metUren ? regel(rit.datum, metAdressen(titel), 0, 'uur', rit.uurtarief || 0, gbUren) : regel(rit.datum, metAdressen(titel), 0, 'km', rit.km_tarief || 0, gbVervoer)];
   const regels = [];
   for (const d of delen) {
-    const route = [d.start_plaats, d.eind_plaats].filter(Boolean).join(' – ');
-    const tijden = tijdenTekst({ ...d, pauze: d.totalen ? d.totalen.pauzeMinuten : 0 }, taal);
-    const dag = `${titel} – ${datumT(d.datum, taal)}${tijden ? ` ${tijden}` : ''}${route ? ` (${route})` : ''}`;
+    // Tijden afgerond op kwartieren; tussen haakjes de omschrijving van de rit (niet waar de chauffeur begon/stopte).
+    const tijden = tijdenAfgerondTekst({ ...d, pauze: d.totalen ? d.totalen.pauzeMinuten : 0 }, d.uren, taal);
+    const dag = `${t.rit} ${rit.ritnummer} – ${datumT(d.datum, taal)}${tijden ? ` ${tijden}` : ''}${rit.naam ? ` (${rit.naam})` : ''}`;
     if (metUren) regels.push(regel(d.datum, regels.length ? dag : metAdressen(dag), d.uren, 'uur', rit.uurtarief || 0, gbUren));
     if (metKm && (d.km || !metUren)) {
       const oms = metUren ? `${titel} – ${t.kilometers} ${datumT(d.datum, taal)}` : dag;
