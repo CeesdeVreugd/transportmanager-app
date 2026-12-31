@@ -1,0 +1,71 @@
+# Transport Manager – De Vreugd Transport
+# Portainer: Stacks > Add stack > Repository. Stacknaam: transportmanager
+# Vul de environment variables in de Portainer-UI in (zie .env.example / README).
+services:
+  transportmanager-app:
+    build:
+      context: .
+      # Bij elke (her)bouw de nieuwste Node 22-basisimage ophalen (beveiligingsupdates).
+      pull: true
+    # Image wordt op de server zelf gebouwd; niet ophalen van Docker Hub
+    pull_policy: build
+    container_name: transportmanager-app
+    restart: unless-stopped
+    mem_limit: ${TM_MEM_LIMIT:-1g}
+    memswap_limit: ${TM_MEM_LIMIT:-1g}
+    # Afscherming: alleen /data is schrijfbaar, geen extra Linux-rechten,
+    # geen rechten-ophoging, begrensd aantal processen.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    environment:
+      APP_URL: ${APP_URL:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_NAME: ${ADMIN_NAME:-Beheerder}
+      SECRET_KEY: ${SECRET_KEY:-}
+      # E-mail (inlogcodes, welkomstmail, klant-e-mails) via app-registratie in Microsoft Entra ID (Graph, Mail.Send)
+      GRAPH_TENANT_ID: ${GRAPH_TENANT_ID:-}
+      GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID:-}
+      GRAPH_CLIENT_SECRET: ${GRAPH_CLIENT_SECRET:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      # Pushmeldingen naar chauffeurs (neem de sleutels over uit de oude omgeving!)
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_CONTACT_EMAIL: ${VAPID_CONTACT_EMAIL:-}
+      # Automatische routeberekening, kaart en volgorde-optimalisatie (OpenRouteService)
+      ORS_API_KEY: ${ORS_API_KEY:-}
+      # Adres zoeken op bedrijfsnaam via Google Maps (Places API New); zonder sleutel: OpenRouteService
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      # KvK/btw/e-mail opzoeken via Google (Gemini met Google Search); zonder sleutel alleen de website
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      # Alternatief voor mail als GRAPH_* leeg is (Resend)
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_AFZENDER: ${RESEND_AFZENDER:-}
+      # Back-ups ook naar OneDrive
+      ONEDRIVE_CLIENT_ID: ${ONEDRIVE_CLIENT_ID:-}
+      ONEDRIVE_TENANT_ID: ${ONEDRIVE_TENANT_ID:-common}
+      TZ: Europe/Amsterdam
+    volumes:
+      - transportmanager-data:/data
+    networks:
+      - intern
+      - npm_default
+    # BEWUST geen "ports:" — Nginx Proxy Manager bereikt de app via het
+    # gedeelde npm_default-netwerk: "transportmanager-app", poort 3000.
+
+volumes:
+  transportmanager-data:
+    name: transportmanager-data
+
+networks:
+  intern:
+    driver: bridge
+  # Bestaat al (aangemaakt door de losse NPM-stack in Portainer).
+  npm_default:
+    external: true
