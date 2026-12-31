@@ -1869,12 +1869,44 @@ document.addEventListener('change', function (ev) {
   if (vink) vink.checked = !(r.value === 'diesel' || r.value === 'adblue');
 });
 
-// Zoeken per kolom bij facturen (V119): status-keuze verstuurt meteen; Enter in een zoekveld ook.
-document.addEventListener('change', function (ev) {
-  var t = ev.target;
-  if (t && t.hasAttribute && t.hasAttribute('data-filter-submit') && t.form) t.form.submit();
-});
-document.addEventListener('search', function (ev) {
-  var t = ev.target;
-  if (t && t.classList && t.classList.contains('kolomzoek') && t.form && t.value === '') t.form.submit();
-}, true);
+// Zoeken per kolom bij facturen (V121): zoekt meteen tijdens het typen, zonder de pagina te herladen.
+(function () {
+  var form = document.getElementById('factuurzoek');
+  if (!form) return;
+  var timer = null;
+  var teller = 0;
+  function zoek() {
+    var params = new URLSearchParams();
+    new FormData(form).forEach(function (w, k) { if (String(w).trim() !== '' || k === 'tab') params.append(k, w); });
+    var adres = '/facturatie?' + params.toString();
+    var mijn = ++teller;
+    fetch(adres, { credentials: 'same-origin' })
+      .then(function (r) { return r.text(); })
+      .then(function (html) {
+        if (mijn !== teller) return; // er is al een nieuwere zoekopdracht
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var nieuw = doc.getElementById('factuur-rijen');
+        var oud = document.getElementById('factuur-rijen');
+        if (nieuw && oud) oud.innerHTML = nieuw.innerHTML;
+        var info = doc.getElementById('kolomzoek-info');
+        var infoOud = document.getElementById('kolomzoek-info');
+        if (info && infoOud) infoOud.innerHTML = info.innerHTML;
+        history.replaceState(null, '', adres);
+        try { sessionStorage.setItem('factuurLijst', adres); } catch (e) {}
+      })
+      .catch(function () {});
+  }
+  function later() { clearTimeout(timer); timer = setTimeout(zoek, 250); }
+  document.addEventListener('input', function (ev) { if (ev.target.classList && ev.target.classList.contains('kolomzoek')) later(); });
+  document.addEventListener('change', function (ev) { if (ev.target.hasAttribute && ev.target.hasAttribute('data-filter-submit')) zoek(); });
+  form.addEventListener('submit', function (ev) { ev.preventDefault(); zoek(); });
+})();
+// Lijst (tab + zoekvelden) onthouden, zodat "Terug" op de factuurkaart daar weer uitkomt.
+(function () {
+  try {
+    if (location.pathname === '/facturatie') sessionStorage.setItem('factuurLijst', location.pathname + location.search);
+    var terug = document.querySelector('[data-terug-lijst]');
+    var lijst = sessionStorage.getItem('factuurLijst');
+    if (terug && lijst && /^\/facturatie(\?|$)/.test(lijst)) terug.setAttribute('href', lijst);
+  } catch (e) {}
+})();

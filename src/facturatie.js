@@ -1923,12 +1923,12 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
       : '';
     const zoekForm = metZoek
       ? `<form id="factuurzoek" method="get" action="/facturatie" class="kolomzoek-form" data-geen-annuleer><input type="hidden" name="tab" value="${e(actief)}"><button type="submit" hidden>Zoeken</button></form>
-        ${zoekt ? `<p class="small muted" style="margin:0 0 8px">${lijst.length === 300 ? 'Meer dan 300' : lijst.length} gevonden · <a href="/facturatie?tab=${e(actief)}">Zoekvelden wissen</a></p>` : ''}`
+        <p class="small muted kolomzoek-info" id="kolomzoek-info">${zoekt ? `${lijst.length === 300 ? 'Meer dan 300' : lijst.length} gevonden · <a href="/facturatie?tab=${e(actief)}">Zoekvelden wissen</a>` : ''}</p>`
       : '';
     inhoud = lijst.length || zoekt
       ? `${zoekForm}<div class="card flush tablewrap"><table class="table">
   <thead><tr><th>Nummer</th><th>Klant</th><th>Datum</th><th class="hide-m">Vervaldatum</th><th class="num">Bedrag incl.</th><th>Status</th></tr>${zoekRij}</thead>
-  <tbody>${lijst.length ? '' : '<tr><td colspan="6" class="muted">Niets gevonden met deze zoekvelden.</td></tr>'}${lijst
+  <tbody id="factuur-rijen">${lijst.length ? '' : '<tr><td colspan="6" class="muted">Niets gevonden met deze zoekvelden.</td></tr>'}${lijst
     .map(
       (f) => `<tr class="link" data-href="/facturatie/${e(f.id)}">
     <td><b>${e(f.nummer || 'Concept')}</b>${f.soort === 'credit' ? ' <span class="badge b-dark">Credit</span>' : ''}${f.herkomst === 'reeleezee' ? ' <span class="badge" title="Gemaakt in Reeleezee">RLZ</span>' : ''}</td>
@@ -2158,7 +2158,7 @@ function pagFactuur(f, gebruiker, url) {
   return `<div class="crumbs"><a href="/facturatie">Facturatie</a> / ${e(factuurTitel(f))}</div>
 <div class="pagehead"><div><h1>${e(factuurTitel(f))} ${statusBadge(f)}${f.herkomst === 'reeleezee' ? ' <span class="badge b-blue">uit Reeleezee</span>' : ''}</h1>
   <p>${e(klant.naam || '')}${f.factuurdatum ? ` · ${datumNl(f.factuurdatum)}` : ''}${f.vervaldatum && f.soort === 'factuur' ? ` · vervalt ${datumNl(f.vervaldatum)}` : ''}${creditVan ? ` · credit op <a href="/facturatie/${e(creditVan.id)}">${e(creditVan.nummer)}</a>` : ''}</p></div>
-  <div class="actions"><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.nummer && f.herkomst !== 'reeleezee' && !rlz.rlzIngesteld() ? `<a class="btn primary" href="/facturatie/${e(f.id)}/reeleezeexml" download title="Voor Reeleezee: Inkomsten → Facturen → importeren">${icoon('download')}XML voor Reeleezee</a>` : ''}${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl" download title="E-factuur (UBL 2.1 / SI-UBL 2.0) voor de klant">${icoon('download')}E-factuur (UBL)</a>` : ''}</div></div>${f.ubl_bestand ? xmlWaarschuwing(f) : ''}
+  <div class="actions"><a class="btn ghost" href="/facturatie?tab=${f.status === 'betaald' ? 'betaald' : ['concept', 'ter_goedkeuring'].includes(f.status) ? 'concept' : 'open'}" data-terug-lijst>← Terug</a><a class="btn" href="/facturatie/${e(f.id)}/pdf"${viewerAttr('pdf', factuurTitel(f))}>${icoon('document')}${f.nummer ? 'PDF' : 'Voorbeeld PDF'}</a>${f.nummer && f.herkomst !== 'reeleezee' && !rlz.rlzIngesteld() ? `<a class="btn primary" href="/facturatie/${e(f.id)}/reeleezeexml" download title="Voor Reeleezee: Inkomsten → Facturen → importeren">${icoon('download')}XML voor Reeleezee</a>` : ''}${f.ubl_bestand ? `<a class="btn" href="/facturatie/${e(f.id)}/ubl" download title="E-factuur (UBL 2.1 / SI-UBL 2.0) voor de klant">${icoon('download')}E-factuur (UBL)</a>` : ''}</div></div>${f.ubl_bestand ? xmlWaarschuwing(f) : ''}
 ${flash(url)}
 ${f.verzendfout && f.status === 'definitief' ? `<div class="flash error">Versturen mislukt: ${e(f.verzendfout)}</div>` : ''}
 ${f.rlz_fout ? `<div class="flash fout">Laatste poging naar Reeleezee (API) mislukt: ${e(f.rlz_fout)}</div>` : ''}${f.nummer && ['verstuurd', 'betaald'].includes(f.status) && !f.reeleezee_op && splitsAdressen(inst('reeleezee_inbox')).length ? '<div class="flash info">Deze factuur is nog niet in de Reeleezee-inbox aangekomen. Gebruik "Naar Reeleezee sturen".</div>' : ''}

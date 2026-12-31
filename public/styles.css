@@ -1571,7 +1571,13 @@ ul.synclijst{margin:4px 0 14px;padding-left:20px;line-height:1.7}
 /* V104 referentie per factuurregel */
 .factuurregel input.regel-ref{margin-top:4px;font-size:13px;width:100%}
 
-/* Zoeken per kolom (V119) */
-.kolomzoek-rij th { padding-top: 0; padding-bottom: 8px; background: transparent; }
-.kolomzoek { width: 100%; min-width: 70px; font: inherit; font-size: 13px; font-weight: 400; padding: 5px 8px; border: 1px solid var(--rand, #dfe3ee); border-radius: 8px; background: #fff; text-transform: none; letter-spacing: 0; }
-.kolomzoek.num { text-align: right; }
+/* Zoeken per kolom (V119/V121) */
+.kolomzoek-form { display: none; }
+.kolomzoek-info { margin: 0 0 8px; min-height: 0; }
+.kolomzoek-info:empty { display: none; }
+.table thead:has(.kolomzoek-rij) tr:first-child th { border-bottom: 0; padding-bottom: 6px; }
+.table .kolomzoek-rij th { padding: 0 14px 12px; vertical-align: middle; }
+@media (max-width: 900px) { .table .kolomzoek-rij th { padding: 0 10px 10px; } }
+.table .kolomzoek { display: block; width: 100%; min-width: 70px; height: 34px; box-sizing: border-box; font: 400 13px var(--font); padding: 0 10px; border: 1px solid #D5DAE8; border-radius: 8px; background: #fff; text-transform: none; letter-spacing: 0; color: var(--ink); }
+.table select.kolomzoek { padding-right: 26px; }
+.table .kolomzoek.num { text-align: right; }

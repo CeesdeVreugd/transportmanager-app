@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 120 (120.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 121 (121.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V120.zip
-└── transportmanager-app-V120\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V121.zip
+└── transportmanager-app-V121\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Live zoeken en terugknop (V121)
+
+- Zoeken per kolom zoekt meteen tijdens het typen (zonder Enter en zonder dat de pagina herlaadt).
+- Zoekvelden netjes uitgelijnd onder de kolomkoppen, als één kopblok.
+- Factuurkaart: knop "← Terug" naar de lijst, met hetzelfde tabblad en dezelfde zoekvelden als waar je vandaan kwam.
 
 ## Zoeken per kolom bij facturen (V120)
 
