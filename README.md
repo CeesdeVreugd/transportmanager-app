@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 116 (116.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 117 (117.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V116.zip
-└── transportmanager-app-V116\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V117.zip
+└── transportmanager-app-V117\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,14 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Boot- en treinovertocht (V117)
+
+- Een overtocht (stop met activiteit Bootovertocht, Treinovertocht, veer, ferry, tunnel, shuttle) van 2 uur of langer telt als rust: niet bij de gewerkte uren, niet in urenbeheer, niet op de factuur. Korter dan 2 uur telt gewoon als werktijd.
+- Een overtocht die over middernacht is gesplitst, wordt als één geheel beoordeeld (deel op de dag ervoor/erna telt mee voor de 2 uur).
+- Op de dag een tegel "Overtocht"; op de factuur bij regie: "… pauze 30 min, overtocht 12 u 15 min" (tijden kloppen met de gefactureerde uren). Bootkosten zelf blijven een kostenpost (veerboot).
+- Rijtijden: een overtocht telt als rustmoment.
+- Bij de eerste start worden open regieritten eenmalig herberekend.
 
 ## "Al gefactureerd": factuur kiezen (V116)
 

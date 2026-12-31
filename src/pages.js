@@ -1825,7 +1825,7 @@ function opdrachtSamenvattingHtml(opdracht, { bewerkbaar = false, actiePrefix = 
     const eind = opdracht.eind_tijd ? `${escapeHtml(opdracht.eind_tijd)}${Number(opdracht.eind_dag) > 0 ? ' (+1 dag)' : ''}` : '—';
     return `<div class="opdracht-samenvatting uren-eenvoudig">
       <div class="os-titel">${escapeHtml(intern ? 'Intern' : opdracht.klant_naam || 'Klant')} · ${escapeHtml(opdracht.omschrijving || '')}${intern ? ' <span class="badge">niet facturabel</span>' : ''}</div>
-      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${eind} · ${totalen.pauzeMinuten ? `${formatMinuten(totalen.pauzeMinuten)} pauze · ` : ''}${formatMinuten(totalen.nettoMinuten)} netto</div>
+      <div class="os-meta">${escapeHtml(opdracht.start_tijd || '—')}–${eind} · ${totalen.pauzeMinuten ? `${formatMinuten(totalen.pauzeMinuten)} pauze · ` : ''}${totalen.overtochtMinuten ? `${formatMinuten(totalen.overtochtMinuten)} overtocht · ` : ''}${formatMinuten(totalen.nettoMinuten)} netto</div>
       ${opdracht.opmerking ? `<div class="os-meta">${escapeHtml(opdracht.opmerking)}</div>` : ''}
     </div>`;
   }
@@ -1883,7 +1883,7 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
     : formatDatum(werkdag.datum);
 
   const opdrachtgevers = [...new Set((opdrachten || []).map((o) => o.klant_naam).filter(Boolean))].join(', ');
-  const totalenRegel = `Km: ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '—'} · Diensttijd: ${formatMinuten(totalen.diensttijdMinuten)} · Netto gewerkt: ${formatMinuten(totalen.nettoMinuten)}${totalen.pauzeMinuten ? ` (${formatMinuten(totalen.pauzeMinuten)} pauze)` : ''}${totalen.literPerKm != null ? ` · ${totalen.literPerKm} km/liter` : ''}`;
+  const totalenRegel = `Km: ${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '—'} · Diensttijd: ${formatMinuten(totalen.diensttijdMinuten)} · Netto gewerkt: ${formatMinuten(totalen.nettoMinuten)}${totalen.pauzeMinuten ? ` (${formatMinuten(totalen.pauzeMinuten)} pauze)` : ''}${totalen.overtochtMinuten ? ` (${formatMinuten(totalen.overtochtMinuten)} overtocht, telt als rust)` : ''}${totalen.literPerKm != null ? ` · ${totalen.literPerKm} km/liter` : ''}`;
 
   const opgeslagenMelding = opgeslagen ? `<div class="melding melding-succes">Opgeslagen.</div>` : '';
 
@@ -1900,7 +1900,8 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
       <div class="dagkop-cijfers">
         <div><span>Gewerkt</span><b>${formatMinuten(totalen.nettoMinuten).replace('min', 'm')}</b></div>
         <div><span>Gereden</span><b>${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '—'}</b></div>
-        <div><span>Pauze</span><b>${formatMinuten(totalen.pauzeMinuten).replace('min', 'm')}</b></div>
+        <div><span>Pauze</span><b>${formatMinuten(totalen.pauzeMinuten).replace('min', 'm')}</b></div>${totalen.overtochtMinuten ? `
+        <div><span>Overtocht</span><b>${formatMinuten(totalen.overtochtMinuten).replace('min', 'm')}</b></div>` : ''}
       </div>
     </div>`;
 
@@ -2063,7 +2064,8 @@ function werkdagBlokHtml(werkdag, opdrachten, totalen, opties) {
       <div class="dagkop-cijfers">
         <div><span>Gewerkt</span><b>${formatMinuten(totalen.nettoMinuten).replace('min', 'm')}</b></div>
         <div><span>Gereden</span><b>${totalen.kmTotaal != null ? totalen.kmTotaal + ' km' : '—'}</b></div>
-        <div><span>Pauze</span><b>${formatMinuten(totalen.pauzeMinuten).replace('min', 'm')}</b></div>
+        <div><span>Pauze</span><b>${formatMinuten(totalen.pauzeMinuten).replace('min', 'm')}</b></div>${totalen.overtochtMinuten ? `
+        <div><span>Overtocht</span><b>${formatMinuten(totalen.overtochtMinuten).replace('min', 'm')}</b></div>` : ''}
       </div>
       ${extra.length ? `<div class="dagkop-extra">${extra.join('<span>·</span>')}</div>` : ''}
     </div>`;

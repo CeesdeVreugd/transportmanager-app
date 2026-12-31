@@ -241,6 +241,7 @@ function xmlWaarschuwing(f) {
 
 // Datum, van–tot en pauze voor een uurregel op de factuur (V72).
 const PAUZE_WOORD = { nl: 'pauze', de: 'Pause', en: 'break', fr: 'pause' };
+const OVERTOCHT_WOORD = { nl: 'overtocht', de: 'Überfahrt', en: 'crossing', fr: 'traversée' };
 function tijdenTekst(d, taal = 'nl') {
   if (!d || !d.start_tijd) return '';
   const tot = d.eind_tijd === '00:00' && (d.start_tijd !== '00:00' || Number(d.eind_dag) > 0) ? '24:00' : d.eind_tijd || '';
@@ -259,12 +260,16 @@ function tijdenAfgerondTekst(d, uren, taal = 'nl') {
   const begin = kwartier(Number(m[1]) * 60 + Number(m[2]));
   const ruwePauze = Math.round(Number(d.pauze) || 0);
   const pauze = ruwePauze > 0 ? Math.max(15, kwartier(ruwePauze)) : 0;
-  const eind = begin + Math.round((Number(uren) || 0) * 60) + pauze;
+  const ruweOvertocht = Math.round(Number(d.overtocht) || 0);
+  const overtocht = ruweOvertocht > 0 ? Math.max(15, kwartier(ruweOvertocht)) : 0;
+  const eind = begin + Math.round((Number(uren) || 0) * 60) + pauze + overtocht;
   const hhmm = (x) => `${String(Math.floor((x % 1440) / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
   const dagen = Math.floor(eind / 1440);
   const eindTekst = eind === 1440 ? '24:00' : `${hhmm(eind)}${dagen > 0 ? ` (+${dagen})` : ''}`;
   const pw = PAUZE_WOORD[taal] || PAUZE_WOORD.nl;
-  return `${hhmm(begin % 1440)}–${eindTekst}${pauze ? `, ${pw} ${pauze} min` : ''}`;
+  const ow = OVERTOCHT_WOORD[taal] || OVERTOCHT_WOORD.nl;
+  const duur = (m) => (m >= 60 ? `${Math.floor(m / 60)} u${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`);
+  return `${hhmm(begin % 1440)}–${eindTekst}${pauze ? `, ${pw} ${pauze} min` : ''}${overtocht ? `, ${ow} ${duur(overtocht)}` : ''}`;
 }
 
 // ---------------------------------------------------------------- bronnen → regels
@@ -324,7 +329,7 @@ function regieRegels(rit, h, { titel, metAdressen, regel, gbVervoer, gbUren, taa
   const regels = [];
   for (const d of delen) {
     // Tijden afgerond op kwartieren; tussen haakjes de omschrijving van de rit (niet waar de chauffeur begon/stopte).
-    const tijden = tijdenAfgerondTekst({ ...d, pauze: d.totalen ? d.totalen.pauzeMinuten : 0 }, d.uren, taal);
+    const tijden = tijdenAfgerondTekst({ ...d, pauze: d.totalen ? d.totalen.pauzeMinuten : 0, overtocht: d.totalen ? d.totalen.overtochtMinuten : 0 }, d.uren, taal);
     // Omschrijving van de rit op een eigen regel, tussen datum/tijd en laden/lossen.
     const dag = `${t.rit} ${rit.ritnummer} – ${datumT(d.datum, taal)}${tijden ? ` ${tijden}` : ''}${rit.naam ? `\n${rit.naam}` : ''}`;
     if (metUren) regels.push(regel(d.datum, regels.length ? dag : metAdressen(dag), d.uren, 'uur', rit.uurtarief || 0, gbUren));

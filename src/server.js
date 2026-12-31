@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import db, { hashWachtwoord, nieuweId, zorgVoorEersteBeheerder, volgendRitnummer } from './db.js';
+import db, { hashWachtwoord, nieuweId, zorgVoorEersteBeheerder, volgendRitnummer, appInstelling, zetAppInstelling } from './db.js';
 import { zetBeveiligingsHeaders, herkomstToegestaan, schoonParams, schoonVeld, binnenLimiet } from './beveiliging.js';
 import { behandelRlzSync, syncBinnenkort, startSyncTimer } from './rlzsync.js';
 import { huidigeGebruiker, sessieStatus, behandelInloggen, meldAlleApparatenAf, stuurWelkomstmail, logActie } from './inloggen.js';
@@ -625,6 +625,32 @@ function haalOpdrachtenMetDetails(werkdagId) {
 function isPauzeActiviteit(activiteit) {
   return (activiteit || '').trim().toLowerCase() === 'pauze';
 }
+// Boot- of treinovertocht (V117): een overtocht van 2 uur of langer telt als rust
+// (niet als gewerkte tijd, niet op de factuur); korter dan 2 uur telt gewoon mee.
+const OVERTOCHT_RUST_VANAF = 120;
+function isOvertochtActiviteit(activiteit) {
+  const a = (activiteit || '').toLowerCase();
+  return /boot|veer|ferry|trein|tunnel|shuttle/.test(a);
+}
+// Een overtocht die over middernacht is gesplitst: de duur van het deel op de dag ervoor/erna.
+function overtochtBuurDeel(opdracht, d, richting) {
+  const wd = opdracht.werkdag_id ? db.prepare('SELECT chauffeur_id, datum FROM werkdagen WHERE id = ?').get(opdracht.werkdag_id) : null;
+  if (!wd) return 0;
+  const r = db
+    .prepare(
+      `SELECT dr.* FROM dagregels dr JOIN opdrachten o ON o.id = dr.opdracht_id JOIN werkdagen w ON w.id = o.werkdag_id
+       WHERE w.chauffeur_id = ? AND w.datum = ? AND COALESCE(dr.activiteit, '') = ? AND COALESCE(dr.plaats, '') = ?
+         AND ${richting > 0 ? "o.start_tijd = '00:00'" : "o.eind_tijd = '00:00'"}
+       ORDER BY dr.volgorde ${richting > 0 ? 'ASC' : 'DESC'} LIMIT 1`
+    )
+    .get(wd.chauffeur_id, addDagen(wd.datum, richting), d.activiteit || '', d.plaats || '');
+  if (!r || !r.tijd_aankomst || !r.tijd_vertrek) return 0;
+  const a = tijdNaarMinuten(r.tijd_aankomst);
+  let v = tijdNaarMinuten(r.tijd_vertrek) + 1440 * ((Number(r.dag_vertrek) || 0) - (Number(r.dag) || 0));
+  if (a == null || v == null) return 0;
+  if (v < a) v += 1440;
+  return v - a;
+}
 
 // Totalen voor één opdracht: kilometers, totale diensttijd (start- tot
 // eindtijd, of tot nu als de opdracht nog bezig is) en netto gewerkte tijd
@@ -723,19 +749,33 @@ function berekenOpdrachtTotalen(opdracht, dagregels) {
     }
   }
   let pauzeMinuten = 0;
+  let overtochtMinuten = 0;
   const tlP = opdracht && opdracht.start_tijd ? opdrachtTijdlijn(opdracht, dagregels) : null;
-  dagregels.forEach((d, i) => {
-    if (!isPauzeActiviteit(d.activiteit) || !d.tijd_aankomst) return;
+  const stopDuur = (d, i) => {
     const t = tlP && tlP.stops[i];
     // Met datums (V55): vertrek − aankomst op de tijdlijn; anders zoals vroeger.
-    if (d.tijd_vertrek && t && t.aankomst != null && t.vertrek != null && t.vertrek >= t.aankomst) pauzeMinuten += t.vertrek - t.aankomst;
-    else if (d.tijd_vertrek) pauzeMinuten += minutenTussen(d.tijd_aankomst, d.tijd_vertrek);
-    else pauzeMinuten += minutenTussen(d.tijd_aankomst, lokaleTijd(Number(d.tv) || 0)); // pauze loopt nog (lokale klok)
+    if (d.tijd_vertrek && t && t.aankomst != null && t.vertrek != null && t.vertrek >= t.aankomst) return t.vertrek - t.aankomst;
+    if (d.tijd_vertrek) return minutenTussen(d.tijd_aankomst, d.tijd_vertrek);
+    return minutenTussen(d.tijd_aankomst, lokaleTijd(Number(d.tv) || 0)); // loopt nog (lokale klok)
+  };
+  dagregels.forEach((d, i) => {
+    if (!d.tijd_aankomst) return;
+    if (isPauzeActiviteit(d.activiteit)) pauzeMinuten += stopDuur(d, i);
+    else if (isOvertochtActiviteit(d.activiteit)) {
+      const deel = stopDuur(d, i);
+      // Hele overtocht bepalen (ook het deel vóór/na middernacht op een andere dag).
+      let heel = deel;
+      const t = tlP && tlP.stops[i];
+      if (t && tlP && opdracht.start_tijd === '00:00' && (t.aankomst ?? t.vertrek) === tlP.start) heel += overtochtBuurDeel(opdracht, d, -1);
+      if (t && tlP && opdracht.eind_tijd === '00:00' && Number(opdracht.eind_dag) > 0 && t.vertrek != null && t.vertrek === tlP.eind) heel += overtochtBuurDeel(opdracht, d, 1);
+      if (heel >= OVERTOCHT_RUST_VANAF) overtochtMinuten += deel;
+    }
   });
   // Klant/intern-uren (V61): pauze als vast aantal minuten.
   if (opdracht && Number(opdracht.pauze_minuten) > 0) pauzeMinuten += Number(opdracht.pauze_minuten);
-  const nettoMinuten = Math.max(0, diensttijdMinuten - pauzeMinuten);
-  return { kmTotaal, diensttijdMinuten, nettoMinuten, pauzeMinuten };
+  overtochtMinuten = Math.min(overtochtMinuten, Math.max(0, diensttijdMinuten - pauzeMinuten));
+  const nettoMinuten = Math.max(0, diensttijdMinuten - pauzeMinuten - overtochtMinuten);
+  return { kmTotaal, diensttijdMinuten, nettoMinuten, pauzeMinuten, overtochtMinuten };
 }
 
 // ---- Facturatie: gegevens van één opdracht (uren/km/tarief) voor de factuur ----
@@ -769,6 +809,7 @@ function opdrachtFactuurInfo(opdrachtId) {
     eind_tijd: o.eind_tijd,
     eind_dag: o.eind_dag,
     pauze: tot.pauzeMinuten || 0,
+    overtocht: tot.overtochtMinuten || 0,
     start_plaats: o.start_plaats,
     eind_plaats: o.eind_plaats,
     uren: tot.nettoMinuten / 60,
@@ -1021,12 +1062,14 @@ function berekenWerkdagTotalen(werkdag, opdrachten) {
   let diensttijdMinuten = 0;
   let nettoMinuten = 0;
   let pauzeMinuten = 0;
+  let overtochtMinuten = 0;
   for (const o of opdrachten || []) {
     const t = o.totalen || berekenOpdrachtTotalen(o, o.dagregels || []);
     if (t.kmTotaal != null) kmTotaal = (kmTotaal || 0) + t.kmTotaal;
     diensttijdMinuten += t.diensttijdMinuten;
     nettoMinuten += t.nettoMinuten;
     pauzeMinuten += t.pauzeMinuten;
+    overtochtMinuten += t.overtochtMinuten || 0;
   }
   // Delen die elkaar overlappen (klant betaalt tot thuis, V73) niet dubbel tellen.
   const dubbel = dubbeleMinuten(
@@ -1046,7 +1089,7 @@ function berekenWerkdagTotalen(werkdag, opdrachten) {
     werkdag && werkdag.liters_verbruikt && kmTotaal != null && kmTotaal > 0
       ? Math.round((kmTotaal / werkdag.liters_verbruikt) * 100) / 100
       : null;
-  return { kmTotaal, diensttijdMinuten, nettoMinuten, pauzeMinuten, literPerKm, dubbelMinuten: dubbel };
+  return { kmTotaal, diensttijdMinuten, nettoMinuten, pauzeMinuten, overtochtMinuten, literPerKm, dubbelMinuten: dubbel };
 }
 
 // Werkdagen-historie (voor correcties): alle dagen tot `dagenTerug` dagen
@@ -4726,6 +4769,15 @@ const server = http.createServer(async (req, res) => {
 // Tegen trage/hangende verbindingen (slowloris): headers binnen 20 s, het hele
 // verzoek binnen 10 min (grote back-up-uploads), lege keep-alive na 65 s.
 startSyncTimer();
+// V117: overtocht telt niet meer als werktijd → opbrengst van open regieritten eenmalig herberekenen.
+if (!appInstelling('v117_overtocht')) {
+  try {
+    for (const r of db.prepare("SELECT id FROM ritten WHERE soort = 'registratie' AND factuur_id IS NULL").all()) herberekenRit(r.id);
+  } catch (fout) {
+    console.error('[V117] herberekenen mislukt:', fout.message);
+  }
+  zetAppInstelling('v117_overtocht', new Date().toISOString());
+}
 // Betaalstatus uit Reeleezee: elk half uur (alleen als de koppeling is ingesteld).
 setInterval(
   () =>

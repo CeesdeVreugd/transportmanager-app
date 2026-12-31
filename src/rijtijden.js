@@ -12,7 +12,7 @@ export const GRENZEN = { pauzeBijna: 240, pauzeNu: 270, rijtijd: 540, werkdag: 7
 
 export function isRust(activiteit) {
   const a = String(activiteit || '').toLowerCase();
-  return a.includes('pauze') || a.includes('rust');
+  return a.includes('pauze') || a.includes('rust') || /boot|veer|ferry|trein|tunnel|shuttle/.test(a);
 }
 
 // werkdag: { start_tijd }, opdrachten: [{ start_tijd, eind_tijd, status, dagregels: [...], totalen: { nettoMinuten } }]
