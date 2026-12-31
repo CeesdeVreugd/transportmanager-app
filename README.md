@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 122 (122.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 123 (123.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V122.zip
-└── transportmanager-app-V122\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V123.zip
+└── transportmanager-app-V123\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,13 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## PDF's als bijlage in Reeleezee (V123)
+
+- Bevestigd in Reeleezee: bijlagen staan onder {admin}/SalesInvoices/{id}/Uploads; downloaden via {admin}/Files/{bijlage}/Download.
+- Beheer → Koppelingen → Reeleezee → "PDF's in Reeleezee": eerst een proef op één factuur. Elke klik probeert één manier (A multipart, B ruwe PDF, C via Files + koppelen), nooit automatisch opnieuw en minstens een minuut ertussen (blokkade Reeleezee). Na elke poging controleert de app (alleen lezen) of de bijlage er staat.
+- Werkt een manier, dan onthoudt de app die: nieuwe facturen krijgen automatisch hun PDF na het versturen naar Reeleezee, en met één knop gaan de PDF's bij bestaande facturen (stopt bij de eerste fout; slaat facturen over waar al een PDF met hetzelfde nummer hangt).
+- Voortgang van proef en bulk in een pop-up.
 
 ## Factuur onderzoeken in Reeleezee met pop-up (V122)
 

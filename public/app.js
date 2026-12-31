@@ -1913,15 +1913,18 @@ document.addEventListener('change', function (ev) {
 
 // Factuur onderzoeken in Reeleezee (V122): pop-up met voortgang en uitkomst.
 (function () {
-  var form = document.querySelector('[data-rlz-onderzoek]');
+  var forms = document.querySelectorAll('[data-rlz-taak]');
   var dlg = document.getElementById('rlz-onderzoek-dlg');
-  if (!form || !dlg) return;
+  if (!forms.length || !dlg) return;
+  var titel = document.getElementById('rlz-onderzoek-titel');
+  var huidig = null;
   var lijst = dlg.querySelector('[data-rlz-stappen]');
   var uitkomst = dlg.querySelector('[data-rlz-uitkomst]');
   var pre = dlg.querySelector('[data-rlz-tekst]');
   function toon(st) {
     lijst.innerHTML = '';
     (st.stappen || []).forEach(function (t, i) {
+      if (!t) return;
       var li = document.createElement('li');
       var laatste = i === st.stappen.length - 1;
       li.className = st.bezig && laatste ? 'bezig' : 'klaar';
@@ -1936,13 +1939,15 @@ document.addEventListener('change', function (ev) {
     }
   }
   function volg() {
-    fetch('/beheer/koppelingen/reeleezee/onderzoek', { credentials: 'same-origin' })
+    fetch(huidig.action, { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (st) { toon(st); if (st.bezig && dlg.open) setTimeout(volg, 700); })
       .catch(function () { if (dlg.open) setTimeout(volg, 1500); });
   }
-  form.addEventListener('submit', function (ev) {
+  Array.prototype.forEach.call(forms, function (form) { form.addEventListener('submit', function (ev) {
     ev.preventDefault();
+    huidig = form;
+    if (titel) titel.textContent = form.getAttribute('data-titel') || 'Bezig';
     uitkomst.hidden = true;
     pre.textContent = '';
     toon({ bezig: true, stappen: [] });
@@ -1954,7 +1959,8 @@ document.addEventListener('change', function (ev) {
         volg();
       })
       .catch(function () { toon({ bezig: false, stappen: [], fout: 'Geen verbinding met de app.' }); });
-  });
+  }); });
+  dlg.addEventListener('close', function () { if (huidig && !huidig.matches('.rlz-onderzoek-form')) location.reload(); });
   var kop = dlg.querySelector('[data-rlz-kopieer]');
   if (kop) kop.addEventListener('click', function () {
     var t = pre.textContent;

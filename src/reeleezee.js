@@ -82,10 +82,11 @@ export function rlzVraag(methode, pad, body, inlog = rlzInlog(), opties = {}) {
         headers: {
           Authorization: `Basic ${Buffer.from(`${inlog.gebruiker}:${inlog.wachtwoord}`).toString('base64')}`,
           Accept: opties.accept || 'application/json',
-          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Type': opties.contentType || 'application/json; charset=utf-8',
           'Accept-Language': 'nl-NL',
+          ...(opties.headers || {}),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: opties.ruw !== undefined ? opties.ruw : body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(Number(process.env.REELEEZEE_TIMEOUT_MS || 25000)),
         redirect: 'error',
       });
@@ -383,4 +384,59 @@ export async function rlzGrootboekOphalen() {
   }
   zetAppInstelling('rlz_gb_proef', proef.join(' · '));
   return { ok: false, tekst: `Reeleezee gaf geen rekeningschema terug (${proef.join(' · ')}). Controleer of de API-gebruiker recht heeft op Financieel → Menu Grootboek.`, proef };
+}
+
+// ---- PDF als bijlage bij een verkoopfactuur (V123) ----
+// Bijlagen staan in Reeleezee onder {admin}/SalesInvoices/{id}/Uploads (lezen bevestigd);
+// downloaden via {admin}/Files/{bijlage}/Download. Hoe je er een toevoegt staat niet in de
+// documentatie: de manieren hieronder worden één voor één (per klik, nooit automatisch
+// opnieuw) geprobeerd; de manier die werkt wordt onthouden.
+export const RLZ_UPLOAD_MANIEREN = {
+  A: 'PUT SalesInvoices/{id}/Uploads/{nieuw} als multipart (bestand)',
+  B: 'PUT SalesInvoices/{id}/Uploads/{nieuw} met het bestand als ruwe PDF',
+  C: 'PUT Files/{nieuw} (ruwe PDF) en daarna koppelen via SalesInvoices/{id}/Uploads/{nieuw}',
+};
+function multipart(veld, bestandsnaam, buf, type = 'application/pdf') {
+  const grens = `----TM${randomUUID().replace(/-/g, '')}`;
+  const kop = Buffer.from(`--${grens}\r\nContent-Disposition: form-data; name="${veld}"; filename="${bestandsnaam}"\r\nContent-Type: ${type}\r\n\r\n`);
+  const staart = Buffer.from(`\r\n--${grens}--\r\n`);
+  return { ruw: Buffer.concat([kop, buf, staart]), contentType: `multipart/form-data; boundary=${grens}` };
+}
+export async function rlzBijlagen(factuurId) {
+  const a = encodeURIComponent(rlzAdmin());
+  const r = await rlzVraag('GET', `/${a}/SalesInvoices/${encodeURIComponent(factuurId)}/Uploads`);
+  return r.ok ? items(r.data) : null;
+}
+/** Eén poging met één manier. Geeft { ok, tekst, verslag }. Controleert daarna (lezen) of de bijlage er staat. */
+export async function rlzPdfUploaden(factuurId, bestandsnaam, buf, manier) {
+  const a = encodeURIComponent(rlzAdmin());
+  const fid = encodeURIComponent(factuurId);
+  const nieuw = randomUUID();
+  const verslag = { manier, beschrijving: RLZ_UPLOAD_MANIEREN[manier] || manier, stappen: [] };
+  let r;
+  if (manier === 'A') {
+    r = await rlzVraag('PUT', `/${a}/SalesInvoices/${fid}/Uploads/${nieuw}`, undefined, rlzInlog(), multipart('file', bestandsnaam, buf));
+  } else if (manier === 'B') {
+    r = await rlzVraag('PUT', `/${a}/SalesInvoices/${fid}/Uploads/${nieuw}`, undefined, rlzInlog(), {
+      ruw: buf,
+      contentType: 'application/pdf',
+      headers: { 'Content-Disposition': `attachment; filename="${bestandsnaam}"` },
+    });
+  } else if (manier === 'C') {
+    r = await rlzVraag('PUT', `/${a}/Files/${nieuw}`, undefined, rlzInlog(), {
+      ruw: buf,
+      contentType: 'application/pdf',
+      headers: { 'Content-Disposition': `attachment; filename="${bestandsnaam}"` },
+    });
+    verslag.stappen.push({ stap: 'Files', status: r.status, antwoord: r.data ?? r.tekst });
+    if (r.ok) r = await rlzVraag('PUT', `/${a}/SalesInvoices/${fid}/Uploads/${nieuw}`, { id: nieuw, FileName: bestandsnaam });
+  } else return { ok: false, tekst: 'Onbekende manier.', verslag };
+  verslag.stappen.push({ stap: 'Uploads', status: r.status, antwoord: r.data ?? r.tekst });
+  if (!r.ok) return { ok: false, tekst: r.tekst, verslag };
+  // Controle: staat er nu een bijlage met deze naam?
+  const lijst = await rlzBijlagen(factuurId);
+  verslag.controle = lijst;
+  const gevonden = (lijst || []).some((u) => u.id === nieuw || String(u.FileName || '') === bestandsnaam);
+  if (!gevonden) return { ok: false, tekst: `Reeleezee antwoordde ${r.status}, maar de bijlage staat er niet bij.`, verslag, nietGezien: true };
+  return { ok: true, verslag };
 }

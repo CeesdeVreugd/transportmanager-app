@@ -983,6 +983,9 @@ voegKolomToeIndienNodig('facturen', 'referentie_niveau', "TEXT NOT NULL DEFAULT 
 voegKolomToeIndienNodig('facturen', 'rlz_poging_id', 'TEXT');
 // V113: ritkosten doorbelasten aan de klant (regie). NULL = standaard (alles behalve diesel/AdBlue).
 voegKolomToeIndienNodig('rit_kosten', 'doorbelasten', 'INTEGER');
+// V123: PDF van de factuur als bijlage in Reeleezee.
+voegKolomToeIndienNodig('facturen', 'rlz_pdf_op', 'TEXT');
+voegKolomToeIndienNodig('facturen', 'rlz_pdf_fout', 'TEXT');
 voegKolomToeIndienNodig('factuurregels', 'referentie', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'rlz_sync', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'gearchiveerd', 'INTEGER NOT NULL DEFAULT 0');

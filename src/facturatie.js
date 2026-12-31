@@ -1353,16 +1353,18 @@ async function stuurNaarReeleezeeApiIntern(f, gebruiker) {
     db.prepare("UPDATE facturen SET rlz_status = 'definitief' WHERE id = ?").run(f.id);
     log(f, gebruiker, 'Definitief gemaakt in Reeleezee (API)', '');
     await rlzStatusVanFactuur(haalFactuur(f.id), gebruiker).catch(() => {});
+    if (appInstelling('rlz_upload_manier')) await zetPdfInReeleezee(haalFactuur(f.id)).catch(() => {});
     return { ok: true, definitief: true };
   }
+  if (appInstelling('rlz_upload_manier')) await zetPdfInReeleezee(haalFactuur(f.id)).catch(() => {});
   return { ok: true };
 }
 
 
 // ---- Factuur onderzoeken in Reeleezee (V122): met voortgang in een pop-up, alleen lezen ----
-let rlzOnderzoek = { bezig: false, stappen: [], tekst: '', fout: '', nummer: '', klaar: null };
+let rlzTaak = { soort: '', bezig: false, stappen: [], tekst: '', fout: '', nummer: '', klaar: null };
 async function rlzOnderzoekFactuur(nummer) {
-  const stap = (t) => rlzOnderzoek.stappen.push(t);
+  const stap = (t) => rlzTaak.stappen.push(t);
   const a = encodeURIComponent(rlz.rlzAdmin());
   let tekst = '';
   // 1. Factuur zoeken: eerst in de app, anders in Reeleezee op factuurnummer.
@@ -1416,6 +1418,109 @@ async function rlzOnderzoekFactuur(nummer) {
   tekst += `\n\n// Acties (status ${act.status})\n${JSON.stringify(act.ok ? act.data : act.tekst, null, 1).slice(0, 3000)}`;
   stap('Klaar.');
   return tekst;
+}
+
+// ---- PDF als bijlage in Reeleezee (V123) ----
+function rlzPdfKaart() {
+  const manier = appInstelling('rlz_upload_manier');
+  const geprobeerd = rlzKaart('rlz_upload_geprobeerd');
+  const open = db
+    .prepare("SELECT COUNT(*) AS n FROM facturen WHERE rlz_id IS NOT NULL AND nummer IS NOT NULL AND herkomst != 'reeleezee' AND rlz_pdf_op IS NULL AND pdf_bestand IS NOT NULL AND COALESCE(rlz_status, '') != 'verwijderd'")
+    .get().n;
+  const gedaan = db.prepare('SELECT COUNT(*) AS n FROM facturen WHERE rlz_pdf_op IS NOT NULL').get().n;
+  if (manier)
+    return `<p><span class="badge b-ok">werkt</span> Nieuwe facturen krijgen automatisch hun PDF als bijlage in Reeleezee. ${gedaan} factu(u)r(en) hebben er al een.</p>
+  ${open ? `<form method="post" action="/beheer/koppelingen/reeleezee/pdfalles" class="form vrij" data-rlz-taak data-titel="PDF's in Reeleezee zetten" data-geen-annuleer><p class="hint">${open} factu(u)r(en) in Reeleezee hebben nog geen PDF. Facturen waar al een PDF met hetzelfde nummer aan hangt, worden overgeslagen.</p><div class="actions"><button class="btn primary">PDF's bij ${open} bestaande factu(u)r(en) zetten</button></div></form>` : '<p class="muted small">Alle facturen in Reeleezee hebben hun PDF.</p>'}`;
+  const pogingen = Object.entries(geprobeerd);
+  return `<p class="hint">Eerst één proef: de app zet de PDF bij één factuur die al in Reeleezee staat. Elke klik is één poging (minstens een minuut ertussen, anders blokkeert Reeleezee de koppeling). Werkt het, dan gaat het daarna automatisch.</p>
+  <form method="post" action="/beheer/koppelingen/reeleezee/pdfproef" class="form vrij" data-rlz-taak data-titel="Proef: PDF in Reeleezee zetten" data-geen-annuleer>
+    <div class="fgrid"><label class="f">Factuurnummer (zonder PDF in Reeleezee)<input type="text" name="nummer" maxlength="20" placeholder="bijv. 20260128" required></label></div>
+    <div class="actions"><button class="btn primary">Proef doen</button></div></form>
+  ${pogingen.length ? `<p class="small muted">Eerder geprobeerd: ${pogingen.map(([m, t]) => `manier ${e(m)} (${e(String(t).slice(0, 120))})`).join(' · ')}</p>` : ''}`;
+}
+function factuurPdfBuffer(f) {
+  if (!f || !f.pdf_bestand) return null;
+  try {
+    return fs.readFileSync(bestandPadVoor(f.pdf_bestand));
+  } catch {
+    return null;
+  }
+}
+/** PDF van één factuur in Reeleezee zetten (als hij er nog niet staat). { ok, al, tekst, verslag } */
+async function zetPdfInReeleezee(f, manier = appInstelling('rlz_upload_manier')) {
+  if (!f || !f.rlz_id || !f.nummer) return { ok: false, tekst: 'Factuur staat niet in Reeleezee.' };
+  if (f.herkomst === 'reeleezee') return { ok: false, tekst: 'Factuur komt uit Reeleezee.' };
+  if (!manier) return { ok: false, tekst: 'Nog niet bekend hoe een PDF in Reeleezee gezet wordt (eerst de proef doen).' };
+  const buf = factuurPdfBuffer(f);
+  if (!buf) return { ok: false, tekst: 'Geen PDF van deze factuur in de app.' };
+  const naam = `${f.nummer}.pdf`;
+  const bestaand = await rlz.rlzBijlagen(f.rlz_id);
+  if (bestaand === null) return { ok: false, tekst: 'Bijlagen in Reeleezee niet op te vragen.' };
+  if (bestaand.some((u) => String(u.FileName || '').toLowerCase() === naam.toLowerCase())) {
+    db.prepare('UPDATE facturen SET rlz_pdf_op = ?, rlz_pdf_fout = NULL WHERE id = ?').run(new Date().toISOString(), f.id);
+    return { ok: true, al: true };
+  }
+  const r = await rlz.rlzPdfUploaden(f.rlz_id, naam, buf, manier);
+  if (r.ok) {
+    db.prepare('UPDATE facturen SET rlz_pdf_op = ?, rlz_pdf_fout = NULL WHERE id = ?').run(new Date().toISOString(), f.id);
+    log(f, null, 'PDF in Reeleezee gezet', naam);
+  } else db.prepare('UPDATE facturen SET rlz_pdf_fout = ? WHERE id = ?').run(String(r.tekst || '').slice(0, 500), f.id);
+  return r;
+}
+/** Proef: één manier op één factuur (per klik één poging, minstens een minuut ertussen). */
+async function rlzPdfProef(nummer, gebruiker) {
+  const stap = (t) => rlzTaak.stappen.push(t);
+  const f = db.prepare("SELECT * FROM facturen WHERE nummer = ? AND herkomst != 'reeleezee'").get(nummer);
+  if (!f) throw new Error(`Factuur ${nummer} staat niet (als app-factuur) in de app.`);
+  if (!f.rlz_id) throw new Error(`Factuur ${nummer} is nog niet naar Reeleezee gestuurd.`);
+  if (!factuurPdfBuffer(f)) throw new Error(`Van factuur ${nummer} is geen PDF in de app.`);
+  const laatst = appInstelling('rlz_upload_laatste');
+  const wacht = laatst ? 65 - Math.floor((Date.now() - new Date(laatst).getTime()) / 1000) : 0;
+  if (wacht > 0) throw new Error(`Wacht nog ${wacht} seconden voor de volgende poging (anders blokkeert Reeleezee de koppeling).`);
+  const geprobeerd = rlzKaart('rlz_upload_geprobeerd');
+  const bekend = appInstelling('rlz_upload_manier');
+  const manier = bekend || Object.keys(rlz.RLZ_UPLOAD_MANIEREN).find((m) => !geprobeerd[m]);
+  if (!manier) throw new Error('Alle bekende manieren zijn geprobeerd en geen werkte. Stuur de uitkomsten door, dan zoek ik verder.');
+  stap(`Bijlagen van factuur ${nummer} in Reeleezee bekijken…`);
+  stap(`Manier ${manier} proberen: ${rlz.RLZ_UPLOAD_MANIEREN[manier]}…`);
+  zetAppInstelling('rlz_upload_laatste', new Date().toISOString());
+  const r = await zetPdfInReeleezee(f, manier);
+  if (r.ok) {
+    zetAppInstelling('rlz_upload_manier', manier);
+    stap(r.al ? 'De PDF stond er al.' : 'Gelukt: de PDF staat bij de factuur in Reeleezee.');
+    logActie(gebruiker, 'PDF naar Reeleezee: manier gevonden', 'facturatie', f.id, manier);
+  } else {
+    if (!bekend) zetAppInstelling('rlz_upload_geprobeerd', JSON.stringify({ ...geprobeerd, [manier]: String(r.tekst || '').slice(0, 300) }));
+    stap(`Niet gelukt met manier ${manier}.`);
+  }
+  const volgende = Object.keys(rlz.RLZ_UPLOAD_MANIEREN).find((m) => m !== manier && !geprobeerd[m]);
+  return `// PDF-proef factuur ${nummer}, manier ${manier}: ${r.ok ? 'GELUKT' : 'NIET GELUKT'}\n${r.ok ? '' : `// Melding: ${r.tekst}\n${volgende && !bekend ? `// Over een minuut kun je manier ${volgende} proberen met dezelfde knop.\n` : ''}`}\n${JSON.stringify(r.verslag || {}, null, 1).slice(0, 8000)}`;
+}
+/** PDF's bij alle facturen die al in Reeleezee staan (en er nog geen hebben). Stopt bij de eerste fout. */
+async function rlzPdfAlles(gebruiker) {
+  const stap = (t) => rlzTaak.stappen.push(t);
+  if (!appInstelling('rlz_upload_manier')) throw new Error('Doe eerst de proef met één factuur.');
+  const lijst = db
+    .prepare("SELECT * FROM facturen WHERE rlz_id IS NOT NULL AND nummer IS NOT NULL AND herkomst != 'reeleezee' AND rlz_pdf_op IS NULL AND pdf_bestand IS NOT NULL AND COALESCE(rlz_status, '') != 'verwijderd' ORDER BY nummer LIMIT 300")
+    .all();
+  stap(`${lijst.length} facturen zonder PDF in Reeleezee gevonden.`);
+  let gezet = 0;
+  let al = 0;
+  for (const [i, f] of lijst.entries()) {
+    rlzTaak.stappen[rlzTaak.stappen.length - 1] = `Factuur ${f.nummer} (${i + 1} van ${lijst.length})…`;
+    const r = await zetPdfInReeleezee(f);
+    if (!r.ok) {
+      stap(`Gestopt bij factuur ${f.nummer}: ${r.tekst}`);
+      logActie(gebruiker, "PDF's naar Reeleezee", 'facturatie', null, `${gezet} gezet, gestopt bij ${f.nummer}`);
+      return `${gezet} PDF's gezet, ${al} stonden er al. Gestopt bij factuur ${f.nummer}: ${r.tekst}`;
+    }
+    if (r.al) al++;
+    else gezet++;
+    if (i < lijst.length - 1) stap('');
+  }
+  if (lijst.length) rlzTaak.stappen[rlzTaak.stappen.length - 1] = `Alle ${lijst.length} facturen gedaan.`;
+  logActie(gebruiker, "PDF's naar Reeleezee", 'facturatie', null, `${gezet} gezet, ${al} stonden er al`);
+  return `Klaar: ${gezet} PDF's in Reeleezee gezet${al ? `, ${al} stonden er al` : ''}.`;
 }
 
 function rlzAppKlanten() {
@@ -1786,7 +1891,7 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
 </section>
 <section class="card form"><h2>Controle</h2>
   <p class="hint">Bekijkt één factuur in Reeleezee (alleen lezen): gegevens, bijlagen (PDF) en waar die op te halen zijn. De voortgang en de uitkomst verschijnen in een pop-up.</p>
-  <form method="post" action="/beheer/koppelingen/reeleezee/onderzoek" class="form vrij rlz-onderzoek-form" data-rlz-onderzoek data-geen-annuleer>
+  <form method="post" action="/beheer/koppelingen/reeleezee/onderzoek" class="form vrij rlz-onderzoek-form" data-rlz-taak data-titel="Factuur onderzoeken" data-geen-annuleer>
     <div class="fgrid"><label class="f">Factuurnummer<input type="text" name="nummer" maxlength="20" placeholder="bijv. 20260111" required></label></div>
     <div class="actions"><button class="btn primary">Factuur onderzoeken</button></div></form>
   <dialog class="kosten-dialoog rlz-onderzoek-dlg" id="rlz-onderzoek-dlg" aria-labelledby="rlz-onderzoek-titel">
@@ -1799,6 +1904,8 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
     </div>
   </dialog>
   ${voorbeeld ? `<details class="uitklap licht"><summary>Vorige uitkomst</summary><pre class="codeblok">${e(voorbeeld)}</pre></details>` : ''}
+</section>
+<section class="card form"><h2>PDF's in Reeleezee</h2>${rlzPdfKaart()}
   ${appInstelling('rlz_laatste') ? `<details class="uitklap licht"><summary>Laatste verzending naar Reeleezee (wat de app stuurde en wat Reeleezee terugstuurde)</summary><pre class="codeblok">${e(appInstelling('rlz_laatste'))}</pre></details>` : ''}
 </section>` : ''}
 </div>`;
@@ -2834,25 +2941,29 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   }
 
   if (pathname === '/facturatie/reeleezee' || pathname.startsWith('/facturatie/reeleezee/')) return h.redirect(res, pathname.replace('/facturatie/', '/beheer/koppelingen/')), true;
-  if (pathname === '/beheer/koppelingen/reeleezee/onderzoek') {
+  // Taken met voortgang in een pop-up (V122/V123): onderzoeken, PDF-proef, PDF's bij bestaande facturen.
+  const TAKEN = { '/beheer/koppelingen/reeleezee/onderzoek': 'onderzoek', '/beheer/koppelingen/reeleezee/pdfproef': 'pdfproef', '/beheer/koppelingen/reeleezee/pdfalles': 'pdfalles' };
+  if (TAKEN[pathname]) {
     if (!kan(gebruiker, 'beheer')) return geenToegang(), true;
-    if (methode === 'GET') return h.stuurJson(res, 200, rlzOnderzoek), true;
+    if (methode === 'GET') return h.stuurJson(res, 200, rlzTaak), true;
     if (methode === 'POST') {
       const v = await h.leesFormulier(req);
+      const soort = TAKEN[pathname];
       const nummer = String(v.nummer || '').trim().slice(0, 30);
-      if (!nummer) return h.stuurJson(res, 400, { fout: 'Vul een factuurnummer in.' }), true;
+      if (soort !== 'pdfalles' && !nummer) return h.stuurJson(res, 400, { fout: 'Vul een factuurnummer in.' }), true;
       if (!rlz.rlzIngesteld()) return h.stuurJson(res, 400, { fout: 'De Reeleezee-koppeling is niet ingesteld.' }), true;
-      if (rlzOnderzoek.bezig) return h.stuurJson(res, 409, { fout: 'Er loopt al een onderzoek. Even wachten.' }), true;
-      rlzOnderzoek = { bezig: true, stappen: [], tekst: '', fout: '', nummer, klaar: null };
-      rlzOnderzoekFactuur(nummer)
+      if (rlzTaak.bezig) return h.stuurJson(res, 409, { fout: 'Er loopt al een taak met Reeleezee. Even wachten.' }), true;
+      rlzTaak = { soort, bezig: true, stappen: [], tekst: '', fout: '', nummer, klaar: null };
+      const werk = soort === 'onderzoek' ? rlzOnderzoekFactuur(nummer) : soort === 'pdfproef' ? rlzPdfProef(nummer, gebruiker) : rlzPdfAlles(gebruiker);
+      werk
         .then((t) => {
-          rlzOnderzoek.tekst = t;
-          zetAppInstelling('rlz_voorbeeld', t.slice(0, 60000));
+          rlzTaak.tekst = t;
+          if (soort === 'onderzoek') zetAppInstelling('rlz_voorbeeld', t.slice(0, 60000));
         })
-        .catch((x) => (rlzOnderzoek.fout = x.message || String(x)))
+        .catch((x) => (rlzTaak.fout = x.message || String(x)))
         .finally(() => {
-          rlzOnderzoek.bezig = false;
-          rlzOnderzoek.klaar = new Date().toISOString();
+          rlzTaak.bezig = false;
+          rlzTaak.klaar = new Date().toISOString();
         });
       return h.stuurJson(res, 200, { ok: true }), true;
     }
