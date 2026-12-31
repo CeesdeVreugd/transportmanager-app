@@ -1581,3 +1581,13 @@ ul.synclijst{margin:4px 0 14px;padding-left:20px;line-height:1.7}
 .table .kolomzoek { display: block; width: 100%; min-width: 70px; height: 34px; box-sizing: border-box; font: 400 13px var(--font); padding: 0 10px; border: 1px solid #D5DAE8; border-radius: 8px; background: #fff; text-transform: none; letter-spacing: 0; color: var(--ink); }
 .table select.kolomzoek { padding-right: 26px; }
 .table .kolomzoek.num { text-align: right; }
+
+/* Factuur onderzoeken in Reeleezee (V122) */
+.rlz-onderzoek-dlg { width: min(760px, 94vw); }
+.rlz-stappen { list-style: none; margin: 6px 0 12px; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.rlz-stappen li { display: flex; align-items: center; gap: 8px; }
+.rlz-stappen li.klaar::before { content: '✓'; color: #1a7f37; font-weight: 700; width: 16px; text-align: center; }
+.rlz-stappen li.bezig::before { content: ''; width: 12px; height: 12px; margin: 0 2px; border: 2px solid #c9d3ea; border-top-color: var(--accent, #1f6feb); border-radius: 50%; animation: rlzdraai .8s linear infinite; }
+@keyframes rlzdraai { to { transform: rotate(360deg); } }
+.rlz-uitkomst .codeblok { max-height: 50vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.rlz-uitkomst .codeblok.fout { color: #b42318; }

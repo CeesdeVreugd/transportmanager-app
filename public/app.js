@@ -1910,3 +1910,56 @@ document.addEventListener('change', function (ev) {
     if (terug && lijst && /^\/facturatie(\?|$)/.test(lijst)) terug.setAttribute('href', lijst);
   } catch (e) {}
 })();
+
+// Factuur onderzoeken in Reeleezee (V122): pop-up met voortgang en uitkomst.
+(function () {
+  var form = document.querySelector('[data-rlz-onderzoek]');
+  var dlg = document.getElementById('rlz-onderzoek-dlg');
+  if (!form || !dlg) return;
+  var lijst = dlg.querySelector('[data-rlz-stappen]');
+  var uitkomst = dlg.querySelector('[data-rlz-uitkomst]');
+  var pre = dlg.querySelector('[data-rlz-tekst]');
+  function toon(st) {
+    lijst.innerHTML = '';
+    (st.stappen || []).forEach(function (t, i) {
+      var li = document.createElement('li');
+      var laatste = i === st.stappen.length - 1;
+      li.className = st.bezig && laatste ? 'bezig' : 'klaar';
+      li.textContent = t;
+      lijst.appendChild(li);
+    });
+    if (st.bezig && !(st.stappen || []).length) { var li = document.createElement('li'); li.className = 'bezig'; li.textContent = 'Starten…'; lijst.appendChild(li); }
+    if (!st.bezig) {
+      uitkomst.hidden = false;
+      pre.textContent = st.fout ? 'Niet gelukt: ' + st.fout : st.tekst || '';
+      pre.classList.toggle('fout', !!st.fout);
+    }
+  }
+  function volg() {
+    fetch('/beheer/koppelingen/reeleezee/onderzoek', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (st) { toon(st); if (st.bezig && dlg.open) setTimeout(volg, 700); })
+      .catch(function () { if (dlg.open) setTimeout(volg, 1500); });
+  }
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    uitkomst.hidden = true;
+    pre.textContent = '';
+    toon({ bezig: true, stappen: [] });
+    if (!dlg.open) dlg.showModal();
+    fetch(form.action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(new FormData(form)).toString() })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        if (!x.ok && x.j && x.j.fout && x.j.fout.indexOf('loopt al') < 0) { toon({ bezig: false, stappen: [], fout: x.j.fout }); return; }
+        volg();
+      })
+      .catch(function () { toon({ bezig: false, stappen: [], fout: 'Geen verbinding met de app.' }); });
+  });
+  var kop = dlg.querySelector('[data-rlz-kopieer]');
+  if (kop) kop.addEventListener('click', function () {
+    var t = pre.textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { kop.textContent = 'Gekopieerd ✓'; setTimeout(function () { kop.textContent = 'Kopiëren'; }, 2000); }).catch(function () {
+      var r = document.createRange(); r.selectNodeContents(pre); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+  });
+})();

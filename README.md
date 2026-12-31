@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 121 (121.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 122 (122.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V121.zip
-└── transportmanager-app-V121\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V122.zip
+└── transportmanager-app-V122\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Factuur onderzoeken in Reeleezee met pop-up (V122)
+
+- Beheer → Koppelingen → Reeleezee → Controle: factuurnummer invullen, "Factuur onderzoeken". Er opent een pop-up met de voortgang per stap en daarna de uitkomst, met een knop Kopiëren.
+- Onderzoekt (alleen lezen): de factuur, de bijlagen (UploadList) en per bijlage waar die op te vragen is, onderdelen van de factuur en toegestane acties. Vindt ook facturen die alleen in Reeleezee staan.
+- De vorige uitkomst blijft onder "Vorige uitkomst" staan.
 
 ## Live zoeken en terugknop (V121)
 

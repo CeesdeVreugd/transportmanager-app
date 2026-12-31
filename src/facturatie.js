@@ -1359,6 +1359,65 @@ async function stuurNaarReeleezeeApiIntern(f, gebruiker) {
 }
 
 
+// ---- Factuur onderzoeken in Reeleezee (V122): met voortgang in een pop-up, alleen lezen ----
+let rlzOnderzoek = { bezig: false, stappen: [], tekst: '', fout: '', nummer: '', klaar: null };
+async function rlzOnderzoekFactuur(nummer) {
+  const stap = (t) => rlzOnderzoek.stappen.push(t);
+  const a = encodeURIComponent(rlz.rlzAdmin());
+  let tekst = '';
+  // 1. Factuur zoeken: eerst in de app, anders in Reeleezee op factuurnummer.
+  stap(`Factuur ${nummer} zoeken…`);
+  const inApp = db.prepare('SELECT id, nummer, rlz_id FROM facturen WHERE nummer = ?').get(nummer);
+  let rlzId = inApp && inApp.rlz_id;
+  if (!rlzId) {
+    const l = await rlz.rlzVraag('GET', `/${a}/SalesInvoices?$orderby=Date%20desc&$top=500`);
+    if (!l.ok) throw new Error(l.tekst);
+    const rij = (Array.isArray(l.data) ? l.data : (l.data && l.data.value) || []).find((x) => String(x.InvoiceNumber || '') === nummer || String(x.Reference || '') === nummer);
+    if (rij) rlzId = rij.id;
+  }
+  if (!rlzId) throw new Error(`Factuur ${nummer} niet gevonden (niet in de app gekoppeld en niet bij de laatste 500 facturen in Reeleezee).`);
+  tekst += `// Factuur ${nummer}${inApp ? ' (staat in de app)' : ' (alleen in Reeleezee)'}\n// Reeleezee-id: ${rlzId}`;
+  const basis = `/${a}/SalesInvoices/${encodeURIComponent(rlzId)}`;
+  // 2. Factuur met alle onderdelen.
+  stap('Factuur met bijlagen ophalen…');
+  const ex = await rlz.rlzVraag('GET', `${basis}?$expand=*`);
+  if (!ex.ok || !ex.data) throw new Error(ex.tekst || 'Factuur niet op te halen.');
+  const kort = ['InvoiceNumber', 'Reference', 'ReceiptNumber', 'Date', 'Status', 'Origin', 'TotalPayableAmount'];
+  tekst += `\n\n// Factuur (kort)\n${JSON.stringify(Object.fromEntries(kort.filter((k) => k in ex.data).map((k) => [k, ex.data[k]])), null, 1)}`;
+  const uploads = Array.isArray(ex.data.UploadList) ? ex.data.UploadList : [];
+  tekst += `\n\n// UploadList (bijlagen): ${uploads.length}\n${JSON.stringify(ex.data.UploadList ?? null, null, 1).slice(0, 12000)}`;
+  tekst += `\n\n// Velden van de factuur\n${Object.keys(ex.data).join(', ')}`;
+  // 3. Per bijlage: waar is hij op te vragen?
+  for (const [i, u] of uploads.slice(0, 3).entries()) {
+    if (!u || !u.id) continue;
+    stap(`Bijlage ${i + 1} van ${Math.min(uploads.length, 3)} onderzoeken…`);
+    const uid = encodeURIComponent(u.id);
+    const proef = [];
+    for (const pad of [`/${a}/Uploads/${uid}`, `/${a}/Files/${uid}`, `/${a}/Documents/${uid}`, `${basis}/Uploads/${uid}`, `${basis}/UploadList/${uid}`]) {
+      const r = await rlz.rlzVraag('GET', pad);
+      proef.push(`${pad.replace(a, '{admin}').replace(uid, '{bijlage}').replace(encodeURIComponent(rlzId), '{factuur}')}: ${r.status}${r.ok && r.data ? ` ${JSON.stringify(r.data).slice(0, 600)}` : ''}`);
+    }
+    for (const pad of [`/${a}/Uploads/${uid}/Download`, `/${a}/Files/${uid}/Download`, `${basis}/Uploads/${uid}/Download`]) {
+      const r = await rlz.rlzBestand(pad, '*/*');
+      proef.push(`${pad.replace(a, '{admin}').replace(uid, '{bijlage}').replace(encodeURIComponent(rlzId), '{factuur}')}: ${r.status || 0}${r.type ? ` (${r.type.split(';')[0]}, ${r.buf ? r.buf.length : 0} bytes)` : ''}`);
+    }
+    tekst += `\n\n// Bijlage ${i + 1} (${u.FileName || u.Name || u.Description || u.id})\n${proef.join('\n')}`;
+  }
+  // 4. Onderdelen van de factuur.
+  stap('Onderdelen van de factuur controleren…');
+  const deel = [];
+  for (const d of ['Uploads', 'UploadList', 'Files', 'Attachments', 'Documents']) {
+    const r = await rlz.rlzVraag('GET', `${basis}/${d}`);
+    deel.push(`${d}: ${r.status}${r.ok && r.data ? ` ${JSON.stringify(r.data).slice(0, 800)}` : ''}`);
+  }
+  tekst += `\n\n// Onderdelen van de factuur\n${deel.join('\n')}`;
+  stap('Toegestane acties ophalen…');
+  const act = await rlz.rlzVraag('GET', `${basis}/Actions`);
+  tekst += `\n\n// Acties (status ${act.status})\n${JSON.stringify(act.ok ? act.data : act.tekst, null, 1).slice(0, 3000)}`;
+  stap('Klaar.');
+  return tekst;
+}
+
 function rlzAppKlanten() {
   return db
     .prepare(
@@ -1684,7 +1743,7 @@ function pagReeleezee(gebruiker, url) {
   const omzet = db.prepare("SELECT * FROM grootboekrekeningen WHERE actief = 1 AND soort = 'omzet' ORDER BY nummer").all();
   const rekVoorstel = (g) => rekKaart[g.id] || (rekeningen.find((r) => String(r.nummer) === String(g.nummer)) || {}).id || '';
   const stap = (n, titel, klaar) => `<h2>${klaar ? icoon('check') : `<span class="stapnr">${n}</span>`} ${titel}</h2>`;
-  const voorbeeld = url.searchParams.get('voorbeeld') === '1' ? appInstelling('rlz_voorbeeld') || '' : '';
+  const voorbeeld = appInstelling('rlz_voorbeeld') || '';
   return `<div class="pagehead"><div><h1>Reeleezee-koppeling</h1><p>Facturen gaan via de API naar Reeleezee en worden daar direct definitief. De betaalstatus komt elk half uur terug naar de app.</p></div></div>
 ${beheerTabs('koppelingen')}<p class="small"><a href="/beheer/koppelingen">← Alle koppelingen</a></p>
 ${flash(url)}
@@ -1726,11 +1785,20 @@ ${inlog && admin ? `<section class="card form">${stap(3, 'Btw-tarieven en omzetr
   <div class="actions"><a class="btn primary" href="/beheer/koppelingen/reeleezee/relaties">Relaties koppelen</a></div>
 </section>
 <section class="card form"><h2>Controle</h2>
-  <p class="hint">Haalt de nieuwste verkoopfacturen uit Reeleezee op (alleen lezen) en vergelijkt ze met de laatst via de app verstuurde factuur.</p>
-  <form method="post" action="/beheer/koppelingen/reeleezee" class="form"><input type="hidden" name="stap" value="voorbeeld">
-    <label class="f">Factuurnummer om te bekijken (leeg = laatst verstuurde)<input type="text" name="nummer" maxlength="20" placeholder="bijv. 20260111"></label>
-    <button class="btn ghost">Voorbeeld ophalen</button></form>
-  ${voorbeeld ? `<pre class="codeblok">${e(voorbeeld)}</pre>` : ''}
+  <p class="hint">Bekijkt één factuur in Reeleezee (alleen lezen): gegevens, bijlagen (PDF) en waar die op te halen zijn. De voortgang en de uitkomst verschijnen in een pop-up.</p>
+  <form method="post" action="/beheer/koppelingen/reeleezee/onderzoek" class="form vrij rlz-onderzoek-form" data-rlz-onderzoek data-geen-annuleer>
+    <div class="fgrid"><label class="f">Factuurnummer<input type="text" name="nummer" maxlength="20" placeholder="bijv. 20260111" required></label></div>
+    <div class="actions"><button class="btn primary">Factuur onderzoeken</button></div></form>
+  <dialog class="kosten-dialoog rlz-onderzoek-dlg" id="rlz-onderzoek-dlg" aria-labelledby="rlz-onderzoek-titel">
+    <div class="kosten-dialoog-kop"><h2 id="rlz-onderzoek-titel">Factuur onderzoeken</h2><button type="button" class="btn sm ghost" data-dialoog-sluit aria-label="Sluiten">✕</button></div>
+    <ol class="rlz-stappen" data-rlz-stappen></ol>
+    <div class="rlz-uitkomst" data-rlz-uitkomst hidden>
+      <p class="small muted">Kopieer deze uitkomst en stuur hem door.</p>
+      <pre class="codeblok" data-rlz-tekst></pre>
+      <div class="actions"><button type="button" class="btn primary" data-rlz-kopieer>Kopiëren</button><button type="button" class="btn" data-dialoog-sluit>Sluiten</button></div>
+    </div>
+  </dialog>
+  ${voorbeeld ? `<details class="uitklap licht"><summary>Vorige uitkomst</summary><pre class="codeblok">${e(voorbeeld)}</pre></details>` : ''}
   ${appInstelling('rlz_laatste') ? `<details class="uitklap licht"><summary>Laatste verzending naar Reeleezee (wat de app stuurde en wat Reeleezee terugstuurde)</summary><pre class="codeblok">${e(appInstelling('rlz_laatste'))}</pre></details>` : ''}
 </section>` : ''}
 </div>`;
@@ -2766,6 +2834,29 @@ export async function behandelFacturatie(req, res, url, gebruiker, h) {
   }
 
   if (pathname === '/facturatie/reeleezee' || pathname.startsWith('/facturatie/reeleezee/')) return h.redirect(res, pathname.replace('/facturatie/', '/beheer/koppelingen/')), true;
+  if (pathname === '/beheer/koppelingen/reeleezee/onderzoek') {
+    if (!kan(gebruiker, 'beheer')) return geenToegang(), true;
+    if (methode === 'GET') return h.stuurJson(res, 200, rlzOnderzoek), true;
+    if (methode === 'POST') {
+      const v = await h.leesFormulier(req);
+      const nummer = String(v.nummer || '').trim().slice(0, 30);
+      if (!nummer) return h.stuurJson(res, 400, { fout: 'Vul een factuurnummer in.' }), true;
+      if (!rlz.rlzIngesteld()) return h.stuurJson(res, 400, { fout: 'De Reeleezee-koppeling is niet ingesteld.' }), true;
+      if (rlzOnderzoek.bezig) return h.stuurJson(res, 409, { fout: 'Er loopt al een onderzoek. Even wachten.' }), true;
+      rlzOnderzoek = { bezig: true, stappen: [], tekst: '', fout: '', nummer, klaar: null };
+      rlzOnderzoekFactuur(nummer)
+        .then((t) => {
+          rlzOnderzoek.tekst = t;
+          zetAppInstelling('rlz_voorbeeld', t.slice(0, 60000));
+        })
+        .catch((x) => (rlzOnderzoek.fout = x.message || String(x)))
+        .finally(() => {
+          rlzOnderzoek.bezig = false;
+          rlzOnderzoek.klaar = new Date().toISOString();
+        });
+      return h.stuurJson(res, 200, { ok: true }), true;
+    }
+  }
   if (pathname === '/beheer/koppelingen/reeleezee') {
     if (!kan(gebruiker, 'beheer')) return geenToegang(), true;
     if (methode === 'GET') return toon('Reeleezee-koppeling', pagReeleezee(gebruiker, url)), true;

@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V121: live zoeken en terugknop factuurkaart"
+set "OMSCHRIJVING=Transport Manager V122: factuur onderzoeken in Reeleezee met pop-up"
 
 echo.
 echo ============================================
