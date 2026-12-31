@@ -12,7 +12,7 @@ setlocal
 
 set "DOEL=C:\1 Automatiserings projecten\DeVreugdTransport\TransportManager-App\TransportManager"
 set "REPO=https://github.com/CeesdeVreugd/transportmanager-app.git"
-set "OMSCHRIJVING=Transport Manager V124: PDF-proef andere volgorde"
+set "OMSCHRIJVING=Transport Manager V125: PDF-proef met inhoudscontrole"
 
 echo.
 echo ============================================

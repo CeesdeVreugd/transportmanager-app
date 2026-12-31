@@ -46,6 +46,8 @@ function zetCache(deel) {
 function foutTekst(status, data, tekst) {
   if (status === 401 || status === 403) return 'Inloggen bij Reeleezee mislukt: gebruikersnaam/wachtwoord onjuist of geen API-rechten (abonnement).';
   if (status === 429) return 'Reeleezee: te veel aanroepen. Wacht een minuut en probeer het opnieuw.';
+  // Een HTML-foutpagina (bijv. 404 van de website) niet als tekst tonen.
+  if (!data && /<html|<!doctype|<body|\{\s*margin:/i.test(String(tekst || ''))) return `Reeleezee (${status}): ${status === 404 ? 'dit adres bestaat niet' : status === 405 ? 'deze handeling is hier niet toegestaan' : 'foutpagina'}`;
   const delen = [];
   const pak = (x) => {
     if (!x) return;
@@ -396,7 +398,6 @@ export async function rlzGrootboekOphalen() {
 export const RLZ_UPLOAD_MANIEREN = {
   A: 'PUT SalesInvoices/{id}/Uploads/{nieuw} als multipart (bestand)',
   C: 'PUT Files/{nieuw} (ruwe PDF) en daarna koppelen via SalesInvoices/{id}/Uploads/{nieuw} (JSON)',
-  D: 'PUT Files/{nieuw} (octet-stream) en daarna koppelen via SalesInvoices/{id}/Uploads/{nieuw} (JSON)',
   E: 'PUT SalesInvoices/{id}/Uploads/{nieuw} als JSON met het bestand in base64',
   B: 'PUT SalesInvoices/{id}/Uploads/{nieuw} met het bestand als ruwe PDF',
 };
@@ -444,7 +445,12 @@ export async function rlzPdfUploaden(factuurId, bestandsnaam, buf, manier) {
   // Controle: staat er nu een bijlage met deze naam?
   const lijst = await rlzBijlagen(factuurId);
   verslag.controle = lijst;
-  const gevonden = (lijst || []).some((u) => u.id === nieuw || String(u.FileName || '') === bestandsnaam);
-  if (!gevonden) return { ok: false, tekst: `Reeleezee antwoordde ${r.status}, maar de bijlage staat er niet bij.`, verslag, nietGezien: true };
+  const bijlage = (lijst || []).find((u) => u.id === nieuw) || (lijst || []).find((u) => String(u.FileName || '') === bestandsnaam);
+  if (!bijlage) return { ok: false, tekst: `Reeleezee antwoordde ${r.status}, maar de bijlage staat er niet bij.`, verslag, nietGezien: true };
+  // Staat er ook echt de PDF in (en niet alleen een lege bijlage met de naam)?
+  const d = await rlzBestand(`/${a}/Files/${encodeURIComponent(bijlage.id)}/Download`, '*/*');
+  verslag.download = { status: d.status, type: d.type, bytes: d.buf ? d.buf.length : 0, verstuurd: buf.length };
+  const echtePdf = d.ok && d.buf && d.buf.subarray(0, 5).toString('latin1') === '%PDF-' && d.buf.length > buf.length * 0.5;
+  if (!echtePdf) return { ok: false, tekst: 'De bijlage is aangemaakt, maar zonder (de juiste) inhoud. Controleer de factuur in Reeleezee en verwijder daar zo nodig de lege bijlage.', verslag, leeg: true };
   return { ok: true, verslag };
 }
