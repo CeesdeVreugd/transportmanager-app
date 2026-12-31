@@ -391,10 +391,14 @@ export async function rlzGrootboekOphalen() {
 // downloaden via {admin}/Files/{bijlage}/Download. Hoe je er een toevoegt staat niet in de
 // documentatie: de manieren hieronder worden één voor één (per klik, nooit automatisch
 // opnieuw) geprobeerd; de manier die werkt wordt onthouden.
+// Volgorde = volgorde van proberen. A gaf bij Reeleezee 415 (verkeerd type): Uploads verwacht
+// waarschijnlijk JSON, dus eerst het bestand los opslaan (Files) en daarna koppelen.
 export const RLZ_UPLOAD_MANIEREN = {
   A: 'PUT SalesInvoices/{id}/Uploads/{nieuw} als multipart (bestand)',
+  C: 'PUT Files/{nieuw} (ruwe PDF) en daarna koppelen via SalesInvoices/{id}/Uploads/{nieuw} (JSON)',
+  D: 'PUT Files/{nieuw} (octet-stream) en daarna koppelen via SalesInvoices/{id}/Uploads/{nieuw} (JSON)',
+  E: 'PUT SalesInvoices/{id}/Uploads/{nieuw} als JSON met het bestand in base64',
   B: 'PUT SalesInvoices/{id}/Uploads/{nieuw} met het bestand als ruwe PDF',
-  C: 'PUT Files/{nieuw} (ruwe PDF) en daarna koppelen via SalesInvoices/{id}/Uploads/{nieuw}',
 };
 function multipart(veld, bestandsnaam, buf, type = 'application/pdf') {
   const grens = `----TM${randomUUID().replace(/-/g, '')}`;
@@ -422,14 +426,18 @@ export async function rlzPdfUploaden(factuurId, bestandsnaam, buf, manier) {
       contentType: 'application/pdf',
       headers: { 'Content-Disposition': `attachment; filename="${bestandsnaam}"` },
     });
-  } else if (manier === 'C') {
+  } else if (manier === 'E') {
+    r = await rlzVraag('PUT', `/${a}/SalesInvoices/${fid}/Uploads/${nieuw}`, { id: nieuw, FileName: bestandsnaam, Content: buf.toString('base64'), Data: buf.toString('base64') });
+  } else if (manier === 'C' || manier === 'D') {
     r = await rlzVraag('PUT', `/${a}/Files/${nieuw}`, undefined, rlzInlog(), {
       ruw: buf,
-      contentType: 'application/pdf',
+      contentType: manier === 'C' ? 'application/pdf' : 'application/octet-stream',
       headers: { 'Content-Disposition': `attachment; filename="${bestandsnaam}"` },
     });
     verslag.stappen.push({ stap: 'Files', status: r.status, antwoord: r.data ?? r.tekst });
-    if (r.ok) r = await rlzVraag('PUT', `/${a}/SalesInvoices/${fid}/Uploads/${nieuw}`, { id: nieuw, FileName: bestandsnaam });
+    // Gaf Files een eigen id/token terug, dan dat gebruiken bij het koppelen.
+    const terug = r.ok && r.data && typeof r.data === 'object' ? r.data : null;
+    if (r.ok) r = await rlzVraag('PUT', `/${a}/SalesInvoices/${fid}/Uploads/${nieuw}`, { id: nieuw, FileName: bestandsnaam, ...(terug && terug.Token ? { Token: terug.Token } : {}) });
   } else return { ok: false, tekst: 'Onbekende manier.', verslag };
   verslag.stappen.push({ stap: 'Uploads', status: r.status, antwoord: r.data ?? r.tekst });
   if (!r.ok) return { ok: false, tekst: r.tekst, verslag };
