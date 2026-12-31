@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 108 (108.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 110 (110.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V108.zip
-└── transportmanager-app-V108\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V110.zip
+└── transportmanager-app-V110\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,21 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Nooit dubbel crediteren (V110)
+
+- Een factuur kan nooit voor meer worden gecrediteerd dan het factuurbedrag: alle definitieve creditfacturen samen mogen niet hoger zijn dan de factuur.
+- Per rit, uur of zending: wat al gecrediteerd is, kan niet nog een keer worden gecrediteerd.
+- Volledig gecrediteerd → de knop "Crediteren" verdwijnt en de actie wordt geweigerd. Op de factuur staat het totaal gecrediteerde bedrag en wat er nog te crediteren valt.
+- De controle zit bij het definitief maken (binnen dezelfde databasetransactie als het nummer) en ook al bij "ter goedkeuring aanbieden".
+- Een creditfactuur moet een negatief totaal hebben.
+
+## Reeleezee: geen "referentie bestaat al" meer (V109)
+
+- Het Reeleezee-id van een factuur wordt nu vastgelegd vóór het versturen. Komt het antwoord van Reeleezee niet (op tijd) terug, dan werkt een volgende poging dezelfde factuur bij in plaats van een tweede aan te maken.
+- Meldt Reeleezee toch "bestaat al" (of komt er geen antwoord), dan zoekt de app (alleen lezen) de factuur op in Reeleezee op id of op factuurnummer + bedrag, koppelt hem en maakt hem zo nodig definitief.
+- Na het aanmaken kijkt de app bij "niet gevonden" nog twee keer na een paar seconden; is hij dan nog niet zichtbaar, dan volgt een waarschuwing en koppelt de app hem later automatisch (elke 30 minuten of met "Status uit Reeleezee ophalen").
+- Eén verzending per factuur tegelijk (dubbelklik of automatisch + knop geeft geen tweede verzending).
 
 ## Reeleezee: waar staat het e-mailadres? (V108)
 - "Voorbeeld ophalen" (Beheer → Koppelingen → Reeleezee) toont nu ook een relatie met e-mailadres volledig ($expand=*) en de contactpersonen, om e-mail ook naar Reeleezee te kunnen sturen. Alleen lezen.

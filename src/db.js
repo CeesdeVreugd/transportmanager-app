@@ -979,6 +979,8 @@ voegKolomToeIndienNodig('facturen', 'herkomst', "TEXT NOT NULL DEFAULT 'app'");
 voegKolomToeIndienNodig('grootboekrekeningen', 'rlz_id', 'TEXT');
 // V104: referentie op hoofdniveau (voorkant) of per factuurregel.
 voegKolomToeIndienNodig('facturen', 'referentie_niveau', "TEXT NOT NULL DEFAULT 'hoofd'");
+// V109: Reeleezee-id vastleggen vóór het versturen, zodat een herhaling dezelfde factuur bijwerkt.
+voegKolomToeIndienNodig('facturen', 'rlz_poging_id', 'TEXT');
 voegKolomToeIndienNodig('factuurregels', 'referentie', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'rlz_sync', 'TEXT');
 voegKolomToeIndienNodig('klanten', 'gearchiveerd', 'INTEGER NOT NULL DEFAULT 0');

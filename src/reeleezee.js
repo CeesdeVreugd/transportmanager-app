@@ -86,7 +86,7 @@ export function rlzVraag(methode, pad, body, inlog = rlzInlog(), opties = {}) {
           'Accept-Language': 'nl-NL',
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(Number(process.env.REELEEZEE_TIMEOUT_MS || 25000)),
         redirect: 'error',
       });
     } catch (fout) {
@@ -282,6 +282,7 @@ export async function rlzFactuurActie(id, type) {
 
 // Verkoopfactuur als concept in Reeleezee zetten (PUT op een vaste GUID, dus
 // opnieuw versturen werkt de concept-factuur bij in plaats van te verdubbelen).
+const CONTROLE_WACHT_MS = Number(process.env.REELEEZEE_CONTROLE_WACHT_MS || 4000);
 export async function rlzFactuur({ id, klantId, datum, vervaldatum, nummer, referentie, omschrijving, regels }) {
   const a = encodeURIComponent(rlzAdmin());
   const iso = (d) => (d ? `${String(d).slice(0, 10)}T00:00:00` : undefined);
@@ -306,11 +307,16 @@ export async function rlzFactuur({ id, klantId, datum, vervaldatum, nummer, refe
   const verslag = { verstuurd: body, antwoordStatus: put.status, antwoord: put.data };
   if (!put.ok) return { ...put, verslag };
   // Controle: staat de factuur nu echt in Reeleezee?
-  const terug = await rlzVraag('GET', `/${a}/SalesInvoices/${id}`);
+  // Reeleezee verwerkt soms met vertraging: bij 404 nog twee keer kijken (alleen lezen).
+  let terug = await rlzVraag('GET', `/${a}/SalesInvoices/${id}`);
+  for (let i = 0; i < 2 && terug.status === 404; i++) {
+    await new Promise((r) => setTimeout(r, CONTROLE_WACHT_MS));
+    terug = await rlzVraag('GET', `/${a}/SalesInvoices/${id}`);
+  }
   verslag.controleStatus = terug.status;
   verslag.controle = terug.data;
   if (terug.status === 404)
-    return { ok: false, status: 404, verslag, tekst: `Reeleezee antwoordde ${put.status} op het aanmaken, maar de factuur is daarna niet te vinden in Reeleezee. Zie Facturatie → Reeleezee → "Laatste verzending" voor details.` };
+    return { ok: false, status: 404, nogNietZichtbaar: true, verslag, tekst: `Reeleezee antwoordde ${put.status} op het aanmaken, maar de factuur is daarna niet te vinden in Reeleezee. Zie Facturatie → Reeleezee → "Laatste verzending" voor details.` };
   return { ...put, verslag };
 }
 
