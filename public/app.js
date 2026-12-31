@@ -1868,3 +1868,13 @@ document.addEventListener('change', function (ev) {
   var vink = r.form.querySelector('[data-doorbelasten]');
   if (vink) vink.checked = !(r.value === 'diesel' || r.value === 'adblue');
 });
+
+// Zoeken per kolom bij facturen (V119): status-keuze verstuurt meteen; Enter in een zoekveld ook.
+document.addEventListener('change', function (ev) {
+  var t = ev.target;
+  if (t && t.hasAttribute && t.hasAttribute('data-filter-submit') && t.form) t.form.submit();
+});
+document.addEventListener('search', function (ev) {
+  var t = ev.target;
+  if (t && t.classList && t.classList.contains('kolomzoek') && t.form && t.value === '') t.form.submit();
+}, true);

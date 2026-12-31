@@ -1570,3 +1570,8 @@ pre.codeblok{max-height:420px;overflow:auto;background:#0f172a;color:#e2e8f0;pad
 ul.synclijst{margin:4px 0 14px;padding-left:20px;line-height:1.7}
 /* V104 referentie per factuurregel */
 .factuurregel input.regel-ref{margin-top:4px;font-size:13px;width:100%}
+
+/* Zoeken per kolom (V119) */
+.kolomzoek-rij th { padding-top: 0; padding-bottom: 8px; background: transparent; }
+.kolomzoek { width: 100%; min-width: 70px; font: inherit; font-size: 13px; font-weight: 400; padding: 5px 8px; border: 1px solid var(--rand, #dfe3ee); border-radius: 8px; background: #fff; text-transform: none; letter-spacing: 0; }
+.kolomzoek.num { text-align: right; }

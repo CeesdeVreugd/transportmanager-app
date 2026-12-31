@@ -1,6 +1,6 @@
 # Transport Manager — De Vreugd Transport
 
-Versie 119 (119.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
+Versie 120 (120.0.0) · Node.js 22 · SQLite (`node:sqlite`) · Docker / Portainer
 
 Huisstijl, inloggen en beheer zijn gelijk aan **WorkPortal** (De Vreugd
 Productietechniek), met "Transport" in het logo en zonder payoff.
@@ -25,8 +25,8 @@ TransportManager-App\
 ├── 1 Info\
 ├── 2 Oude versie's\
 ├── TransportManager\              <- hostmap = git-kopie van GitHub (niet zelf in werken)
-├── transportmanager-app-V119.zip
-└── transportmanager-app-V119\       <- uitgepakte zip (bestanden staan direct in de root)
+├── transportmanager-app-V120.zip
+└── transportmanager-app-V120\       <- uitgepakte zip (bestanden staan direct in de root)
     ├── publiceren.cmd             <- naar GitHub publiceren
     ├── Dockerfile
     ├── docker-compose.yml         <- stack voor Portainer
@@ -273,6 +273,12 @@ het scherm meteen naar de pincode (de app controleert dat bij terugkeren via
 `/sessie/status`). Na het invoeren van de pincode kom je terug op de pagina
 waar je was, ook als je net op een knop had getikt. Pagina's worden niet meer
 uit het geheugen van de telefoon getoond (`Cache-Control: no-store`).
+
+## Zoeken per kolom bij facturen (V120)
+
+- Tabbladen Open, Betaald en Alle: onder elke kolomkop een zoekveld (nummer/boekstuk/referentie, klant, factuurdatum, vervaldatum, bedrag) en een keuzelijst voor status (verstuurd, definitief, betaald, vervallen, facturen, credits, uit Reeleezee).
+- Enter in een zoekveld of een keuze in de statuslijst zoekt meteen; zoekt in de hele database (max. 300 resultaten). "Zoekvelden wissen" zet alles terug.
+- Datum zoeken als dd-mm-jjjj of een deel daarvan (bijv. 12-2026); bedrag met of zonder komma.
 
 ## Openstaand inclusief creditfacturen (V119)
 

@@ -1869,16 +1869,66 @@ ${klaar.map((g) => klaarKlantHtml(g, magMaken)).join('')}`
           : actief === 'betaald'
             ? "f.status = 'betaald'"
             : '1 = 1';
+    // Zoeken per kolom (V119) bij Open, Betaald en Alle.
+    const metZoek = ['open', 'betaald', 'alle'].includes(actief);
+    const zp = (k) => String(url.searchParams.get(k) || '').trim().slice(0, 60);
+    const z = { nr: zp('z_nr'), klant: zp('z_klant'), datum: zp('z_fd'), verval: zp('z_vd'), bedrag: zp('z_bedrag'), status: zp('z_status') };
+    const extra = [];
+    const args = [];
+    if (metZoek) {
+      const like = (x) => `%${x.replace(/[%_]/g, '')}%`;
+      if (z.nr) {
+        extra.push("(COALESCE(f.nummer, '') LIKE ? OR COALESCE(f.rlz_boekstuk, '') LIKE ? OR COALESCE(f.uw_referentie, '') LIKE ?)");
+        args.push(like(z.nr), like(z.nr), like(z.nr));
+      }
+      if (z.klant) {
+        extra.push("(COALESCE(k.naam, '') LIKE ? OR COALESCE(f.klant_snapshot, '') LIKE ?)");
+        args.push(like(z.klant), like(z.klant));
+      }
+      const datumZoek = (kol, x) => {
+        extra.push(`(strftime('%d-%m-%Y', ${kol}) LIKE ? OR COALESCE(${kol}, '') LIKE ?)`);
+        args.push(like(x), like(x));
+      };
+      if (z.datum) datumZoek('f.factuurdatum', z.datum);
+      if (z.verval) datumZoek('f.vervaldatum', z.verval);
+      if (z.bedrag) {
+        const b = z.bedrag.replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+        extra.push("(printf('%.2f', f.bedrag_incl) LIKE ? OR printf('%.2f', ABS(f.bedrag_incl)) LIKE ?)");
+        args.push(like(b), like(b));
+      }
+      const STATUS_ZOEK = {
+        verstuurd: "f.status = 'verstuurd'",
+        definitief: "f.status = 'definitief'",
+        betaald: "f.status = 'betaald'",
+        concept: "f.status IN ('concept', 'ter_goedkeuring')",
+        vervallen: "f.status = 'verstuurd' AND f.soort = 'factuur' AND f.vervaldatum < date('now')",
+        factuur: "f.soort = 'factuur'",
+        credit: "f.soort = 'credit'",
+        reeleezee: "f.herkomst = 'reeleezee'",
+      };
+      if (STATUS_ZOEK[z.status]) extra.push(`(${STATUS_ZOEK[z.status]})`);
+    }
+    const zoekt = extra.length > 0;
     const lijst = db
       .prepare(
         `SELECT f.*, k.naam AS klant_naam FROM facturen f LEFT JOIN klanten k ON k.id = f.klant_id
-         WHERE ${filter} ORDER BY COALESCE(f.nummer, '99999999') DESC, f.aangemaakt_op DESC LIMIT 300`
+         WHERE ${filter}${zoekt ? ` AND ${extra.join(' AND ')}` : ''} ORDER BY COALESCE(f.nummer, '99999999') DESC, f.aangemaakt_op DESC LIMIT 300`
       )
-      .all();
-    inhoud = lijst.length
-      ? `<div class="card flush tablewrap"><table class="table">
-  <thead><tr><th>Nummer</th><th>Klant</th><th>Datum</th><th class="hide-m">Vervaldatum</th><th class="num">Bedrag incl.</th><th>Status</th></tr></thead>
-  <tbody>${lijst
+      .all(...args);
+    const zi = (naam, w, ph, cls = '') => `<input type="search" form="factuurzoek" name="${naam}" value="${e(w)}" placeholder="${e(ph)}" class="kolomzoek${cls}" aria-label="Zoek ${e(ph)}">`;
+    const statusOpties = [['', 'Alle'], ['verstuurd', 'Verstuurd'], ['definitief', 'Definitief'], ['betaald', 'Betaald'], ['vervallen', 'Vervallen'], ['factuur', 'Facturen'], ['credit', 'Credits'], ['reeleezee', 'Uit Reeleezee']];
+    const zoekRij = metZoek
+      ? `<tr class="kolomzoek-rij"><th>${zi('z_nr', z.nr, 'Nummer')}</th><th>${zi('z_klant', z.klant, 'Klant')}</th><th>${zi('z_fd', z.datum, 'dd-mm-jjjj')}</th><th class="hide-m">${zi('z_vd', z.verval, 'dd-mm-jjjj')}</th><th class="num">${zi('z_bedrag', z.bedrag, 'Bedrag', ' num')}</th>
+        <th><select form="factuurzoek" name="z_status" class="kolomzoek" data-filter-submit aria-label="Zoek op status">${statusOpties.map(([k, l]) => `<option value="${k}"${z.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select></th></tr>`
+      : '';
+    const zoekForm = metZoek
+      ? `<form id="factuurzoek" method="get" action="/facturatie" class="kolomzoek-form" data-geen-annuleer><input type="hidden" name="tab" value="${e(actief)}"><button type="submit" hidden>Zoeken</button></form>
+        ${zoekt ? `<p class="small muted" style="margin:0 0 8px">${lijst.length === 300 ? 'Meer dan 300' : lijst.length} gevonden · <a href="/facturatie?tab=${e(actief)}">Zoekvelden wissen</a></p>` : ''}`
+      : '';
+    inhoud = lijst.length || zoekt
+      ? `${zoekForm}<div class="card flush tablewrap"><table class="table">
+  <thead><tr><th>Nummer</th><th>Klant</th><th>Datum</th><th class="hide-m">Vervaldatum</th><th class="num">Bedrag incl.</th><th>Status</th></tr>${zoekRij}</thead>
+  <tbody>${lijst.length ? '' : '<tr><td colspan="6" class="muted">Niets gevonden met deze zoekvelden.</td></tr>'}${lijst
     .map(
       (f) => `<tr class="link" data-href="/facturatie/${e(f.id)}">
     <td><b>${e(f.nummer || 'Concept')}</b>${f.soort === 'credit' ? ' <span class="badge b-dark">Credit</span>' : ''}${f.herkomst === 'reeleezee' ? ' <span class="badge" title="Gemaakt in Reeleezee">RLZ</span>' : ''}</td>
